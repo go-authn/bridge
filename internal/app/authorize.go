@@ -82,6 +82,11 @@ func (s *server) authorize(w http.ResponseWriter, r *http.Request) {
 		fail("invalid_scope", "the openid scope is required")
 		return
 	}
+	// The client's own scopes list, when it has one. The scope is not echoed.
+	if client.scopeRefused(scopes) != "" {
+		fail("invalid_scope", "this client may not ask for one of the scopes it requested")
+		return
+	}
 	if slices.Contains(scopes, "ssh") && !client.SSHCertificates {
 		fail("invalid_scope", "this client may not ask for SSH certificates")
 		return

@@ -70,12 +70,18 @@ func parseInviteForm(v url.Values) (inviteRequest, error) {
 	return req, nil
 }
 
-// isAdmin says whether p is a local administrator: a local account, in admins,
-// with the page available (a mail block). A federated person of the same name
-// has another idp, and is not.
+// isAdmin says whether p is a local administrator: a local account, in admins.
+// It does not need a mail block; only the invitation page does (canInvite). A
+// federated person of the same name has another idp, and is not.
 func (s *server) isAdmin(p *person) bool {
 	l := s.cfg.Local
-	return l != nil && s.cfg.Mail != nil && s.isLocal(p) && l.adminSet[p.username]
+	return l != nil && s.isLocal(p) && l.adminSet[p.username]
+}
+
+// canInvite says whether p may use the invitation page: an administrator, with
+// a mail block, since the invitation goes only by e-mail.
+func (s *server) canInvite(p *person) bool {
+	return s.cfg.Mail != nil && s.isAdmin(p)
 }
 
 // adminRefusal says why sess may not invite, "" when it may.

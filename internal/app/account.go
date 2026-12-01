@@ -243,7 +243,7 @@ func (s *server) accountPage(w http.ResponseWriter, r *http.Request) {
 		}
 		// Deferred says the page's remove buttons for another key ask for a
 		// delayed removal (the confirmation question tells the person so).
-		view["CanInvite"] = s.isAdmin(who)
+		view["CanInvite"] = s.canInvite(who)
 		view["Deferred"], view["Delay"] = s.cfg.Local.removalDelay > 0, delayText(s.cfg.Local.removalDelay)
 		view["Keys"], view["Max"], view["Full"] = keys, maxPasskeys, len(keys) >= maxPasskeys
 		// The e-mail notice (#122): say so when nobody can be told, and when the

@@ -129,6 +129,10 @@ type config struct {
 	Claims  *claimsBlock  `hcl:"claims,block"`
 	Clients []clientBlock `hcl:"client,block"`
 
+	// ClientRegistration is the ceiling of the clients registered from the web
+	// portal. Absent, the feature is off.
+	ClientRegistration *clientRegistrationBlock `hcl:"client_registration,block"`
+
 	// SSHCA certifies SSH keys for federated people.
 	SSHCA *sshCABlock `hcl:"ssh_ca,block"`
 
@@ -367,6 +371,12 @@ type clientBlock struct {
 	// client -- a single-page app, a command-line tool -- which PKCE
 	// protects in place of a secret.
 	SecretFile string `hcl:"secret_file,optional"`
+
+	// Scopes, when set, are the only scopes this client may ask for: /authorize
+	// refuses any other with invalid_scope. Absent, the client may ask for every
+	// scope the bridge offers (the behaviour before this field existed), gated
+	// only by its own flags such as ssh_certificates.
+	Scopes []string `hcl:"scopes,optional"`
 
 	// RedirectURIs are compared EXACTLY (RFC 9700 2.1), except that a
 	// loopback redirect may use any port (RFC 8252 7.3), which is how a
@@ -895,12 +905,26 @@ func (c *config) check() error {
 		}
 	}
 
+	if c.ClientRegistration != nil {
+		if err := c.ClientRegistration.check(c); err != nil {
+			return fmt.Errorf("client_registration: %w", err)
+		}
+	}
+
 	if len(c.Clients) == 0 {
 		return errors.New("no client block: nobody could ask this provider for anything")
 	}
 	seen := map[string]bool{}
 	for i := range c.Clients {
 		cl := &c.Clients[i]
+		if err := checkReservedID(cl.ID); err != nil {
+			return fmt.Errorf("client %q: %w", cl.ID, err)
+		}
+		if cl.Scopes != nil {
+			if err := checkScopeList(cl.Scopes); err != nil {
+				return fmt.Errorf("client %q: scopes: %w", cl.ID, err)
+			}
+		}
 		if seen[cl.ID] {
 			return fmt.Errorf("client %q is declared twice", cl.ID)
 		}
