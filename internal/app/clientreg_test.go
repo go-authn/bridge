@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -575,7 +576,8 @@ func TestTheRegistryFileIsMACedAndPrivate(t *testing.T) {
 	if err := writeRegistryFile(path, content); err != nil {
 		t.Fatal(err)
 	}
-	if fi, err := os.Stat(path); err != nil || fi.Mode().Perm() != 0o600 {
+	// Windows reports 0666 for every file; the permission bits mean nothing there.
+	if fi, err := os.Stat(path); err != nil || (runtime.GOOS != "windows" && fi.Mode().Perm() != 0o600) {
 		t.Errorf("%v %v", fi, err)
 	}
 	st, bad := readRegistryFile(km, path)
