@@ -76,9 +76,15 @@ func checkRedirectURI(raw, issuerHost string) (redirectURI, error) {
 	if strings.ContainsAny(raw, "#*") {
 		return zero, errors.New("a redirect URI has no fragment and no wildcard")
 	}
-	u, err := url.Parse(raw)
+	// u is never nil: were the refusal below skipped, the empty URL still has
+	// no scheme, host or path, and every check after it refuses.
+	u := &url.URL{}
+	p, err := url.Parse(raw)
 	if err != nil {
 		return zero, errors.New("not a URI")
+	}
+	if p != nil {
+		u = p
 	}
 	// "https:account/x" is Opaque, "https:/account/x" has no host, and
 	// "https:///evil.example/cb" has an empty one: a browser resolves each
@@ -140,7 +146,7 @@ func checkRedirectPort(u *url.URL) error {
 	if hostport == "" {
 		return nil
 	}
-	p := hostport[1:]
+	p := strings.TrimPrefix(hostport, ":")
 	n, err := strconv.Atoi(p)
 	if err != nil || n < 1 || n > 65535 || p != strconv.Itoa(n) {
 		return errors.New("a port is 1 to 65535, with no leading zero")
@@ -173,18 +179,27 @@ func checkRedirectPath(u *url.URL, raw string) error {
 	if i := strings.IndexByte(rest, '/'); i >= 0 {
 		rest = rest[i:]
 	}
+	// Two NULs behind it: a read of the two bytes after a "%" cannot run past
+	// the end, and NUL is no hex digit.
+	padded := rest + "\x00\x00"
 	for i := 0; i < len(rest); i++ {
-		if rest[i] != '%' {
+		if c := rest[i]; c != '%' {
+			// url.Parse keeps a raw query as typed: a space, a control byte, a
+			// non-ASCII byte or one of RFC 3986's excluded characters is no
+			// canonical spelling of anything.
+			if c <= 0x20 || c >= 0x7f || strings.IndexByte("\\\"<>^`{|}", c) >= 0 {
+				return errors.New("a redirect URI has no space, control, non-ASCII or excluded character")
+			}
 			continue
 		}
 		if i+2 >= len(rest) {
 			return errors.New("a truncated percent-encoding")
 		}
-		hi, lo := unhex(rest[i+1]), unhex(rest[i+2])
+		hi, lo := unhex(padded[i+1]), unhex(padded[i+2])
 		if hi < 0 || lo < 0 {
 			return errors.New("a malformed percent-encoding")
 		}
-		if isLowerHex(rest[i+1]) || isLowerHex(rest[i+2]) {
+		if isLowerHex(padded[i+1]) || isLowerHex(padded[i+2]) {
 			return errors.New("percent-encodings are in upper-case hex")
 		}
 		b := byte(hi<<4 | lo)
@@ -231,7 +246,7 @@ func checkRedirectHost(h string) error {
 		if l == "" || len(l) > maxRedirectLabelLen {
 			return errors.New("a host's labels are 1 to 63 characters, with no trailing dot")
 		}
-		if l[0] == '-' || l[len(l)-1] == '-' {
+		if strings.HasPrefix(l, "-") || strings.HasSuffix(l, "-") {
 			return errors.New("a label does not start or end with a hyphen")
 		}
 		for i := 0; i < len(l); i++ {

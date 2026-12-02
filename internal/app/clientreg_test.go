@@ -233,12 +233,50 @@ func TestRedirectURIsAreCanonical(t *testing.T) {
 	}
 }
 
+// Each refusal is asserted by what it says, so a deleted check is caught by
+// an assertion and not by a panic further down.
+func TestEachRedirectRefusalSaysWhy(t *testing.T) {
+	for _, c := range []struct{ raw, want string }{
+		{"https://app.example.org/%zz", "not a URI"},
+		{"http://[::1/cb", "not a URI"},
+		{"https://app.example.org/cb?x=%4", "truncated"},
+		{"https://app.example.org/cb?x=%", "truncated"},
+		{"https://app.example.org/cb?x=%zz", "malformed"},
+		{"https://app.example.org:/cb", "port"},
+		{"https://app.example.org./cb", "labels"},
+		{"https://app..example.org/cb", "labels"},
+		{"https://" + strings.Repeat("a", 64) + ".example.org/cb", "labels"},
+		{"HTTPS://app.example.org/cb", "canonical"},
+		{"Http://127.0.0.1:8080/cb", "canonical"},
+		{"https://a/? ", "excluded"},
+		{"https://app.example.org/cb?x=a b", "excluded"},
+		{"https://app.example.org/cb?x=\x01", "not a URI"},
+		{"https://app.example.org/cb?x=é", "excluded"},
+		{"https://app.example.org/cb?x={a}", "excluded"},
+		{"https://-a.example.org/cb", "hyphen"},
+		{"https://a-.example.org/cb", "hyphen"},
+	} {
+		_, err := checkRedirectURI(c.raw, "idp.example.org")
+		if err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%q: %v, want it to say %q", c.raw, err, c.want)
+		}
+	}
+	for _, raw := range []string{"https://app.example.org/cb", "https://app.example.org:8443/cb", "http://[::1]:9000/cb", "http://127.0.0.1/cb"} {
+		if _, err := checkRedirectURI(raw, "idp.example.org"); err != nil {
+			t.Errorf("%q: %v", raw, err)
+		}
+	}
+}
+
 func TestARedirectURIListIsBounded(t *testing.T) {
 	if _, err := checkRedirectURIs(nil, ""); err == nil {
 		t.Error("an empty list passed")
 	}
 	if _, err := checkRedirectURIs([]string{"https://a.example.org/cb", "https://a.example.org/cb"}, ""); err == nil {
 		t.Error("a duplicate passed")
+	}
+	if rs, err := checkRedirectURIs([]string{"https://a.example.org/cb", "http://localhost/cb"}, ""); err == nil || rs != nil {
+		t.Errorf("a list with one bad URI passed: %v %v", rs, err)
 	}
 	var many []string
 	for i := 0; i <= maxRedirectURIs; i++ {
