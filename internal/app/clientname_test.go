@@ -27,7 +27,8 @@ func TestNormalizeClientNameRefuses(t *testing.T) {
 	for _, tc := range []struct{ name, in, frag string }{
 		{"empty", "", "empty"},
 		{"too long", strings.Repeat("a", 65), "longer"},
-		{"huge", strings.Repeat("a", maxClientNameBytes+1), "longer"},
+		{"huge", strings.Repeat("a", maxClientNameBytes+1), "bytes"},
+		{"largest unbounded", strings.Repeat("a", maxClientNameBytes), "longer"},
 		{"bad utf8", "ab\xffc", "UTF-8"},
 		{"digits only", "12345", "letter"},
 		{"symbols only", "-_.", "letter"},

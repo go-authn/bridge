@@ -48,7 +48,7 @@ const nameSymbols = "-_.()&'"
 // and shown; compare names with clientNameKey.
 func normalizeClientName(raw string) (string, error) {
 	if len(raw) > maxClientNameBytes {
-		return "", fmt.Errorf("the name is longer than %d characters", maxClientNameRunes)
+		return "", fmt.Errorf("the name is over %d bytes, far beyond %d characters", maxClientNameBytes, maxClientNameRunes)
 	}
 	if !utf8.ValidString(raw) {
 		return "", errors.New("the name is not valid UTF-8")
@@ -138,9 +138,6 @@ func checkClientName(raw string, reserved, existing []string) (string, error) {
 // ID. It reuses the pattern and the prefix of slice 1, so the loader and this
 // check cannot drift.
 func checkStoredClientID(id string) error {
-	if !strings.HasPrefix(id, storedClientPrefix) {
-		return fmt.Errorf("a registered client ID starts with %q", storedClientPrefix)
-	}
 	if !storedClientID.MatchString(id) {
 		return fmt.Errorf("a registered client ID is %q and 26 lower-case base32 characters", storedClientPrefix)
 	}
