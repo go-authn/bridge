@@ -206,7 +206,12 @@ func redirectAllowed(c *clientBlock, got string) bool {
 		return true
 	}
 	g, err := url.Parse(got)
-	if err != nil || g.Scheme != "http" || !loopbackHost(g.Hostname()) {
+	if err != nil || g.Scheme != "http" || !loopbackHost(g.Hostname()) || !loopbackPortOK(g) {
+		return false
+	}
+	// No fragment of any spelling (RFC 6749 3.1.2), and no bare "?": the
+	// string is compared as sent, not as decoded.
+	if strings.Contains(got, "#") || g.ForceQuery || g.Opaque != "" {
 		return false
 	}
 	for _, r := range c.RedirectURIs {
@@ -214,11 +219,22 @@ func redirectAllowed(c *clientBlock, got string) bool {
 		if err != nil || ru.Scheme != "http" || !loopbackHost(ru.Hostname()) {
 			continue
 		}
-		if ru.Hostname() == g.Hostname() && ru.Path == g.Path && ru.RawQuery == g.RawQuery && g.User == nil && g.Fragment == "" {
+		if ru.Hostname() == g.Hostname() && ru.EscapedPath() == g.EscapedPath() && ru.RawQuery == g.RawQuery && g.User == nil {
 			return true
 		}
 	}
 	return false
+}
+
+// loopbackPortOK says whether u's port, when it has one, is a plain decimal
+// 1..65535 (no sign, no leading zero), which is all a listening socket has.
+func loopbackPortOK(u *url.URL) bool {
+	p := u.Port()
+	if p == "" {
+		return !strings.HasSuffix(u.Host, ":")
+	}
+	n, err := strconv.Atoi(p)
+	return err == nil && n >= 1 && n <= 65535 && strconv.Itoa(n) == p
 }
 
 // redirectError sends an error to a redirect URI already checked, with the

@@ -13,7 +13,6 @@ package app
 import (
 	"errors"
 	"fmt"
-	"net"
 	"net/url"
 	"strconv"
 	"strings"
@@ -33,11 +32,8 @@ type redirectURI struct {
 	// Raw is the string as registered, which is also the one matched.
 	Raw string
 	// Host is the host alone: an ASCII name in lower case (an IDN in its
-	// A-label form), or a loopback IP literal without brackets.
+	// A-label form).
 	Host string
-	// Loopback says it is http://127.0.0.1 or http://[::1]: a native app's
-	// redirect (RFC 8252 7.3), which never counts as inside the ceiling.
-	Loopback bool
 }
 
 // checkRedirectURIs validates a client's whole list: 1 to 10, no duplicates,
@@ -65,8 +61,7 @@ func checkRedirectURIs(raws []string, issuerHost string) ([]redirectURI, error) 
 	return out, nil
 }
 
-// checkRedirectURI accepts raw only when it is canonical: an https URI, or an
-// http one to a loopback IP literal (never "localhost": RFC 8252 8.3). Every
+// checkRedirectURI accepts raw only when it is canonical and https. Every
 // refusal says why, and never echoes the input.
 func checkRedirectURI(raw, issuerHost string) (redirectURI, error) {
 	var zero redirectURI
@@ -111,16 +106,12 @@ func checkRedirectURI(raw, issuerHost string) (redirectURI, error) {
 		}
 		r.Host = host
 	case "http":
-		ip := net.ParseIP(host)
-		bracketed := strings.HasPrefix(u.Host, "[")
-		// Canonical text, and an IP literal: "127.1", "0x7f.1", "::ffff:127.0.0.1"
-		// and "localhost" are all spellings of the loopback to some parser.
-		if ip == nil || !ip.IsLoopback() || ip.String() != host || bracketed != (ip.To4() == nil) {
-			return zero, errors.New("an http redirect URI is for 127.0.0.1 or [::1] only (RFC 8252 7.3), never localhost")
-		}
-		r.Host, r.Loopback = host, true
+		// Loopback redirects (RFC 8252 7.3) are configuration-only in phase 1
+		// (design 5.5, L4): on a shared node any local user can bind the port, and
+		// that is a decision for an operator editing the file, not a web form.
+		return zero, errors.New("a registered redirect URI is https; a loopback or http redirect is configuration-only (design 5.5)")
 	default:
-		return zero, errors.New("a redirect URI is https, or http to a loopback address")
+		return zero, errors.New("a registered redirect URI is https")
 	}
 	if err := checkRedirectPort(u); err != nil {
 		return zero, err

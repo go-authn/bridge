@@ -117,7 +117,11 @@ func newRootCmd(out io.Writer) *cobra.Command {
 				fmt.Fprintf(out, "local         %s: %d accounts from %s, scope %s\n", cfg.localEntityID(), l.store.current().len(), l.AccountsFile, l.Scope)
 			}
 			if l := cfg.Local; l != nil && len(l.adminSet) > 0 {
-				fmt.Fprintf(out, "admins        %d (invite from the web), %d allowed authenticator model(s)\n", len(l.adminSet), len(l.aaguidSet))
+				inv := "invite from the web"
+				if cfg.Mail == nil {
+					inv = "cannot invite from the web: no mail block"
+				}
+				fmt.Fprintf(out, "admins        %d (%s), %d allowed authenticator model(s)\n", len(l.adminSet), inv, len(l.aaguidSet))
 			}
 			if m := cfg.Mail; m != nil {
 				if m.unresolved != "" {

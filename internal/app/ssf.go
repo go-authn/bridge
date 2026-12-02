@@ -580,7 +580,7 @@ func (s *server) clientCredentials(w http.ResponseWriter, r *http.Request, clien
 		// only ever asked for by name, since it also makes the token for this
 		// provider alone (accessAudience).
 		for _, sc := range allowed {
-			if sc != "kerberos" {
+			if sc != "kerberos" && client.scopeRefused([]string{sc}) == "" {
 				scopes = append(scopes, sc)
 			}
 		}
@@ -590,6 +590,15 @@ func (s *server) clientCredentials(w http.ResponseWriter, r *http.Request, clien
 			tokenError(w, http.StatusBadRequest, "invalid_scope", "this client's credentials are for "+strings.Join(allowed, " ")+" only")
 			return
 		}
+	}
+	// The client's own scopes list binds this grant as it binds /authorize.
+	if bad := client.scopeRefused(scopes); bad != "" {
+		tokenError(w, http.StatusBadRequest, "invalid_scope", "this client may not ask for "+bad)
+		return
+	}
+	if len(scopes) == 0 {
+		tokenError(w, http.StatusBadRequest, "invalid_scope", "this client's scopes list holds none of the scopes its credentials are for")
+		return
 	}
 	scope := strings.Join(scopes, " ")
 	now := s.now()

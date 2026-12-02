@@ -594,17 +594,25 @@ uses such an ID; rename it.
 
 ### Redirect URIs and stored rows
 
-A registered redirect URI must be canonical: `https://host[:port]/path`, or
-`http://127.0.0.1` / `http://[::1]` for a native app (never `localhost`); no
+A registered redirect URI must be canonical: `https://host[:port]/path`. A
+loopback or `http` redirect (a native app, RFC 8252 7.3) is **configuration-only**:
+it can be set on a configured `client`, never on a registered one. No
 userinfo, fragment, wildcard, default port, trailing dot, dot segment, backslash,
 lower-case percent-encoding or IP-literal host; at most 10 per client, 512
 bytes each. The stored client row carries its own HMAC-SHA-256 (key derived with
-HKDF from the subject salt), so a database writer without the salt file cannot
-add or change a client: a row that fails its check is quarantined, not loaded,
-and the others still load. A registry restored from an old backup is detected
-against a signed file beside `subject_salt_file`; every stored client is then
-`pending` until an administrator approves it again. No secret is ever stored in
-a row, only a hash.
+HKDF from the subject salt) over the exact stored bytes, as its last member
+(`,"mac":"<43 characters of base64url>"}`, one spelling only), so a database
+writer without the salt file cannot add or change a client. A row with a
+duplicate member name (at any depth, case-folded), an unknown field, trailing
+data or a bad MAC is quarantined, not loaded, and the others still load; a
+registry of more than 2 x `max_clients` rows or 64 MiB is refused before it is
+parsed. A registry restored from an old backup is detected against a signed
+file beside `subject_salt_file`, and so is a registry file that has gone
+missing while the database remembers it: it fails closed, and every stored
+client is then `pending` until an administrator approves it again. A database
+exactly one generation ahead of the file is a crash between the two writes and
+is repaired; further ahead is a rollback. No secret is ever stored in a row,
+only a hash.
 
 ### How a model is proved
 

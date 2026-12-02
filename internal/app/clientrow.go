@@ -6,7 +6,7 @@ package app
 // So every row carries its own MAC, and the loader trusts nothing else:
 //
 //	Km  = HKDF-SHA-256(ikm = subject salt, info = "go-authn bridge client row v1")
-//	mac = HMAC-SHA-256(Km, kind || 0x00 || key || 0x00 || canonical JSON without "mac")
+//	mac = HMAC-SHA-256(Km, kind || 0x00 || key || 0x00 || the stored bytes before the final "mac" member)
 //
 // Without the salt file, someone who can write to the database cannot insert a
 // client, add a key to its jwks, change its redirect URIs, or turn a disabled
@@ -19,7 +19,8 @@ package app
 // old valid row, passes it. Against that the registry keeps a generation and a
 // digest of all its rows, in the database and in a file beside the salt file;
 // at start they must agree, or every stored client is `pending` until an
-// administrator re-approves it.
+// administrator re-approves it. A missing file is not "agreed": past the first
+// generation it is a rollback, never silently recreated.
 //
 // This slice holds the format, the loader and the rollback check. Nothing calls
 // the loader yet: the registry that serves these clients to /authorize and the
@@ -34,6 +35,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -62,6 +64,11 @@ const (
 	// A row is a few hundred bytes plus, at most, 16 KiB of keys.
 	maxClientRowBytes = 64 << 10
 	maxClientJWKSLen  = 16 << 10
+
+	// The registry as a whole is bounded before a byte is parsed: a client and
+	// its tombstones are at most 2 * maxMaxClients rows.
+	maxRegistryRows  = 2 * maxMaxClients
+	maxRegistryBytes = 64 << 20
 
 	// maxStoredRefresh is the cap on a stored client's refresh_lifetime.
 	maxStoredRefresh = 30 * 24 * time.Hour
@@ -142,18 +149,34 @@ func clientRowKey(salt []byte) ([]byte, error) {
 	return hkdf.Key(sha256.New, salt, nil, clientRowLabel, 32)
 }
 
-// canonicalRow is raw without its "mac", with sorted keys and no insignificant
-// whitespace. Numbers keep their text. It is best-effort: what is not a JSON
-// object, or has data after it, has no valid MAC (rawMAC reads it with
-// json.Unmarshal, which refuses both), so verifyRow refuses it there.
-func canonicalRow(raw []byte) (map[string]any, []byte) {
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.UseNumber()
-	var m map[string]any
-	_ = dec.Decode(&m)
-	delete(m, "mac")
-	canon, _ := json.Marshal(m)
-	return m, canon
+// macMember is how a stored row ends: its MAC is the LAST member, a fixed
+// 43-character base64url text. The MAC covers the exact bytes before it, so
+// nothing is re-serialised: another spelling of the same JSON (an escape, a
+// space, a number written another way) is another row, and fails.
+const (
+	macMemberPrefix = `,"mac":"`
+	macTextLen      = 43 // base64url of 32 bytes, no padding
+	macMemberLen    = len(macMemberPrefix) + macTextLen + len(`"}`)
+)
+
+// splitMAC returns the bytes the MAC covers and the MAC text of a stored row.
+// It refuses a row that does not end with a MAC member, and a MAC text that is
+// not the strict, canonical base64url of 32 bytes (the last character of an
+// unpadded base64 text has unused bits, which a lax decoder ignores).
+func splitMAC(raw []byte) (covered []byte, mac string, err error) {
+	if len(raw) < macMemberLen+1 || raw[0] != '{' || !bytes.HasSuffix(raw, []byte(`"}`)) {
+		return nil, "", errors.New("the MAC is missing: a row ends with its MAC member")
+	}
+	at := len(raw) - macMemberLen
+	if string(raw[at:at+len(macMemberPrefix)]) != macMemberPrefix {
+		return nil, "", errors.New("the MAC is missing or not the last member of the row")
+	}
+	mac = string(raw[at+len(macMemberPrefix) : len(raw)-2])
+	b, derr := base64.RawURLEncoding.Strict().DecodeString(mac)
+	if derr != nil || len(b) != sha256.Size {
+		return nil, "", errors.New("the MAC is not the canonical base64url of 32 bytes")
+	}
+	return raw[:at], mac, nil
 }
 
 // rowMAC covers the kind and the key, so that a valid row cannot be renamed or
@@ -171,11 +194,17 @@ func rowMAC(km []byte, kind, key string, canon []byte) []byte {
 // signRow marshals v, which must have a "mac" field, with its MAC set.
 func signRow(km []byte, kind, key string, v any, setMAC func(string)) ([]byte, error) {
 	setMAC("")
-	// A value that cannot be marshalled fails at the final Marshal below.
-	raw, _ := json.Marshal(v)
-	_, canon := canonicalRow(raw)
-	setMAC(base64.RawURLEncoding.EncodeToString(rowMAC(km, kind, key, canon)))
-	return json.Marshal(v)
+	raw, err := json.Marshal(v)
+	if err != nil {
+		return nil, err
+	}
+	empty := macMemberPrefix + `"}`
+	if !bytes.HasSuffix(raw, []byte(empty)) {
+		return nil, errors.New(`a row's "mac" field is its last`)
+	}
+	covered := raw[:len(raw)-len(empty)]
+	mac := base64.RawURLEncoding.EncodeToString(rowMAC(km, kind, key, covered))
+	return append(append([]byte{}, covered...), macMemberPrefix+mac+`"}`...), nil
 }
 
 // signClientRow is what is stored for c under key c.ID.
@@ -187,24 +216,25 @@ func signClientRow(km []byte, c *storedClient) ([]byte, error) {
 }
 
 // verifyRow says whether raw, stored under kind and key, carries a valid MAC.
-func verifyRow(km []byte, kind, key string, raw []byte) (map[string]any, error) {
-	m, canon := canonicalRow(raw)
-	got, _ := rawMAC(raw)
-	want, _ := base64.RawURLEncoding.DecodeString(got)
-	if !hmac.Equal(want, rowMAC(km, kind, key, canon)) {
-		return nil, errors.New("the MAC does not match: the row was changed, or is signed with another salt")
+func verifyRow(km []byte, kind, key string, raw []byte) error {
+	if len(raw) > maxClientRowBytes {
+		return errors.New("the row is larger than the format allows")
 	}
-	return m, nil
+	covered, mac, err := splitMAC(raw)
+	if err != nil {
+		return err
+	}
+	got, _ := base64.RawURLEncoding.Strict().DecodeString(mac)
+	if !hmac.Equal(got, rowMAC(km, kind, key, covered)) {
+		return errors.New("the MAC does not match: the row was changed, or is signed with another salt")
+	}
+	return nil
 }
 
+// rawMAC is the MAC text of a row, without parsing its JSON.
 func rawMAC(raw []byte) (string, bool) {
-	var probe struct {
-		MAC string `json:"mac"`
-	}
-	if json.Unmarshal(raw, &probe) != nil {
-		return "", false
-	}
-	return probe.MAC, probe.MAC != ""
+	_, mac, err := splitMAC(raw)
+	return mac, err == nil
 }
 
 // quarantinedRow is a row the loader refused, and why. The row is kept as it
@@ -316,12 +346,18 @@ func (c *config) registryFilePath() string {
 // readRegistryFile reads and checks the file: (nil, false) when there is none,
 // (nil, true) when it exists and cannot be trusted.
 func readRegistryFile(km []byte, path string) (st *registryState, bad bool) {
-	raw, err := os.ReadFile(path)
+	f, err := os.Open(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, false
 	}
+	var raw []byte
+	if err == nil {
+		// One byte past the cap says "too large" to verifyRow.
+		raw, err = io.ReadAll(io.LimitReader(f, maxClientRowBytes+1))
+		f.Close()
+	}
 	// Whatever else went wrong reading it left no content with a valid MAC.
-	if _, err := verifyRow(km, "registry-file", registryFileName, raw); err != nil {
+	if err := verifyRow(km, "registry-file", registryFileName, raw); err != nil {
 		return nil, true
 	}
 	var s registryState
@@ -347,12 +383,66 @@ func writeRegistryFile(path string, content []byte) error {
 	return err
 }
 
+// strictDecode decodes one JSON value into v: known fields only, no data after
+// it, and no object with a repeated name (RFC 8259 4: the names SHOULD be
+// unique, and parsers disagree on which of two wins). Names that differ only in
+// case count as repeated, because encoding/json matches fields without case.
 func strictDecode(raw []byte, v any) error {
+	if err := noDuplicateNames(raw); err != nil {
+		return err
+	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
-	// Data after the value never gets here: the row's MAC was read with
-	// json.Unmarshal first, which refuses it.
-	return dec.Decode(v)
+	if err := dec.Decode(v); err != nil {
+		return err
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return errors.New("data after the value")
+	}
+	return nil
+}
+
+// noDuplicateNames walks the tokens of raw, at every depth.
+func noDuplicateNames(raw []byte) error {
+	return walkNames(json.NewDecoder(bytes.NewReader(raw)))
+}
+
+func walkNames(dec *json.Decoder) error {
+	tok, err := dec.Token()
+	if err != nil {
+		return err
+	}
+	d, ok := tok.(json.Delim)
+	if !ok {
+		return nil
+	}
+	switch d {
+	case '{':
+		seen := map[string]bool{}
+		for dec.More() {
+			kt, err := dec.Token()
+			if err != nil {
+				return err
+			}
+			k, _ := kt.(string)
+			folded := strings.ToLower(k)
+			if seen[folded] {
+				return errors.New("an object repeats a name")
+			}
+			seen[folded] = true
+			if err := walkNames(dec); err != nil {
+				return err
+			}
+		}
+	case '[':
+		for dec.More() {
+			if err := walkNames(dec); err != nil {
+				return err
+			}
+		}
+	}
+	_, err = dec.Token() // the closing delimiter
+	return err
 }
 
 // assessRollback decides whether the registry was rolled back or replayed:
@@ -363,9 +453,16 @@ func strictDecode(raw []byte, v any) error {
 //   - the file is untrustworthy, or its generation is higher than the
 //     database's, or equal with another digest.
 //
-// A database AHEAD of the file is not one: the provider crashed between the two
-// writes, and the file is rewritten (UpdateFile).
-func assessRollback(in *clientLoad, res *clientLoadResult) {
+// A crash between the two writes of one mutation (the database first, then the
+// file) leaves the database exactly ONE generation ahead of the file, and the
+// file is then rewritten (UpdateFile). Nothing else is a crash: a database
+// further ahead, or a file that is absent while the registry is past its first
+// generation, is a restored or replaced file, and fails closed like a rollback.
+// (The only legitimate absent file is the first mutation's: generation 1.)
+//
+// nValid is the number of rows that passed their MAC; only those are the
+// registry, a row without a valid MAC is quarantined and never counts.
+func assessRollback(in *clientLoad, res *clientLoadResult, nValid int) {
 	rolled := func(why string) {
 		if !res.RolledBack {
 			res.RolledBack, res.Why = true, why
@@ -374,7 +471,7 @@ func assessRollback(in *clientLoad, res *clientLoadResult) {
 	var meta *registryMeta
 	switch {
 	case in.Meta == nil:
-		if len(in.Rows) > 0 {
+		if nValid > 0 {
 			rolled("the registry row is missing, while client rows exist")
 		}
 		if in.File != nil && in.File.Generation > 0 {
@@ -382,7 +479,7 @@ func assessRollback(in *clientLoad, res *clientLoadResult) {
 		}
 	default:
 		var m registryMeta
-		if _, err := verifyRow(in.Key, registryKind, registryMetaKey, in.Meta); err != nil {
+		if err := verifyRow(in.Key, registryKind, registryMetaKey, in.Meta); err != nil {
 			rolled("the registry row is not valid: " + err.Error())
 		} else if err := strictDecode(in.Meta, &m); err != nil {
 			rolled("the registry row cannot be read")
@@ -403,11 +500,17 @@ func assessRollback(in *clientLoad, res *clientLoadResult) {
 			rolled(fmt.Sprintf("the client registry was rolled back from generation %d to %d", in.File.Generation, meta.Generation))
 		case meta.Generation == in.File.Generation && meta.Digest != in.File.Digest:
 			rolled(fmt.Sprintf("generation %d holds other rows than the file recorded", meta.Generation))
+		case meta.Generation == in.File.Generation+1:
+			res.UpdateFile = true // a crash between the two writes of one mutation
 		case meta.Generation > in.File.Generation:
-			res.UpdateFile = true
+			rolled(fmt.Sprintf("the registry file records generation %d and the database %d: more than one write apart, which no crash explains", in.File.Generation, meta.Generation))
 		}
-	case in.File == nil && !in.FileBad && meta != nil:
-		res.UpdateFile = true // a first start, or the file was lost
+	case in.File == nil && meta != nil:
+		if meta.Generation == 1 {
+			res.UpdateFile = true // the first mutation crashed before its file was written
+		} else {
+			rolled(fmt.Sprintf("the registry file is missing, and the database is at generation %d: a restored backup is not told from a lost file", meta.Generation))
+		}
 	}
 }
 
@@ -416,39 +519,64 @@ func assessRollback(in *clientLoad, res *clientLoadResult) {
 // MAC; that the key equals the id; that the id has the shape of a generated one;
 // that the JSON decodes with known fields only; then the structure.
 func loadStoredClients(in *clientLoad) *clientLoadResult {
-	res := &clientLoadResult{Digest: registryDigest(in.Rows)}
-	assessRollback(in, res)
+	res := &clientLoadResult{}
+	// The bounds come before any parsing or hashing: a writer of the database
+	// must not make the loader read an unbounded amount. More rows than any
+	// registry can hold is not a registry: nothing loads, and the alarm is up.
+	total := 0
+	for _, raw := range in.Rows {
+		total += len(raw)
+	}
+	if len(in.Rows) > maxRegistryRows || total > maxRegistryBytes {
+		res.RolledBack = true
+		res.Why = fmt.Sprintf("the registry holds %d rows and %d bytes; at most %d rows and %d bytes", len(in.Rows), total, maxRegistryRows, maxRegistryBytes)
+		return res
+	}
 
 	keys := make([]string, 0, len(in.Rows))
 	for k := range in.Rows {
 		keys = append(keys, k)
 	}
 	sort.Strings(keys)
+	// A row is part of the registry only with a valid MAC. One without (junk
+	// written by somebody with no key) is quarantined BY NAME and the others
+	// stay: a writer must not turn every client off by adding a row.
+	valid := make(map[string][]byte, len(keys))
 	for _, key := range keys {
 		raw := in.Rows[key]
+		switch {
+		case len(raw) > maxClientRowBytes:
+			res.Quarantined = append(res.Quarantined, quarantinedRow{Key: shown(key), Reason: "the row is larger than the format allows"})
+		default:
+			if err := verifyRow(in.Key, clientRowKind, key, raw); err != nil {
+				res.Quarantined = append(res.Quarantined, quarantinedRow{Key: shown(key), Reason: err.Error()})
+				continue
+			}
+			valid[key] = raw
+		}
+	}
+	res.Digest = registryDigest(valid)
+	assessRollback(in, res, len(valid))
+
+	for _, key := range keys {
+		raw, ok := valid[key]
+		if !ok {
+			continue
+		}
 		quarantine := func(why string) {
 			res.Quarantined = append(res.Quarantined, quarantinedRow{Key: shown(key), Reason: why})
 		}
-		if len(raw) > maxClientRowBytes {
-			quarantine("the row is larger than the format allows")
+		var c storedClient
+		if err := strictDecode(raw, &c); err != nil {
+			quarantine("the row does not decode with known fields only, and no repeated name: " + err.Error())
 			continue
 		}
-		m, err := verifyRow(in.Key, clientRowKind, key, raw)
-		if err != nil {
-			quarantine(err.Error())
-			continue
-		}
-		if id, _ := m["id"].(string); id != key {
+		if c.ID != key {
 			quarantine("the row's key is not its id")
 			continue
 		}
 		if !storedClientID.MatchString(key) {
 			quarantine("the id is not a generated client ID (bc- and 26 base32 characters)")
-			continue
-		}
-		var c storedClient
-		if err := strictDecode(raw, &c); err != nil {
-			quarantine("the row does not decode with known fields only")
 			continue
 		}
 		if err := c.validate(); err != nil {
@@ -546,11 +674,8 @@ func (c *storedClient) validate() error {
 	}
 	for _, r := range c.RedirectURIs {
 		u, err := url.Parse(r)
-		if err != nil || len(r) > maxRedirectURILen || u.Host == "" || (u.Scheme != "https" && u.Scheme != "http") {
-			return errors.New("a redirect URI is not an absolute http(s) URI")
-		}
-		if u.Scheme == "http" && c.Auth != "none" {
-			return errors.New("a loopback redirect URI is for a public client")
+		if err != nil || len(r) > maxRedirectURILen || u.Host == "" || u.Scheme != "https" {
+			return errors.New("a redirect URI is not an absolute https URI (loopback is configuration-only)")
 		}
 	}
 	if err := checkScopeList(c.Scopes); err != nil {

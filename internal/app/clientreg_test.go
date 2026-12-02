@@ -86,7 +86,6 @@ func TestTheCeilingDecidesWhatNeedsASecondAdmin(t *testing.T) {
 		{"the suffix alone", "https://apps.example.org/cb", []string{"openid"}, in, false},
 		{"a look-alike", "https://evilapps.example.org/cb", []string{"openid"}, in, false},
 		{"another host", "https://other.example.org/cb", []string{"openid"}, in, false},
-		{"loopback", "http://127.0.0.1:8080/cb", []string{"openid"}, in, false},
 		{"a wider scope", "https://app.example.org/cb", []string{"openid", "groups"}, in, false},
 		{"no accounts", "https://app.example.org/cb", []string{"openid"}, nil, false},
 	} {
@@ -207,11 +206,14 @@ var redirectRejects = []string{
 	"https://-a.example.org/cb", "https://a-.example.org/cb", "https://app.example.0x1f/cb", "https://app.0x/cb",
 	"https://" + strings.Repeat("a.", 127) + "org/cb", "https://app.example.org:+80/cb", "https://app.example.org:1x/cb",
 	"https://xn--bcher-kva.example.org./cb",
+	// Loopback is configuration-only in phase 1 (design 5.5, L4): refused for
+	// a registered client, whatever its spelling.
+	"http://127.0.0.1:8080/cb", "http://127.0.0.1/cb", "http://[::1]:9000/cb", "http://[::1]/cb",
 }
 
 var redirectAccepts = []string{
 	"https://app.example.org/cb", "https://app.example.org:8443/cb?x=1", "https://app.example.org/a/b%C3%A9",
-	"http://127.0.0.1:8080/cb", "http://127.0.0.1/cb", "http://[::1]:9000/cb", "https://xn--bcher-kva.example.org/cb",
+	"https://xn--bcher-kva.example.org/cb",
 }
 
 func TestRedirectURIsAreCanonical(t *testing.T) {
@@ -261,7 +263,7 @@ func TestEachRedirectRefusalSaysWhy(t *testing.T) {
 			t.Errorf("%q: %v, want it to say %q", c.raw, err, c.want)
 		}
 	}
-	for _, raw := range []string{"https://app.example.org/cb", "https://app.example.org:8443/cb", "http://[::1]:9000/cb", "http://127.0.0.1/cb"} {
+	for _, raw := range []string{"https://app.example.org/cb", "https://app.example.org:8443/cb"} {
 		if _, err := checkRedirectURI(raw, "idp.example.org"); err != nil {
 			t.Errorf("%q: %v", raw, err)
 		}
@@ -312,8 +314,8 @@ func FuzzCanonicalRedirectURI(f *testing.F) {
 		if strings.ContainsAny(raw, " \t\r\n\\#*") || r.Host == "idp.example.org" || r.Host == "localhost" {
 			t.Fatalf("%q accepted with a forbidden part", raw)
 		}
-		if (u.Scheme == "https") == r.Loopback {
-			t.Fatalf("%q: scheme %s and loopback %v", raw, u.Scheme, r.Loopback)
+		if u.Scheme != "https" {
+			t.Fatalf("%q: scheme %s accepted", raw, u.Scheme)
 		}
 		if _, err := checkRedirectURI(raw, "idp.example.org"); err != nil {
 			t.Fatalf("%q: not deterministic", raw)
@@ -385,14 +387,14 @@ func loadIn(t *testing.T, km []byte, rows map[string][]byte, gen uint64, file *r
 
 func TestAGoodRowLoads(t *testing.T) {
 	km := testKm(t)
-	res := loadIn(t, km, rowsOf(t, km, goodClient(idA), goodClient(idB)), 3, nil)
+	res := loadIn(t, km, rowsOf(t, km, goodClient(idA), goodClient(idB)), 1, nil)
 	if len(res.Quarantined) != 0 || res.RolledBack || len(res.Clients) != 2 {
 		t.Fatalf("%+v", res)
 	}
 	if c := res.byID(idB); c == nil || c.Effective != clientActive || c.Outside {
 		t.Errorf("%+v", c)
 	}
-	if res.Generation != 3 || !res.UpdateFile {
+	if res.Generation != 1 || !res.UpdateFile {
 		t.Errorf("generation %d, update file %v", res.Generation, res.UpdateFile)
 	}
 }
@@ -431,7 +433,7 @@ func TestARowIsBoundToItsKeyAndKind(t *testing.T) {
 	if len(res.Quarantined) != 1 {
 		t.Errorf("a row signed with another salt loaded: %+v", res)
 	}
-	if _, err := verifyRow(km, registryKind, idA, raw); err == nil {
+	if err := verifyRow(km, registryKind, idA, raw); err == nil {
 		t.Error("a client row verified as another kind")
 	}
 	if _, err := clientRowKey([]byte("short")); err == nil {
@@ -475,14 +477,14 @@ func TestAWellSignedButMalformedRowIsQuarantined(t *testing.T) {
 	if len(res.Quarantined) != 1 {
 		t.Error("a short id loaded")
 	}
-	var m map[string]any
-	raw, _ := signClientRow(km, goodClient(idA))
-	_ = json.Unmarshal(raw, &m)
-	delete(m, "mac")
-	m["extra"] = 1
-	_, canon := canonicalRow(mustJSON(m))
-	m["mac"] = base64.RawURLEncoding.EncodeToString(rowMAC(km, clientRowKind, idA, canon))
-	res = loadStoredClients(&clientLoad{Rows: map[string][]byte{idA: mustJSON(m)}, Key: km, Ceiling: ceilingForTest(t)})
+	// A row with a field this version does not know, correctly signed: build
+	// its bytes by hand, with the MAC last.
+	good := goodClient(idA)
+	good.V = 1
+	body, _ := json.Marshal(good)
+	body = append(body[:len(body)-len(`,"mac":""}`)], `,"extra":1`...)
+	signed := append(append([]byte{}, body...), macMemberPrefix+base64.RawURLEncoding.EncodeToString(rowMAC(km, clientRowKind, idA, body))+`"}`...)
+	res = loadStoredClients(&clientLoad{Rows: map[string][]byte{idA: signed}, Key: km, Ceiling: ceilingForTest(t)})
 	if len(res.Quarantined) != 1 || !strings.Contains(res.Quarantined[0].Reason, "known fields") {
 		t.Errorf("an unknown field: %+v", res)
 	}
@@ -732,7 +734,7 @@ func TestEachRowRuleIsNeeded(t *testing.T) {
 	}
 	public := func(c *storedClient) {
 		c.Auth, c.SecretAlg, c.SecretHash = "none", "", ""
-		c.RedirectURIs = []string{"http://127.0.0.1:1/cb"}
+		c.RedirectURIs = []string{"https://app.example.org/cb"}
 	}
 	good := map[string]func(c *storedClient){
 		"a secret client": func(c *storedClient) {},

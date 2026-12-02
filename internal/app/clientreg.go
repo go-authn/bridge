@@ -138,10 +138,10 @@ func (b *clientRegistrationBlock) check(c *config) error {
 
 // withinCeiling says whether a client's redirect URIs, scopes and accounts are
 // all inside the ceiling. A client that is not needs a second administrator
-// (design 6.3); a loopback redirect is never inside it.
+// (design 6.3).
 func (b *clientRegistrationBlock) withinCeiling(redirects []redirectURI, scopes, accounts []string) bool {
 	for _, r := range redirects {
-		if r.Loopback || !b.hosts.allows(r.Host) {
+		if !b.hosts.allows(r.Host) {
 			return false
 		}
 	}
@@ -272,6 +272,22 @@ func (c *clientBlock) scopeRefused(scopes []string) string {
 		}
 	}
 	return ""
+}
+
+// clipScopes is the scopes of a grant this client may still have: all of them
+// when it has no list, else those the list holds, in the grant's order. It never
+// adds one.
+func (c *clientBlock) clipScopes(granted []string) []string {
+	if len(c.Scopes) == 0 {
+		return granted
+	}
+	var out []string
+	for _, s := range granted {
+		if slices.Contains(c.Scopes, s) {
+			out = append(out, s)
+		}
+	}
+	return out
 }
 
 // checkReservedID refuses a configured client ID that could be taken for a

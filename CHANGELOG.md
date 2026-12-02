@@ -13,7 +13,11 @@ v0.23.6 are described in their [GitHub releases](https://github.com/go-authn/bri
   registered from the web portal. Absent, off. This release holds the
   configuration, the canonical redirect URI rules and the stored-row format
   (per-row HMAC, quarantine, rollback detection); nothing registers a client
-  yet. The docs-site page waits for the last slice.
+  yet. A registered redirect URI is https only; loopback stays
+  configuration-only. The docs-site page waits for the last slice.
+- A refresh token is now clipped to the client's current `scopes` list
+  (never widened), `client_credentials` honours it, and a loopback redirect
+  is compared as sent (escaped path, no fragment, a real port).
 - `client { scopes = [...] }`: when set, `/authorize` and the device grant
   refuse any other scope with `invalid_scope`. Unset: unchanged.
 - `local { admins }` no longer needs a `mail` block; only the invitation page
