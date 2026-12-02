@@ -70,6 +70,19 @@ var catES = map[string]string{
 	"confirm.yes":    "Sí, soy yo",
 	"confirm.no":     "No",
 
+	"consent.ttl":             "Permitir",
+	"consent.title":           "%s quiere que inicie sesión",
+	"consent.host":            "Será devuelto a",
+	"consent.id":              "ID de la aplicación",
+	"consent.recv":            "Recibirá",
+	"h.consent.warn":          "<strong>Continúe solo si reconoce este sitio.</strong> Esta aplicación se registró desde el portal; el nombre que da no está verificado.",
+	"consent.cancel":          "Cancelar",
+	"consent.scope.openid":    "un identificador estable para usted",
+	"consent.scope.profile":   "su nombre",
+	"consent.scope.email":     "su dirección de correo electrónico",
+	"consent.scope.eduperson": "sus atributos institucionales (eduPerson)",
+	"consent.scope.groups":    "sus grupos",
+
 	"open.wait": "Un momento…",
 
 	"acct.title":      "Mi cuenta",

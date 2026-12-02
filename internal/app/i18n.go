@@ -169,6 +169,21 @@ var catalogue = map[string][2]string{
 	"confirm.yes": {"Oui, c'est moi", "Yes, it is me"},
 	"confirm.no":  {"Non", "No"},
 
+	"consent.ttl":   {"Autoriser", "Allow"},
+	"consent.title": {"%s demande à vous connecter", "%s wants you to sign in"},
+	"consent.host":  {"Vous serez renvoyé vers", "You will be sent back to"},
+	"consent.id":    {"Identifiant de l'application", "Application ID"},
+	"consent.recv":  {"Elle recevra", "It will receive"},
+	"h.consent.warn": {
+		"<strong>Ne continuez que si vous reconnaissez ce site.</strong> Cette application a été enregistrée depuis le portail ; le nom qu'elle donne n'est pas vérifié.",
+		"<strong>Only continue if you recognise this site.</strong> This application was registered from the portal; the name it gives is not verified."},
+	"consent.cancel":          {"Annuler", "Cancel"},
+	"consent.scope.openid":    {"un identifiant stable pour vous", "a stable identifier for you"},
+	"consent.scope.profile":   {"votre nom", "your name"},
+	"consent.scope.email":     {"votre adresse électronique", "your email address"},
+	"consent.scope.eduperson": {"vos attributs d'établissement (eduPerson)", "your institutional attributes (eduPerson)"},
+	"consent.scope.groups":    {"vos groupes", "your groups"},
+
 	"open.wait": {"Un instant…", "One moment…"},
 
 	"acct.title":    {"Mon compte", "My account"},
@@ -259,6 +274,9 @@ func dynamicKeys() []string {
 		k = append(k, v)
 	}
 	k = append(k, "device.err.rate", "device.err.code", "access.kind.ssh", "access.kind.x509", "access.kind.wireguard")
+	for _, sc := range registrableScopes {
+		k = append(k, "consent.scope."+sc)
+	}
 	sort.Strings(k)
 	return k
 }

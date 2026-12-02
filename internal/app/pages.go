@@ -165,6 +165,7 @@ var pageTitles = map[string]string{
 	"invite":      "inv.title",
 	"device":      "device.title",
 	"confirm":     "confirm.ttl",
+	"consent":     "consent.ttl",
 }
 
 // show executes a page, in the request's language, with what every page has:

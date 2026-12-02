@@ -18,6 +18,15 @@ v0.23.6 are described in their [GitHub releases](https://github.com/go-authn/bri
 - A refresh token is now clipped to the client's current `scopes` list
   (never widened), `client_credentials` honours it, and a loopback redirect
   is compared as sent (escaped path, no fragment, a real port).
+- First-use interstitial for portal-registered clients (IDs `bc-...`): after
+  sign-in and before the code is issued, the person is shown the client's name,
+  the host the code goes to and the scopes, and answers with a CSRF-protected
+  `POST /consent`. The approval is stored (kind `client_seen`, keyed by an HMAC of
+  person and client) until the client's review date, and is void when the
+  client's scopes or redirect hosts change. `prompt=none` shows nothing and
+  answers `consent_required`; `prompt=consent` asks again. Configured clients
+  are unchanged. Stored clients are not wired to `/authorize` yet, so nothing
+  reaches this in production until the registry slice.
 - `client { scopes = [...] }`: when set, `/authorize` and the device grant
   refuse any other scope with `invalid_scope`. Unset: unchanged.
 - `local { admins }` no longer needs a `mail` block; only the invitation page

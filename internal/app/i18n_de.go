@@ -70,6 +70,19 @@ var catDE = map[string]string{
 	"confirm.yes":    "Ja, ich bin es",
 	"confirm.no":     "Nein",
 
+	"consent.ttl":             "Erlauben",
+	"consent.title":           "%s möchte, dass Sie sich anmelden",
+	"consent.host":            "Sie werden zurückgeleitet an",
+	"consent.id":              "Anwendungs-ID",
+	"consent.recv":            "Sie erhält",
+	"h.consent.warn":          "<strong>Fahren Sie nur fort, wenn Sie diese Website kennen.</strong> Diese Anwendung wurde über das Portal registriert; der Name, den sie angibt, ist nicht geprüft.",
+	"consent.cancel":          "Abbrechen",
+	"consent.scope.openid":    "eine stabile Kennung für Sie",
+	"consent.scope.profile":   "Ihren Namen",
+	"consent.scope.email":     "Ihre E-Mail-Adresse",
+	"consent.scope.eduperson": "Ihre Einrichtungsattribute (eduPerson)",
+	"consent.scope.groups":    "Ihre Gruppen",
+
 	"open.wait": "Einen Moment …",
 
 	"acct.title":      "Mein Konto",
