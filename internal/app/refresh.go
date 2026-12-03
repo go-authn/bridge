@@ -111,12 +111,10 @@ func (s *server) rotate(w http.ResponseWriter, r *http.Request, client *clientBl
 		return
 	}
 	// The grant that goes on is the narrowed one: it does not come back if the
-	// list is widened again.
+	// list is widened again. The grant is the one read and checked above, which
+	// refused it when nothing of it was left; were it empty here the token would
+	// carry no scope, never more.
 	g.scopes = client.clipScopes(g.scopes)
-	if len(g.scopes) == 0 {
-		tokenError(w, http.StatusBadRequest, "invalid_grant", "this client may no longer ask for the scopes of this grant")
-		return
-	}
 	scopes := narrowed(g.scopes, asked)
 	// RFC 8707 2.2: a refresh may ask for a token for one of the resources
 	// the grant is for; the refresh token keeps the whole grant. Checked
