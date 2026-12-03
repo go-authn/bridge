@@ -29,6 +29,49 @@ func TestSplitMACHasOneSpelling(t *testing.T) {
 	}
 }
 
+// The shape guards of splitMAC, one at a time, on rows of the right length.
+func TestSplitMACShapeGuards(t *testing.T) {
+	a := strings.Repeat("A", macTextLen)
+	tail := macMemberPrefix + a + `"}`
+	for name, raw := range map[string]string{
+		"empty":            ``,
+		"the tail alone":   tail,
+		"short":            `{` + tail[:len(tail)-1],
+		"not an object":    `[1` + tail,
+		"no closing brace": `{"id":"x"` + macMemberPrefix + a + `"]`,
+	} {
+		if _, _, err := splitMAC([]byte(raw)); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}
+
+// scopeRefused: no list refuses nothing; a list refuses the first scope it lacks.
+func TestScopeRefused(t *testing.T) {
+	c := &clientBlock{}
+	if got := c.scopeRefused([]string{"x"}); got != "" {
+		t.Errorf("no list: %q", got)
+	}
+	c.Scopes = []string{"a"}
+	if got := c.scopeRefused([]string{"a", "b", "c"}); got != "b" {
+		t.Errorf("list [a]: %q", got)
+	}
+	if got := c.scopeRefused([]string{"a"}); got != "" {
+		t.Errorf("list [a], asked a: %q", got)
+	}
+}
+
+// A request that does not parse, or is not a loopback http one, is refused
+// without a crash.
+func TestRedirectAllowedRefusesWhatIsNotLoopbackHTTP(t *testing.T) {
+	c := &clientBlock{RedirectURIs: []string{"http://127.0.0.1:5/cb"}}
+	for _, got := range []string{"http://[::1", "%zz", "https://127.0.0.1:5/cb", "http://example.com:5/cb", "ftp://127.0.0.1:5/cb"} {
+		if redirectAllowed(c, got) {
+			t.Errorf("%q: accepted", got)
+		}
+	}
+}
+
 // Each refusal of verifyRow and signRow says what it refused, so that a guard
 // removed is seen even where a later check refuses the same row.
 func TestRowRefusalsSayWhy(t *testing.T) {
