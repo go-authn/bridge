@@ -451,8 +451,8 @@ func walkNames(dec *json.Decoder) error {
 			// reproduce. Nothing we store has a name outside ASCII, so none is
 			// accepted, at any depth (the jwks included): ASCII folds the same
 			// way in both.
-			for i := 0; i < len(k); i++ {
-				if k[i] >= 0x80 {
+			for _, c := range k {
+				if c >= utf8.RuneSelf {
 					return errors.New("an object has a name outside ASCII")
 				}
 			}

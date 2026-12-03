@@ -538,3 +538,52 @@ func TestEachReadOfTheStoredRegistryRefusesOnItsOwn(t *testing.T) {
 		r.sql(t, `DELETE FROM bridge_state WHERE kind = '`+kind+`' AND k = 'junk'`)
 	}
 }
+
+// Only a regular file is the registry file: a link to a good one, a path that
+// cannot be looked at, and a directory are each a file that cannot be trusted.
+func TestOnlyARegularFileIsTheRegistryFile(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("links are not made the same way on Windows")
+	}
+	r := newRegFixture(t)
+	km := r.reg.km
+	content, err := signRegistryFile(km, 0, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	real := filepath.Join(dir, "real")
+	if err := writeRegistryFile(real, content); err != nil {
+		t.Fatal(err)
+	}
+	if st, bad := readRegistryFile(km, real); st == nil || bad {
+		t.Fatalf("the good file: %v %v", st, bad)
+	}
+	link := filepath.Join(dir, "link")
+	if err := os.Symlink(real, link); err != nil {
+		t.Fatal(err)
+	}
+	if st, bad := readRegistryFile(km, link); st != nil || !bad {
+		t.Errorf("a link to a good file was trusted: %v %v", st, bad)
+	}
+	if st, bad := readRegistryFile(km, filepath.Join(real, "under")); st != nil || !bad {
+		t.Errorf("a path under a file was read as absent: %v %v", st, bad)
+	}
+	if st, bad := readRegistryFile(km, dir); st != nil || !bad {
+		t.Errorf("a directory was trusted: %v %v", st, bad)
+	}
+}
+
+// A name outside ASCII is refused, down to the first character that is not.
+func TestAnObjectNameOutsideASCIIIsRefused(t *testing.T) {
+	var v map[string]any
+	for _, name := range []string{"\u0080", "ſ", "aK"} {
+		raw, _ := json.Marshal(map[string]any{name: 1})
+		if err := strictDecode(raw, &v); err == nil || !strings.Contains(err.Error(), "outside ASCII") {
+			t.Errorf("the name %q: %v", name, err)
+		}
+	}
+	if err := strictDecode([]byte(`{"a":1,"~":2,"\u007f":3}`), &v); err != nil {
+		t.Errorf("names that are ASCII: %v", err)
+	}
+}
