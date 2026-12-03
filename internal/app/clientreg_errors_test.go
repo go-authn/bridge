@@ -559,6 +559,9 @@ func TestOnlyARegularFileIsTheRegistryFile(t *testing.T) {
 	if st, bad := readRegistryFile(km, real); st == nil || bad {
 		t.Fatalf("the good file: %v %v", st, bad)
 	}
+	if st, bad := readRegistryFile(km, filepath.Join(dir, "absent")); st != nil || bad {
+		t.Errorf("an absent file is not a file that cannot be trusted: %v %v", st, bad)
+	}
 	link := filepath.Join(dir, "link")
 	if err := os.Symlink(real, link); err != nil {
 		t.Fatal(err)
