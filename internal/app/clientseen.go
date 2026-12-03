@@ -78,10 +78,10 @@ type pendingConsent struct {
 	who      *person
 }
 
-// consentClient finds a client by ID at the time of the answer. Stored clients
-// are not wired to the server yet (slice 2); until then only configured ones
-// resolve, and a portal client is refused -- the safe side. Tests replace it.
-var consentClient = func(s *server, id string) (*clientBlock, bool) { return s.cfg.client(id) }
+// consentClient finds a client by ID at the time of the answer: a configured one,
+// or a stored one that is active now (a disabled, deleted, pending or past-review
+// client does not resolve). Tests replace it.
+var consentClient = func(s *server, id string) (*clientBlock, bool) { return s.clientByID(id) }
 
 // consentState is what the interstitial remembers, built at first use so that
 // a provider without a portal client costs nothing.
@@ -169,8 +169,11 @@ func (s *server) consentRequired(l *login, who *person) bool {
 	if !ok || rec.FP != clientFingerprint(l.client) {
 		return true
 	}
-	// A host that cannot be read is in no pair (rememberSeen keeps none).
+	// A host that cannot be read is in no pair (rememberSeen keeps none): ask.
 	host := redirectHost(l)
+	if host == "" {
+		return true
+	}
 	for _, p := range rec.Pairs {
 		if p.Host == host && coversScopes(p.Scopes, l.scopes) {
 			return false
@@ -339,18 +342,23 @@ func (s *server) consentAnswer(w http.ResponseWriter, r *http.Request) {
 		s.page(w, http.StatusBadRequest, "This approval expired or was already answered; start again from the application.")
 		return
 	}
+	// The client is looked up again (design 5.1), for Cancel as much as for
+	// Continue: it may have been removed, or lost the redirect URI, while the page
+	// was open, and an error must not be sent to a URI it no longer registers.
+	// A client past its review date is pending, so it is as gone.
+	cl, found := consentClient(s, p.clientID)
+	if found && !cl.reviewAt.IsZero() && !cl.reviewAt.After(s.now()) {
+		found = false
+	}
+	if !found || !redirectAllowed(cl, p.l.redirectURI) {
+		s.logf("consent: %s is gone or no longer registers %q", p.clientID, p.l.redirectURI)
+		s.page(w, http.StatusBadRequest, "This application changed while you were answering; start again from the application.")
+		return
+	}
 	if r.PostForm.Get("consent") != "yes" {
 		s.logf("consent: %s declined %s", orUnnamed(p.who.username), p.l.client.ID)
 		s.counters.inc("bridge_logins_total", "consent_declined")
 		s.finishError(w, r, p.l, "access_denied", "the person declined to sign in to this application")
-		return
-	}
-	// The client is looked up again (design 5.1): it may have been removed, or
-	// lost the redirect URI or the scope, while the page was open.
-	cl, found := consentClient(s, p.clientID)
-	if !found || !redirectAllowed(cl, p.l.redirectURI) {
-		s.logf("consent: %s is gone or no longer registers %q", p.clientID, p.l.redirectURI)
-		s.page(w, http.StatusBadRequest, "This application changed while you were answering; start again from the application.")
 		return
 	}
 	if cl.scopeRefused(p.l.scopes) != "" {
