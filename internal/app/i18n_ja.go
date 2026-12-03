@@ -70,6 +70,20 @@ var catJA = map[string]string{
 	"confirm.yes":    "はい、私です",
 	"confirm.no":     "いいえ",
 
+	"consent.ttl":             "許可",
+	"consent.title":           "%s がサインインを求めています",
+	"consent.host":            "戻り先",
+	"consent.id":              "アプリケーション ID",
+	"consent.by":              "登録者 / 登録日",
+	"consent.recv":            "受け取る情報",
+	"h.consent.warn":          "<strong>このサイトに心当たりがある場合のみ続けてください。</strong> このアプリケーションはポータルから登録されたもので、表示される名前は確認されていません。",
+	"consent.cancel":          "キャンセル",
+	"consent.scope.openid":    "あなたを識別する固定の ID",
+	"consent.scope.profile":   "あなたの名前",
+	"consent.scope.email":     "あなたのメールアドレス",
+	"consent.scope.eduperson": "あなたの所属機関の属性 (eduPerson)",
+	"consent.scope.groups":    "あなたのグループ",
+
 	"open.wait": "しばらくお待ちください…",
 
 	"acct.title":      "マイアカウント",

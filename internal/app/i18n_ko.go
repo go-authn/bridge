@@ -70,6 +70,20 @@ var catKO = map[string]string{
 	"confirm.yes":    "예, 본인입니다",
 	"confirm.no":     "아니요",
 
+	"consent.ttl":             "허용",
+	"consent.title":           "%s에서 로그인을 요청합니다",
+	"consent.host":            "되돌아갈 곳",
+	"consent.id":              "애플리케이션 ID",
+	"consent.by":              "등록자 / 등록일",
+	"consent.recv":            "받게 되는 정보",
+	"h.consent.warn":          "<strong>이 사이트를 알아보시는 경우에만 계속하세요.</strong> 이 애플리케이션은 포털에서 등록되었으며, 표시되는 이름은 확인되지 않았습니다.",
+	"consent.cancel":          "취소",
+	"consent.scope.openid":    "회원님을 식별하는 고정 ID",
+	"consent.scope.profile":   "회원님의 이름",
+	"consent.scope.email":     "회원님의 이메일 주소",
+	"consent.scope.eduperson": "회원님의 소속 기관 속성(eduPerson)",
+	"consent.scope.groups":    "회원님의 그룹",
+
 	"open.wait": "잠시만 기다려 주세요…",
 
 	"acct.title":      "내 계정",

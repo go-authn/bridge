@@ -57,6 +57,8 @@ type sealedLogin struct {
 	Pending     saml.Pending `json:"q"`
 	Started     bool         `json:"t,omitempty"`
 	MaxAge      *int         `json:"m,omitempty"`
+	// ForceConsent is prompt=consent (clientseen.go).
+	ForceConsent bool `json:"f,omitempty"`
 }
 
 // loginAEAD is the cipher logins are sealed with.
@@ -84,7 +86,7 @@ func (s *server) sealLogin(id string, l *login, expires time.Time) (string, erro
 		ID: id, Expires: expires.Unix(), Kind: l.kind, DeviceCode: l.deviceCode,
 		Client: clientID, RedirectURI: l.redirectURI, State: l.state, Nonce: l.nonce,
 		Challenge: l.challenge, Scopes: l.scopes, Resources: l.resources, Options: l.options, Pending: l.pending,
-		Started: l.started, MaxAge: maxAgePtr(l.maxAge),
+		Started: l.started, MaxAge: maxAgePtr(l.maxAge), ForceConsent: l.forceConsent,
 	})
 	if err != nil {
 		return "", err
@@ -146,7 +148,7 @@ func (s *server) openLogin(v string) (string, *login, time.Time, error) {
 		kind: sl.Kind, deviceCode: sl.DeviceCode, client: client, redirectURI: sl.RedirectURI,
 		state: sl.State, nonce: sl.Nonce, challenge: sl.Challenge, scopes: sl.Scopes, resources: sl.Resources,
 		options: sl.Options, pending: sl.Pending, started: sl.Started,
-		maxAge: maxAgeOf(sl.MaxAge),
+		maxAge: maxAgeOf(sl.MaxAge), forceConsent: sl.ForceConsent,
 	}, expires, nil
 }
 
