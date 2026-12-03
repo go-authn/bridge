@@ -1,0 +1,2 @@
+go test fuzz v1
+string("\uff21\uff24\uff2d\uff29\uff2e")

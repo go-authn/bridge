@@ -1,0 +1,2 @@
+go test fuzz v1
+string("\u1d2c\u1d30\u1d39\u1d35\u1d3a")

@@ -34,9 +34,13 @@ func TestNormalizeClientNameRefuses(t *testing.T) {
 		{"symbols only", "-_.", "letter"},
 		{"mixed latin cyrillic", "Pаypal", "mixes"}, // Cyrillic а
 		{"mixed latin greek", "Alpha α", "mixes"},
+		{"fullwidth latin", "ＩＴ Ｓｅｃｕｒｉｔｙ", "compatibility"},
+		{"fullwidth admin", "ＡＤＭＩＮ", "compatibility"},
+		{"modifier letters", "ᴬᴰᴹᴵᴺ", "compatibility"},
+		{"digraph", "Aǆ", "compatibility"},
 		{"han", "漢字", "not Latin"},
 		{"arabic digit", "a٣", "not allowed"},
-		{"fullwidth digit", "a１", "not allowed"},
+		{"fullwidth digit", "a１", "compatibility"},
 		{"tab", "a\tb", "not allowed"},
 		{"newline", "a\nb", "not allowed"},
 		{"nul", "a\x00b", "not allowed"},
@@ -45,8 +49,8 @@ func TestNormalizeClientNameRefuses(t *testing.T) {
 		{"zwsp", "a​b", "not allowed"},
 		{"zwj", "a‍b", "not allowed"},
 		{"bom", string(rune(0xFEFF)) + "ab", "not allowed"},
-		{"nbsp", "a b", "not allowed"},
-		{"ideographic space", "a　b", "not allowed"},
+		{"nbsp", "a b", "compatibility"},
+		{"ideographic space", "a　b", "compatibility"},
 		{"leading space", " ab", "spaces"},
 		{"trailing space", "ab ", "spaces"},
 		{"double space", "a  b", "spaces"},
@@ -114,6 +118,14 @@ func TestCheckClientName(t *testing.T) {
 		if _, err := checkClientName(tc.in, reserved, existing); err == nil || !strings.Contains(err.Error(), tc.frag) {
 			t.Errorf("checkClientName(%q) = %v; want an error mentioning %q", tc.in, err, tc.frag)
 		}
+	}
+	// A reserved entry written in compatibility forms still matches its plain
+	// spelling, through the NFKC key.
+	if clientNameKey("ＩＴ Ｓｅｃｕｒｉｔｙ") != clientNameKey("IT Security") {
+		t.Error("the NFKC key does not map fullwidth letters")
+	}
+	if _, err := checkClientName("it security", []string{"ＩＴ Ｓｅｃｕｒｉｔｙ"}, nil); err == nil {
+		t.Error("a fullwidth reserved entry did not match")
 	}
 	// The reserved check sees the NFC form of what was typed.
 	if _, err := checkClientName("Café", []string{"Café"}, nil); err == nil {

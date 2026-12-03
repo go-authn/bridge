@@ -61,6 +61,11 @@ func normalizeClientName(raw string) (string, error) {
 	if n > maxClientNameRunes {
 		return "", fmt.Errorf("the name is longer than %d characters", maxClientNameRunes)
 	}
+	// Compatibility forms (fullwidth, modifier letters, digraphs such as U+01C6)
+	// are Latin by script yet look like, or fold to, other names: refuse them.
+	if !norm.NFKC.IsNormalString(name) {
+		return "", errors.New("the name holds compatibility characters (fullwidth, modifier or digraph forms)")
+	}
 	script := ""
 	letters := 0
 	var prev rune
@@ -103,11 +108,13 @@ func scriptOf(r rune) string {
 	return ""
 }
 
-// clientNameKey is the comparison key of a name: NFC, full Unicode case
-// folding, NFC again. A fresh cases.Caser per call keeps it safe for
-// concurrent use (a Caser holds state).
+// clientNameKey is the comparison key of a name: NFKC, full Unicode case
+// folding, NFKC again. NFKC also maps the compatibility forms that the profile
+// refuses, so a reserved name written in fullwidth letters still matches (the
+// reserved list is not profile-checked). A fresh cases.Caser per call keeps it
+// safe for concurrent use (a Caser holds state).
 func clientNameKey(name string) string {
-	return norm.NFC.String(cases.Fold().String(norm.NFC.String(name)))
+	return norm.NFKC.String(cases.Fold().String(norm.NFKC.String(name)))
 }
 
 // checkClientName normalises raw and refuses it when it breaks the profile,
@@ -126,6 +133,9 @@ func checkClientName(raw string, reserved, existing []string) (string, error) {
 			return "", fmt.Errorf("the name %q is reserved", name)
 		}
 	}
+	// existing is a snapshot: two concurrent registrations can both pass this
+	// check. Making the check and the write one locked step belongs to the
+	// store (slice 2), not to this pure function.
 	for _, e := range existing {
 		if clientNameKey(e) == key {
 			return "", fmt.Errorf("the name %q is already taken", name)
