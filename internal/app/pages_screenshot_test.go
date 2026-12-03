@@ -208,7 +208,7 @@ func TestPageScreenshots(t *testing.T) {
 		if err := json.Unmarshal([]byte(comboJSON), &combo); err != nil {
 			p.fatalf("%s: combo: %v", label, err)
 		}
-		if tn := templateOf(name); tn != "localenroll" && tn != "accountopen" {
+		if tn := templateOf(name); tn != "localenroll" && tn != "accountopen" && tn != "consent" {
 			if combo.Options != len(languages) || combo.Value != sh.lang || combo.GoShown || combo.Pressed != sh.theme {
 				p.fatalf("%s: combo %+v", label, combo)
 			}

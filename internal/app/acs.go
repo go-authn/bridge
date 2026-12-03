@@ -116,6 +116,11 @@ func (s *server) finishLogin(w http.ResponseWriter, r *http.Request, l *login, w
 		s.finishError(w, r, l, "access_denied", why)
 		return
 	}
+	// A portal client the person has not approved yet is asked about, or refused
+	// for prompt=none, before anything is issued (clientseen.go).
+	if s.firstUse(w, r, l, who) {
+		return
+	}
 	// A local account's line names the passkey that signed in, the first eight
 	// characters of its row key, as the enrolment line does. Nothing else of
 	// the person is printed: no mail, no name, no group.

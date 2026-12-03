@@ -191,6 +191,8 @@ func (s *server) authorize(w http.ResponseWriter, r *http.Request) {
 		resources:   resources,
 		options:     opts,
 		maxAge:      maxAge,
+
+		forceConsent: slices.Contains(prompts, "consent"),
 	}
 	s.startLogin(w, r, l)
 }

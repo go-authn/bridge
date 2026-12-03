@@ -571,6 +571,21 @@ suffix (`.org`, `.github.io`) is refused. Only `openid`, `profile`, `email`,
 `eduperson` and `groups` can be listed: the scopes that open the bridge's own
 services (`ssh`, `nfs`, `kerberos`, `wireguard`, `ssf`) stay configuration-only.
 
+### First use of a portal client
+
+A client registered from the web is typed in by an administrator, so the first
+time a person signs in to one they are shown who is asking: its name (not
+verified), the host their code is about to be sent to (taken from this request's
+redirect URI) and the scopes it will receive. **Continue** posts back with a CSRF
+token bound to the sign-in in progress; **Cancel** returns `access_denied` to the
+redirect URI that was already validated. The answer is remembered until the
+client's `review_after` date and forgotten when its scopes or redirect hosts
+change. `prompt=none` never shows the page and answers `consent_required` until
+the person has approved the client; `prompt=consent` asks again. Clients
+declared in the configuration file never show it. A pending answer is held in
+memory for ten minutes: after a restart, or on another instance, the person
+starts again from the application.
+
 ### Per-client `scopes`
 
 ```hcl

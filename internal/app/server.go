@@ -114,6 +114,8 @@ type server struct {
 	started  time.Time
 	// revLists is the revocation lists as last issued (revlists.go).
 	revLists listCache
+	// consentSt is the first-use interstitial's memory (clientseen.go).
+	consentSt consentState
 }
 
 // A login is somebody on their way to their IdP and back.
@@ -141,6 +143,9 @@ type login struct {
 	maxAge int
 	// expires is when the login, sealed in its cookie, stops opening.
 	expires time.Time
+	// forceConsent is prompt=consent: the first-use page is shown again even to
+	// a person who approved the client (clientseen.go).
+	forceConsent bool
 }
 
 // An issuedToken is an access token this provider still honours: what
@@ -284,6 +289,7 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("POST /saml/acs", s.limited(s.acs))
 	mux.HandleFunc("POST /device_authorization", s.limited(s.deviceAuthorization))
 	mux.HandleFunc("/device", s.device)
+	mux.HandleFunc("POST /consent", s.limited(s.consentAnswer))
 	mux.HandleFunc("POST /ssh/certificate", s.sshCertificate)
 	mux.HandleFunc("GET /ssh/krl", s.sshKRL)
 	mux.HandleFunc("GET /ssh/krl.sig", s.sshKRLSig)

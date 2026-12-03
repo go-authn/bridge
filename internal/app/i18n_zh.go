@@ -71,6 +71,20 @@ var catZH = map[string]string{
 	"confirm.yes":    "是的，是我本人",
 	"confirm.no":     "否",
 
+	"consent.ttl":             "允许",
+	"consent.title":           "%s 请求您登录",
+	"consent.host":            "您将被送回到",
+	"consent.id":              "应用 ID",
+	"consent.by":              "注册人 / 注册日期",
+	"consent.recv":            "它将获得",
+	"h.consent.warn":          "<strong>仅当您认识此网站时才继续。</strong> 此应用是从门户注册的；它所给出的名称未经验证。",
+	"consent.cancel":          "取消",
+	"consent.scope.openid":    "您的稳定标识符",
+	"consent.scope.profile":   "您的姓名",
+	"consent.scope.email":     "您的电子邮件地址",
+	"consent.scope.eduperson": "您的机构属性（eduPerson）",
+	"consent.scope.groups":    "您的所属群组",
+
 	"open.wait": "请稍候…",
 
 	"acct.title":      "我的账户",
