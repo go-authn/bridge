@@ -151,7 +151,9 @@ func (s *server) finishLogin(w http.ResponseWriter, r *http.Request, l *login, w
 	if err := s.stillThere(l.client); err != nil {
 		s.codes.take(code)
 		s.logf("login: %v", err)
-		s.finishError(w, r, l, "access_denied", "this application is no longer available")
+		// A page, never a redirect: the client is gone, and what it registered
+		// is no address to send the person to (RFC 6749 4.1.2.1).
+		s.page(w, http.StatusUnauthorized, "Refusé : cette application n'est plus disponible. / Refused: this application is no longer available.")
 		return
 	}
 	u, _ := url.Parse(l.redirectURI)

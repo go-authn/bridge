@@ -797,8 +797,20 @@ func (c *storedClient) validateCredential() error {
 	if c.Auth != "client_secret_basic" && c.Auth != "client_secret_post" && c.SecretPrevUntil != 0 {
 		return errors.New("an overlap without a secret")
 	}
+	// The overlap of a previous secret is at most seven days from the write that
+	// began it (design 6.6: 0, 1 h, 24 h or 7 days); a row that says later was
+	// not written by a rotation, and its old secret would be good for years.
+	if c.SecretPrevUntil != 0 {
+		began := max(c.CreatedAt, c.UpdatedAt)
+		if c.SecretPrevUntil > began+maxSecretOverlap+60 {
+			return errors.New("an overlap longer than the longest the design allows")
+		}
+	}
 	return nil
 }
+
+// maxSecretOverlap is the longest overlap of a previous secret, in seconds.
+const maxSecretOverlap = 7 * 24 * 3600
 
 // clientsInRows is a convenience for callers that have only the clients.
 func (r *clientLoadResult) byID(id string) *loadedClient {

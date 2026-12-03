@@ -1,2 +1,0 @@
-go test fuzz v1
-[]byte("{\"id\":\"bc-aaaaaaaaaaaaaaaaaaaaaaaaaa\",\"name\":\"Lab\",\"auth\":\"none\",\"redirect_uris\":[\"https://app.example.org/cb\"],\"scopes\":[\"openid\"],\"status\":\"active\"}")

@@ -226,10 +226,21 @@ func (s *server) exchangeCode(w http.ResponseWriter, r *http.Request, client *cl
 		tokenError(w, http.StatusInternalServerError, "server_error", "")
 		return
 	}
+	spent := []string{jti}
+	rt, family := s.newRefresh(client, g.who, g.scopes, g.resources, jti)
+	// A stored client removed between issue and here: the refresh family is
+	// already taken back by newRefresh, and the answer is not a 200 (design 5.1).
+	if err := s.stillThere(client); err != nil {
+		if family != "" {
+			s.revokeFamily(family)
+		}
+		s.logf("token: %v", err)
+		tokenError(w, http.StatusUnauthorized, "invalid_client", "client authentication failed")
+		return
+	}
 	s.counters.inc("bridge_tokens_issued_total", "authorization_code")
 	s.logf("token: authorization_code issued to %s for %s", client.ID, orUnnamed(g.who.username))
-	spent := []string{jti}
-	if rt, family := s.newRefresh(client, g.who, g.scopes, g.resources, jti); rt != "" {
+	if rt != "" {
 		resp["refresh_token"] = rt
 		spent = append(spent, spentFamily+family)
 	}

@@ -140,6 +140,26 @@ func (l *lease) held() bool {
 	return !l.lost.Load() && l.now().Unix() < l.val.Until
 }
 
+// errLeaseLost is why a fenced write was refused.
+var errLeaseLost = errors.New("the client registry lease is no longer ours")
+
+// fence touches the lease row inside tx, matching the exact value this process
+// wrote: one row affected means it is still ours and stays ours until tx ends.
+func (l *lease) fence(tx *sql.Tx) error {
+	l.mu.Lock()
+	mine := string(l.mine)
+	l.mu.Unlock()
+	res, err := tx.Exec(`UPDATE bridge_state SET v = v WHERE kind = `+l.p.b.arg(1)+` AND k = `+l.p.b.arg(2)+` AND v = `+l.p.b.arg(3), leaseKind, leaseKey, mine)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n != 1 {
+		l.lost.Store(true)
+		return errLeaseLost
+	}
+	return nil
+}
+
 // run renews the lease until ctx ends, then releases it.
 func (l *lease) run(ctx context.Context, logf func(string, ...any)) {
 	tick := time.NewTicker(leaseHeartbeat)

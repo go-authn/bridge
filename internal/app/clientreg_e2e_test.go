@@ -33,8 +33,22 @@ func TestAStoredClientEndToEnd(t *testing.T) {
 		"scope": {"openid"}, "state": {"st1"}, "nonce": {"n1"}, "code_challenge": {ch}, "code_challenge_method": {"S256"}}
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, httptest.NewRequest("GET", r.s.cfg.Issuer+"/authorize?"+q.Encode(), nil))
+	// A refusal is also a 302 (to the client's redirect URI, with error=): the
+	// answer is the start of the login, not the client's own URI.
 	if w.Code != http.StatusFound {
 		t.Fatalf("/authorize for a stored client: %d %s", w.Code, w.Body.String())
+	}
+	if loc := locationOf(t, w); loc.Path != "/saml/choose" || loc.Query().Get("error") != "" {
+		t.Fatalf("/authorize for a stored client did not start a login: %s", loc)
+	}
+	var sealed string
+	for _, ck := range w.Result().Cookies() {
+		if ck.Name == loginCookie {
+			sealed = ck.Value
+		}
+	}
+	if sealed == "" {
+		t.Fatalf("/authorize sealed no login")
 	}
 	q.Set("client_id", "bc-"+strings.Repeat("a", 26))
 	w = httptest.NewRecorder()
@@ -45,9 +59,14 @@ func TestAStoredClientEndToEnd(t *testing.T) {
 
 	// 2. The login comes back from the IdP: a first use of this client is a
 	// consent page, not a code.
-	l := &login{
-		kind: "authorize", client: b, redirectURI: "https://app.example.org/cb", state: "st1",
-		nonce: "n1", challenge: ch, scopes: []string{"openid"}, maxAge: -1,
+	// The login /authorize sealed is the one that is opened, with the stored
+	// client resolved again by its ID: nothing is built by hand.
+	_, l, _, err := r.s.openLogin(sealed)
+	if err != nil {
+		t.Fatalf("the login /authorize sealed does not open: %v", err)
+	}
+	if l.client == nil || l.client.ID != c.ID || !l.client.stored || l.nonce != "n1" || l.state != "st1" {
+		t.Fatalf("the opened login: %+v", l)
 	}
 	who := &person{idp: idpEntity, subject: "alice@" + idpScope, username: "alice"}
 	page := httptest.NewRecorder()
@@ -75,12 +94,20 @@ func TestAStoredClientEndToEnd(t *testing.T) {
 	}
 	raw, _ := base64.RawURLEncoding.DecodeString(parts[1])
 	var claims struct {
-		Aud   string `json:"aud"`
-		Nonce string `json:"nonce"`
+		Iss   string          `json:"iss"`
+		Sub   string          `json:"sub"`
+		Aud   json.RawMessage `json:"aud"`
+		Nonce string          `json:"nonce"`
 	}
-	json.Unmarshal(raw, &claims)
-	if claims.Aud != c.ID || claims.Nonce != "n1" {
-		t.Errorf("the ID token: aud %q nonce %q", claims.Aud, claims.Nonce)
+	if err := json.Unmarshal(raw, &claims); err != nil {
+		t.Fatal(err)
+	}
+	if claims.Iss != r.s.cfg.Issuer || claims.Sub == "" || claims.Nonce != "n1" ||
+		(string(claims.Aud) != `"`+c.ID+`"` && string(claims.Aud) != `["`+c.ID+`"]`) {
+		t.Errorf("the ID token: iss %q sub %q aud %s nonce %q", claims.Iss, claims.Sub, claims.Aud, claims.Nonce)
+	}
+	if _, ok := body["access_token"].(string); !ok {
+		t.Errorf("no access token: %v", body)
 	}
 
 	// 4. The administrator disables the client: no new tokens, the same code

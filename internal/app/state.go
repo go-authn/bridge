@@ -148,11 +148,24 @@ type rowPut struct {
 // that records its digest must never be seen apart (a crash between two
 // transactions would show a digest mismatch, which is a rollback alarm).
 func (p *persister) putMany(rows []rowPut) error {
+	return p.putManyFenced(rows, nil)
+}
+
+// putManyFenced is putMany that also checks, INSIDE the transaction, that the
+// lease row is still the holder's: the UPDATE takes the row's lock until the
+// commit, so a holder that another start has displaced cannot write, however
+// its own clock reads (a fencing check, not the process's belief).
+func (p *persister) putManyFenced(rows []rowPut, l *lease) error {
 	tx, err := p.b.db.Begin()
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
+	if l != nil {
+		if err := l.fence(tx); err != nil {
+			return err
+		}
+	}
 	for _, r := range rows {
 		if _, err := tx.Exec(`DELETE FROM bridge_state WHERE kind = `+p.b.arg(1)+` AND k = `+p.b.arg(2), r.kind, r.k); err != nil {
 			return err

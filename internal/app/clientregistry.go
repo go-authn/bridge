@@ -113,16 +113,33 @@ func openRegistry(cfg *config, p *persister, now func() time.Time, logf func(str
 		return nil, fmt.Errorf("client registry: %w", err)
 	}
 	r.snap.Store(sn)
+	r.logSnap(sn)
+	return r, nil
+}
+
+func (r *clientRegistry) logSnap(sn *regSnap) {
 	if sn.rolledBack {
-		logf("client registry: %s; every stored client is pending until an administrator accepts the rollback and approves it again", sn.why)
+		r.logf("client registry: %s; every stored client is pending until an administrator accepts the rollback and approves it again", sn.why)
 	}
 	for _, q := range sn.quarantined {
-		logf("client registry: quarantined: %s", q)
+		r.logf("client registry: quarantined: %s", q)
 	}
 	for _, w := range sn.warnings {
-		logf("client registry: %s", w)
+		r.logf("client registry: %s", w)
 	}
-	return r, nil
+}
+
+// degraded says why /readyz is not green on the registry's account: a
+// quarantined row or a rollback alarm (design 5.2), or "".
+func (r *clientRegistry) degraded() string {
+	sn := r.snap.Load()
+	switch {
+	case sn.rolledBack:
+		return "rollback: " + sn.why
+	case len(sn.quarantined) > 0:
+		return fmt.Sprintf("%d row(s) quarantined", len(sn.quarantined))
+	}
+	return ""
 }
 
 // read loads the rows, the registry row and the file, and builds a snapshot.
@@ -278,10 +295,23 @@ func (r *clientRegistry) list() []*regClient {
 // creates the file at generation 0 (registry creation) or rewrites a file that
 // lags by one generation, when the feature is on.
 func (r *clientRegistry) begin(l *lease) error {
+	if l == nil {
+		return errors.New("client registry: no lease to begin under")
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.lease = l
-	sn := r.snap.Load()
+	// ⛔ The rows are read AGAIN now that the lease is held (design 5.2: lease,
+	// then load). What was read before the lease may lack a change another
+	// process committed since; serving or writing from it is a stale client or a
+	// false rollback alarm.
+	sn, err := r.read()
+	if err != nil {
+		r.lease = nil
+		return fmt.Errorf("client registry: %w", err)
+	}
+	r.snap.Store(sn)
+	r.logSnap(sn)
 	if r.ceiling == nil || sn.rolledBack {
 		return nil
 	}
@@ -341,7 +371,7 @@ func (r *clientRegistry) commitLocked(puts map[string]*storedClient) error {
 		return err
 	}
 	rows = append(rows, rowPut{registryKind, registryMetaKey, meta, registryExpiry})
-	if err := r.p.putMany(rows); err != nil {
+	if err := r.p.putManyFenced(rows, r.lease); err != nil {
 		return err
 	}
 	werr := r.writeFileLocked(gen, valid)
