@@ -36,7 +36,7 @@ func clientSecretKey(salt []byte) ([]byte, error) {
 	if len(salt) < 32 {
 		return nil, errors.New("the subject salt is shorter than 32 bytes")
 	}
-	return hkdf.Key(sha256.New, salt, nil, clientSecretLabel, 32)
+	return deriveKey(salt, clientSecretLabel)
 }
 
 // hashClientSecret is the stored tag of secret for client id.
@@ -70,10 +70,20 @@ func wellFormedSecret(s string) bool {
 	return err == nil
 }
 
+// deriveKey is how a key of the registry is derived from the salt; a test
+// replaces it to force the failure of one derivation.
+var deriveKey = func(salt []byte, label string) ([]byte, error) {
+	return hkdf.Key(sha256.New, salt, nil, label, 32)
+}
+
+// randRead is where the registry and the lease draw random bytes; a test
+// replaces it to force the failure that crypto/rand reports.
+var randRead = rand.Read
+
 // newClientSecret is a fresh secret: 32 random bytes.
 func newClientSecret() (string, error) {
 	var b [32]byte
-	if _, err := rand.Read(b[:]); err != nil {
+	if _, err := randRead(b[:]); err != nil {
 		return "", err
 	}
 	return base64.RawURLEncoding.EncodeToString(b[:]), nil

@@ -3,6 +3,7 @@
 package app
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -414,5 +415,126 @@ func TestASecretMatchNeedsItsShapeAndACurrentHash(t *testing.T) {
 	prevOnly := &clientBlock{ID: "bc-x", secretHashPrev: hashClientSecret(k, "bc-x", secret), secretPrevUntil: now.Add(time.Minute)}
 	if prevOnly.matchesSecret(k, secret, now) {
 		t.Error("a client with no current secret matched its previous one")
+	}
+}
+
+func swapSeams(t *testing.T) {
+	t.Helper()
+	rr, mr, dk := randRead, marshalRow, deriveKey
+	t.Cleanup(func() { randRead, marshalRow, deriveKey = rr, mr, dk })
+}
+
+func regIn(name string) newClientIn {
+	return newClientIn{
+		Name: name, Auth: "client_secret_basic", RedirectURIs: []string{"https://app.example.org/cb"},
+		Scopes: []string{"openid"}, Accounts: []string{accountsLocal}, CreatedBy: "alice", Status: clientPending,
+	}
+}
+
+// Every draw of random bytes can fail, and each failure refuses the step that
+// needed it; none is read as a secret of zeros.
+func TestARandomSourceThatFailsRefusesEachDraw(t *testing.T) {
+	r := newRegFixture(t)
+	swapSeams(t)
+	failAt := func(n int) {
+		randRead = func(b []byte) (int, error) {
+			if len(b) == n {
+				return 0, errors.New("no entropy")
+			}
+			return len(b), nil
+		}
+	}
+	failAt(32)
+	if _, err := newClientSecret(); err == nil || !strings.Contains(err.Error(), "no entropy") {
+		t.Errorf("a secret from a failing source: %v", err)
+	}
+	if _, _, err := r.reg.create(regIn("Secret app")); err == nil || !strings.Contains(err.Error(), "no entropy") {
+		t.Errorf("a client secret from a failing source: %v", err)
+	}
+	failAt(16)
+	if _, _, err := r.reg.create(regIn("Id app")); err == nil || !strings.Contains(err.Error(), "no entropy") {
+		t.Errorf("a client id from a failing source: %v", err)
+	}
+	failAt(32)
+	r.lease.release()
+	if l, err := acquireLease(r.s.state, r.clock); err == nil || !strings.Contains(err.Error(), "no entropy") {
+		if l != nil {
+			l.release()
+		}
+		t.Errorf("a lease nonce from a failing source: %v", err)
+	}
+}
+
+// A row that cannot be marshalled is not written: not a client row, not the
+// registry row, not the file.
+func TestAMarshalThatFailsWritesNothing(t *testing.T) {
+	r := newRegFixture(t)
+	swapSeams(t)
+	failOn := func(f func(v any) bool) {
+		marshalRow = func(v any) ([]byte, error) {
+			if f(v) {
+				return nil, errors.New("cannot marshal")
+			}
+			return json.Marshal(v)
+		}
+	}
+	failOn(func(v any) bool { _, ok := v.(*storedClient); return ok })
+	if _, _, err := r.reg.create(regIn("Row app")); err == nil || !strings.Contains(err.Error(), "cannot marshal") {
+		t.Errorf("a client row that cannot be marshalled: %v", err)
+	}
+	failOn(func(v any) bool { _, ok := v.(*registryMeta); return ok })
+	if _, _, err := r.reg.create(regIn("Meta app")); err == nil || !strings.Contains(err.Error(), "cannot marshal") {
+		t.Errorf("a registry row that cannot be marshalled: %v", err)
+	}
+	if n := len(r.reg.list()); n != 0 {
+		t.Errorf("%d clients were stored by creates that failed", n)
+	}
+
+	failOn(func(v any) bool { _, ok := v.(*registryState); return ok })
+	path := r.s.cfg.registryFilePath()
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	reg, err := openRegistry(r.s.cfg, r.s.state, r.clock, func(string, ...any) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := reg.begin(r.lease); err == nil || !strings.Contains(err.Error(), "cannot marshal") {
+		t.Errorf("a registry file that cannot be marshalled: %v", err)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Errorf("a file was written by a marshal that failed: %v", err)
+	}
+}
+
+// Either derivation of a key can fail, and the registry does not open on a
+// half of its keys.
+func TestAKeyThatCannotBeDerivedRefusesTheRegistry(t *testing.T) {
+	r := newRegFixture(t)
+	swapSeams(t)
+	for _, label := range []string{clientRowLabel, clientSecretLabel} {
+		deriveKey = func(salt []byte, l string) ([]byte, error) {
+			if l == label {
+				return nil, errors.New("cannot derive")
+			}
+			return make([]byte, 32), nil
+		}
+		if _, err := openRegistry(r.s.cfg, r.s.state, r.clock, func(string, ...any) {}); err == nil || !strings.Contains(err.Error(), "cannot derive") {
+			t.Errorf("a registry opened although %q could not be derived: %v", label, err)
+		}
+	}
+}
+
+// Each of the two reads of the stored registry refuses on its own: a row whose
+// expiry is not a number fails the read of its kind, whatever the other kind says.
+func TestEachReadOfTheStoredRegistryRefusesOnItsOwn(t *testing.T) {
+	sqliteOnly(t)
+	r := newRegFixture(t)
+	for _, kind := range []string{clientRowKind, registryKind} {
+		r.sql(t, `INSERT INTO bridge_state (kind, k, v, expires) VALUES ('`+kind+`', 'junk', 'v', 'soon')`)
+		if _, err := openRegistry(r.s.cfg, r.s.state, r.clock, func(string, ...any) {}); err == nil {
+			t.Errorf("a registry opened over an unreadable %s row", kind)
+		}
+		r.sql(t, `DELETE FROM bridge_state WHERE kind = '`+kind+`' AND k = 'junk'`)
 	}
 }

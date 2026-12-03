@@ -29,7 +29,6 @@ package app
 
 import (
 	"bytes"
-	"crypto/hkdf"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/base64"
@@ -152,7 +151,7 @@ func clientRowKey(salt []byte) ([]byte, error) {
 	if len(salt) < 32 {
 		return nil, errors.New("the subject salt is shorter than 32 bytes")
 	}
-	return hkdf.Key(sha256.New, salt, nil, clientRowLabel, 32)
+	return deriveKey(salt, clientRowLabel)
 }
 
 // macMember is how a stored row ends: its MAC is the LAST member, a fixed
@@ -197,10 +196,14 @@ func rowMAC(km []byte, kind, key string, canon []byte) []byte {
 	return h.Sum(nil)
 }
 
+// marshalRow is how a row is written as JSON; a test replaces it to force the
+// failure of a marshal.
+var marshalRow = json.Marshal
+
 // signRow marshals v, which must have a "mac" field, with its MAC set.
 func signRow(km []byte, kind, key string, v any, setMAC func(string)) ([]byte, error) {
 	setMAC("")
-	raw, err := json.Marshal(v)
+	raw, err := marshalRow(v)
 	if err != nil {
 		return nil, err
 	}

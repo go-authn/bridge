@@ -21,7 +21,6 @@ package app
 // client" (acs.go, loginseal.go, authorize.go).
 
 import (
-	"crypto/rand"
 	"encoding/base32"
 	"encoding/json"
 	"errors"
@@ -391,7 +390,7 @@ func (r *clientRegistry) create(in newClientIn) (*storedClient, string, error) {
 		return nil, "", fmt.Errorf("the name %q is taken by %s", name, other)
 	}
 	idb := make([]byte, 16)
-	if _, err := rand.Read(idb); err != nil {
+	if _, err := randRead(idb); err != nil {
 		return nil, "", err
 	}
 	id := storedClientPrefix + strings.ToLower(base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(idb))
