@@ -586,6 +586,30 @@ declared in the configuration file never show it. A pending answer is held in
 memory for ten minutes: after a restart, or on another instance, the person
 starts again from the application.
 
+### Stored clients and `authn-bridge clients`
+
+With the block set and a `state` block, the provider keeps a registry of stored
+clients. A stored client's secret is never kept: only its keyed hash. The client
+is looked up again at every use, so a disabled or deleted client stops at once
+(a login, a code or a refresh token already in flight is refused, not finished).
+Its grants are `authorization_code` and `refresh_token` only, it never reaches
+the `ssh`, `x509`, `kerberos`, `wireguard` or `ssf` endpoints, and a client past
+its review date counts as pending. One provider holds the registry lease at a
+time (45 s, renewed every 10 s).
+
+```
+authn-bridge clients list            --config /etc/authn-bridge
+authn-bridge clients disable         --config /etc/authn-bridge <client-id>
+authn-bridge clients delete          --config /etc/authn-bridge <client-id>
+authn-bridge clients requarantine    --config /etc/authn-bridge <client-id>
+authn-bridge clients accept-rollback --config /etc/authn-bridge
+```
+
+The changes need the lease, so stop the provider (or wait for its lease to
+lapse); each is recorded with the operating-system user. `accept-rollback`
+acknowledges a registry file older than the database (a restored backup) and
+sets every active or disabled client to pending.
+
 ### Per-client `scopes`
 
 ```hcl

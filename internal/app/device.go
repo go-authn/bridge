@@ -365,6 +365,10 @@ func (s *server) pollDevice(w http.ResponseWriter, r *http.Request, client *clie
 				tokenError(w, http.StatusBadRequest, "invalid_grant", "access has been disabled")
 				return
 			}
+			if errors.Is(err, errClientGone) {
+				tokenError(w, http.StatusUnauthorized, "invalid_client", "client authentication failed")
+				return
+			}
 			if errors.Is(err, errKindRefused) {
 				tokenError(w, http.StatusBadRequest, "access_denied", "this client does not take this kind of account")
 				return

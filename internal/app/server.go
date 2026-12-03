@@ -31,6 +31,9 @@ type server struct {
 	limiter *rateLimiter
 	// state writes the long-lived stores through to a database (state.go).
 	state *persister
+	// clients are the clients registered from the portal (clientregistry.go):
+	// nil without a state block.
+	clients *clientRegistry
 	// ssfStreams and ssfEvents are the SSF transmitter's streams and its
 	// undelivered events, by stream/jti (ssf.go).
 	ssfStreams *ttl[storedStream]
@@ -162,6 +165,11 @@ type issuedToken struct {
 	// federated person: a token is held to it as a refresh grant is
 	// (localAccountGone), so removing the key ends what the key bought.
 	credential string
+	// client is the ID of the client the token was issued to. Empty in a token
+	// issued before it was kept, which is honoured until it expires: a stored
+	// client's token is held to the client (userinfo), so deleting a client ends
+	// what it bought.
+	client string
 }
 
 // who is the person as refused() knows them, from what the token recorded.
@@ -233,6 +241,14 @@ func newServer(cfg *config, log io.Writer) (*server, error) {
 	}
 	if s.certs, err = loadCertStore(cfg.CertificatesFile); err != nil {
 		return nil, fmt.Errorf("certificates_file: %w", err)
+	}
+	// The registry is read before the stores that name clients (refresh tokens),
+	// so that they find a stored client where they look for it.
+	if cfg.State != nil {
+		s.state = &persister{b: cfg.State, logf: s.logf, count: s.counters.inc}
+		if s.clients, err = openRegistry(cfg, s.state, now, s.logf); err != nil {
+			return nil, err
+		}
 	}
 	if err := s.persistStores(); err != nil {
 		return nil, err

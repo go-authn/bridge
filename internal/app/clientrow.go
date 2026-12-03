@@ -19,12 +19,13 @@ package app
 // old valid row, passes it. Against that the registry keeps a generation and a
 // digest of all its rows, in the database and in a file beside the salt file;
 // at start they must agree, or every stored client is `pending` until an
-// administrator re-approves it. A missing file is not "agreed": past the first
-// generation it is a rollback, never silently recreated.
+// administrator re-approves it. A missing file is not "agreed": it is a
+// rollback at every generation, never silently recreated (the registry writes
+// it at generation 0 when it is created).
 //
-// This slice holds the format, the loader and the rollback check. Nothing calls
-// the loader yet: the registry that serves these clients to /authorize and the
-// token endpoint is the next slice.
+// This file holds the format, the loader and the rollback check; the registry
+// that serves these clients (clientregistry.go) calls them at start and after
+// every change.
 
 import (
 	"bytes"
@@ -292,6 +293,9 @@ type clientLoadResult struct {
 	Generation uint64
 	RolledBack bool
 	Why        string
+	// Valid are the rows that passed their MAC, by key: the registry the digest
+	// is over, and what a mutation adds to.
+	Valid map[string][]byte
 	// UpdateFile says the registry file lags the database (a crash between the
 	// two writes, or a first start) and should be rewritten.
 	UpdateFile bool
@@ -599,6 +603,7 @@ func loadStoredClients(in *clientLoad) *clientLoadResult {
 		}
 	}
 	res.Digest = registryDigest(valid)
+	res.Valid = valid
 	assessRollback(in, res, len(valid))
 
 	for _, key := range keys {
