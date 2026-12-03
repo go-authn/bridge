@@ -107,6 +107,12 @@ func TestRowRefusalsSayWhy(t *testing.T) {
 // A truncated or broken document is refused, and in bounded time: the walk
 // must stop at the first token error.
 func TestTheNameWalkStopsAtABrokenDocument(t *testing.T) {
+	// A repeated name below the top is refused too.
+	for _, raw := range []string{`{"a":{"b":1,"b":2}}`, `[{"a":1,"A":2}]`, `{"x":[{"a":1},{"b":1,"B":2}]}`} {
+		if err := noDuplicateNames([]byte(raw)); err == nil {
+			t.Errorf("%q: accepted", raw)
+		}
+	}
 	for _, raw := range []string{``, `{`, `{"a"`, `{"a":`, `{"a":1,`, `{"a":1,:}`, `[`, `[1,`, `[{"a":1`, `{"a":[1,{"b"`, `{"a":1 "b":2}`} {
 		done := make(chan error, 1)
 		go func() { done <- noDuplicateNames([]byte(raw)) }()

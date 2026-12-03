@@ -420,11 +420,10 @@ func walkNames(dec *json.Decoder) error {
 	case '{':
 		seen := map[string]bool{}
 		for dec.More() {
-			kt, _ := dec.Token() // on an error kt is nil, which is no name
-			k, isName := kt.(string)
-			if !isName {
-				return errors.New("an object holds something that is not a name")
-			}
+			// On an error kt is nil and k empty; the error is sticky in dec, so
+			// the walk of the value below returns it.
+			kt, _ := dec.Token()
+			k, _ := kt.(string)
 			folded := strings.ToLower(k)
 			if seen[folded] {
 				return errors.New("an object repeats a name")
