@@ -154,8 +154,9 @@ func TestRollbackWithoutTheFileIsSeen(t *testing.T) {
 	if c := res.byID(idA); c == nil || c.Effective != clientPending {
 		t.Errorf("%+v", c)
 	}
-	// The one legitimate absent file: the first mutation crashed before writing it.
-	if res := loadIn(t, km, old, 1, nil); res.RolledBack || !res.UpdateFile {
+	// No absent file is legitimate, generation 1 included (round 2, N2): the file
+	// is written at generation 0 when the registry is created.
+	if res := loadIn(t, km, old, 1, nil); !res.RolledBack || res.UpdateFile {
 		t.Errorf("generation 1: %+v", res)
 	}
 	// Rows with no registry row and no file at all.

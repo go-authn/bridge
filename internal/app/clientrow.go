@@ -43,6 +43,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"syscall"
 	"time"
 	"unicode/utf8"
 )
@@ -69,6 +70,10 @@ const (
 	// its tombstones are at most 2 * maxMaxClients rows.
 	maxRegistryRows  = 2 * maxMaxClients
 	maxRegistryBytes = 64 << 20
+
+	// maxQuarantineReported bounds the rows the loader names: the rest is one
+	// line that says how many were left out.
+	maxQuarantineReported = 64
 
 	// maxStoredRefresh is the cap on a stored client's refresh_lifetime.
 	maxStoredRefresh = 30 * 24 * time.Hour
@@ -346,7 +351,17 @@ func (c *config) registryFilePath() string {
 // readRegistryFile reads and checks the file: (nil, false) when there is none,
 // (nil, true) when it exists and cannot be trusted.
 func readRegistryFile(km []byte, path string) (st *registryState, bad bool) {
-	f, err := os.Open(path)
+	// Lstat first: a FIFO put in its place would block the open and stall the
+	// start, and nothing but a regular file is the registry file. O_NONBLOCK
+	// covers the swap between the two calls.
+	fi, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, false
+	}
+	if err != nil || !fi.Mode().IsRegular() {
+		return nil, true
+	}
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, false
 	}
@@ -424,6 +439,16 @@ func walkNames(dec *json.Decoder) error {
 			// the walk of the value below returns it.
 			kt, _ := dec.Token()
 			k, _ := kt.(string)
+			// encoding/json matches a field name under Unicode simple folding
+			// (U+017F is s, U+212A is k), which strings.ToLower does not
+			// reproduce. Nothing we store has a name outside ASCII, so none is
+			// accepted, at any depth (the jwks included): ASCII folds the same
+			// way in both.
+			for i := 0; i < len(k); i++ {
+				if k[i] >= 0x80 {
+					return errors.New("an object has a name outside ASCII")
+				}
+			}
 			folded := strings.ToLower(k)
 			if seen[folded] {
 				return errors.New("an object repeats a name")
@@ -457,7 +482,7 @@ func walkNames(dec *json.Decoder) error {
 // file is then rewritten (UpdateFile). Nothing else is a crash: a database
 // further ahead, or a file that is absent while the registry is past its first
 // generation, is a restored or replaced file, and fails closed like a rollback.
-// (The only legitimate absent file is the first mutation's: generation 1.)
+// (No absent file is legitimate: the file exists from generation 0.)
 //
 // nValid is the number of rows that passed their MAC; only those are the
 // registry, a row without a valid MAC is quarantined and never counts.
@@ -505,11 +530,10 @@ func assessRollback(in *clientLoad, res *clientLoadResult, nValid int) {
 			rolled(fmt.Sprintf("the registry file records generation %d and the database %d: more than one write apart, which no crash explains", in.File.Generation, meta.Generation))
 		}
 	case in.File == nil && meta != nil:
-		if meta.Generation == 1 {
-			res.UpdateFile = true // the first mutation crashed before its file was written
-		} else {
-			rolled(fmt.Sprintf("the registry file is missing, and the database is at generation %d: a restored backup is not told from a lost file", meta.Generation))
-		}
+		// There is no legitimate absent file: the registry writes it at generation
+		// 0 when it is created, before its first mutation, so even generation 1 with
+		// no file is a lost file or a restored database.
+		rolled(fmt.Sprintf("the registry file is missing, and the database is at generation %d: a restored backup is not told from a lost file", meta.Generation))
 	}
 }
 
@@ -522,19 +546,39 @@ func loadStoredClients(in *clientLoad) *clientLoadResult {
 	// The bounds come before any parsing or hashing: a writer of the database
 	// must not make the loader read an unbounded amount. More rows than any
 	// registry can hold is not a registry: nothing loads, and the alarm is up.
-	total := 0
-	for _, raw := range in.Rows {
+	//
+	// Only a row whose key has the shape of a generated id counts toward the row
+	// bound: a key of another shape can never be a client, and a writer must not
+	// turn every client off with a heap of keyless rows. Such rows are
+	// quarantined by name (the first maxQuarantineReported of them, then one line
+	// with the count) and never parsed. A row of the right shape but with no
+	// valid MAC still counts: nothing tells it from a client before the MAC.
+	total, shaped := 0, 0
+	for k, raw := range in.Rows {
 		total += len(raw)
+		if storedClientID.MatchString(k) {
+			shaped++
+		}
 	}
-	if len(in.Rows) > maxRegistryRows || total > maxRegistryBytes {
+	if shaped > maxRegistryRows || total > maxRegistryBytes {
 		res.RolledBack = true
-		res.Why = fmt.Sprintf("the registry holds %d rows and %d bytes; at most %d rows and %d bytes", len(in.Rows), total, maxRegistryRows, maxRegistryBytes)
+		res.Why = fmt.Sprintf("the registry holds %d rows and %d bytes; at most %d rows and %d bytes", shaped, total, maxRegistryRows, maxRegistryBytes)
 		return res
 	}
 
-	keys := make([]string, 0, len(in.Rows))
+	keys := make([]string, 0, shaped)
+	misshapen := 0
 	for k := range in.Rows {
+		if !storedClientID.MatchString(k) {
+			if misshapen++; misshapen <= maxQuarantineReported {
+				res.Quarantined = append(res.Quarantined, quarantinedRow{Key: shown(k), Reason: "the key is not the shape of a generated client ID"})
+			}
+			continue
+		}
 		keys = append(keys, k)
+	}
+	if misshapen > maxQuarantineReported {
+		res.Quarantined = append(res.Quarantined, quarantinedRow{Key: "...", Reason: fmt.Sprintf("%d more rows whose key is not the shape of a generated client ID", misshapen-maxQuarantineReported)})
 	}
 	sort.Strings(keys)
 	// A row is part of the registry only with a valid MAC. One without (junk
