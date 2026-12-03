@@ -134,9 +134,13 @@ func (s *server) openLogin(v string) (string, *login, time.Time, error) {
 	}
 	var client *clientBlock
 	if sl.Kind != "account" {
-		var ok bool
-		if client, ok = s.cfg.client(sl.Client); !ok {
-			return "", nil, time.Time{}, errLoginExpired
+		// ⛔ Asked again by ID, from the registry as well as the configuration. A
+		// client that is gone is an error here, never a nil client: a nil client is
+		// the account page's login (acs.go finishLogin), and a login for an
+		// application must not end there.
+		var err error
+		if client, err = s.resolveClient(sl.Client); err != nil || client == nil {
+			return "", nil, time.Time{}, loginClientGone{err}
 		}
 	}
 	// What the configuration allowed when the login started must still be
@@ -150,6 +154,16 @@ func (s *server) openLogin(v string) (string, *login, time.Time, error) {
 		options: sl.Options, pending: sl.Pending, started: sl.Started,
 		maxAge: maxAgeOf(sl.MaxAge), forceConsent: sl.ForceConsent,
 	}, expires, nil
+}
+
+// loginClientGone is errLoginExpired to the person, and errClientGone to the
+// code: the application's client is no longer there.
+type loginClientGone struct{ err error }
+
+func (e loginClientGone) Error() string { return errLoginExpired.Error() }
+func (e loginClientGone) Unwrap() error { return e.err }
+func (e loginClientGone) Is(t error) bool {
+	return t == errLoginExpired || t == errClientGone
 }
 
 var (

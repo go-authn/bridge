@@ -15,6 +15,20 @@ v0.23.6 are described in their [GitHub releases](https://github.com/go-authn/bri
   (per-row HMAC, quarantine, rollback detection); nothing registers a client
   yet. A registered redirect URI is https only; loopback stays
   configuration-only. The docs-site page waits for the last slice.
+- Stored clients (client registration, slice 2): the registry is wired into
+  the server. A stored client authenticates with a secret kept as a keyed hash
+  (HMAC-SHA-256, `secret_alg = hmac-sha256-v1`), only by its registered
+  method, and only for `authorization_code` and `refresh_token`. The client is
+  looked up again by ID at every use (login, code, token, refresh, userinfo);
+  one disabled, deleted or sent back to pending stops at once, and a token
+  carries its client ID. The provider holds a start-up lease on the registry
+  (45 s, renewed every 10 s); a second provider refuses to start the registry.
+  New offline command `authn-bridge clients list|disable|delete|requarantine|
+  accept-rollback`, which records the operating-system user. Four findings of
+  the slice 1 re-review are fixed: non-ASCII member names, a missing registry
+  file at any generation, keyless rows counted toward the bound, and a
+  non-regular registry file. Stored clients cannot use the service endpoints
+  (`ssh`, `x509`, `kerberos`, `wireguard`, `ssf`).
 - A refresh token is now clipped to the client's current `scopes` list
   (never widened), `client_credentials` honours it, and a loopback redirect
   is compared as sent (escaped path, no fragment, a real port).

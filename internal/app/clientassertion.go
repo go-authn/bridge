@@ -138,7 +138,7 @@ func (s *server) authenticateAssertion(r *http.Request) (*clientBlock, bool) {
 	if err := tok.UnsafeClaimsWithoutVerification(&peek); err != nil {
 		return fail("%v", err)
 	}
-	client, ok := s.cfg.client(peek.Subject)
+	client, ok := s.clientByID(peek.Subject)
 	if !ok || client.keys == nil {
 		return fail("%q is not a client with registered keys", peek.Subject)
 	}

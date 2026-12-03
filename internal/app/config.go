@@ -517,9 +517,25 @@ type clientBlock struct {
 	registeredBy string
 	registeredAt time.Time
 	reviewAt     time.Time
+
+	// A stored client (clientregistry.go) is a clientBlock built from its row at
+	// every lookup. stored marks it; grants is its allow-list of grant types
+	// (nil for a configured client, whose set is implicit in its flags); and the
+	// secret is not held: only the keyed hashes of it, current and previous
+	// (secretHashPrev is accepted until secretPrevUntil).
+	stored          bool
+	storedAuth      string // the token_endpoint_auth_method the row records
+	grants          []string
+	secretHash      string
+	secretHashPrev  string
+	secretPrevUntil time.Time
 }
 
-func (c *clientBlock) public() bool { return c.secret == "" && c.keys == nil }
+// public says the client has no secret and no key: a PKCE-only client. A stored
+// client with a secret hash is confidential.
+func (c *clientBlock) public() bool {
+	return c.secret == "" && c.secretHash == "" && c.keys == nil
+}
 
 func loadConfig(paths []string) (*config, error) { return loadConfigIn(paths, false) }
 

@@ -387,7 +387,7 @@ func loadIn(t *testing.T, km []byte, rows map[string][]byte, gen uint64, file *r
 
 func TestAGoodRowLoads(t *testing.T) {
 	km := testKm(t)
-	res := loadIn(t, km, rowsOf(t, km, goodClient(idA), goodClient(idB)), 1, nil)
+	res := loadIn(t, km, rowsOf(t, km, goodClient(idA), goodClient(idB)), 1, rbFile(t, km, 0, nil))
 	if len(res.Quarantined) != 0 || res.RolledBack || len(res.Clients) != 2 {
 		t.Fatalf("%+v", res)
 	}

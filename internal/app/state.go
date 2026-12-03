@@ -136,6 +136,48 @@ func (p *persister) put(kind, k string, v []byte, expires time.Time) error {
 	return tx.Commit()
 }
 
+// rowPut is one row of putMany.
+type rowPut struct {
+	kind, k string
+	v       []byte
+	expires time.Time
+}
+
+// putMany replaces every row in ONE transaction: all of them are written, or
+// none. The client registry needs it, because a client row and the registry row
+// that records its digest must never be seen apart (a crash between two
+// transactions would show a digest mismatch, which is a rollback alarm).
+func (p *persister) putMany(rows []rowPut) error {
+	return p.putManyFenced(rows, nil)
+}
+
+// putManyFenced is putMany that also checks, INSIDE the transaction, that the
+// lease row is still the holder's: the UPDATE takes the row's lock until the
+// commit, so a holder that another start has displaced cannot write, however
+// its own clock reads (a fencing check, not the process's belief).
+func (p *persister) putManyFenced(rows []rowPut, l *lease) error {
+	tx, err := p.b.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if l != nil {
+		if err := l.fence(tx); err != nil {
+			return err
+		}
+	}
+	for _, r := range rows {
+		if _, err := tx.Exec(`DELETE FROM bridge_state WHERE kind = `+p.b.arg(1)+` AND k = `+p.b.arg(2), r.kind, r.k); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT INTO bridge_state (kind, k, v, expires) VALUES (`+
+			p.b.arg(1)+`, `+p.b.arg(2)+`, `+p.b.arg(3)+`, `+p.b.arg(4)+`)`, r.kind, r.k, string(r.v), r.expires.Unix()); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
 // del removes k, and remembers it if the database would not.
 func (p *persister) del(kind, k string) {
 	p.mu.Lock()
@@ -463,6 +505,9 @@ type storedIssued struct {
 	// Credential: the passkey the token was bought with. Absent in a state
 	// written before it was kept, which holds the token to the account only.
 	Credential string `json:"credential,omitempty"`
+	// Client is the ID of the client the token was issued to. Absent in a state
+	// written before it was kept: such a token is honoured until it expires.
+	Client string `json:"client,omitempty"`
 }
 
 var errUnknownClient = errors.New("a client the configuration no longer has")
@@ -473,7 +518,9 @@ func (s *server) persistStores() error {
 	if b == nil {
 		return nil
 	}
-	s.state = &persister{b: b, logf: s.logf, count: s.counters.inc}
+	if s.state == nil {
+		s.state = &persister{b: b, logf: s.logf, count: s.counters.inc}
+	}
 	if err := s.refresh.persist(s.state, "refresh",
 		func(g *refreshGrant) ([]byte, error) {
 			return json.Marshal(storedRefresh{g.client.ID, storePerson(g.who), g.scopes, g.family, g.until, g.resources, g.created, g.lastUsed})
@@ -484,6 +531,13 @@ func (s *server) persistStores() error {
 				return nil, err
 			}
 			c, ok := s.cfg.client(r.Client)
+			if !ok && s.clients != nil && s.clients.exists(r.Client) {
+				// A stored client that is disabled, pending or quarantined keeps
+				// its grants (a repaired row brings its sessions back); rotate
+				// re-resolves the client before it honours one, and puts the
+				// live block in its place.
+				c, ok = &clientBlock{ID: r.Client, stored: true}, true
+			}
 			if !ok {
 				return nil, errUnknownClient
 			}
@@ -513,12 +567,12 @@ func (s *server) persistStores() error {
 	}
 	return s.issued.persist(s.state, "issued",
 		func(it issuedToken) ([]byte, error) {
-			return json.Marshal(storedIssued{it.info, it.username, it.idp, it.subject, it.credential})
+			return json.Marshal(storedIssued{it.info, it.username, it.idp, it.subject, it.credential, it.client})
 		},
 		func(b []byte) (issuedToken, error) {
 			var st storedIssued
 			err := json.Unmarshal(b, &st)
-			return issuedToken{info: st.Info, username: st.Username, idp: st.IdP, subject: st.Subject, credential: st.Credential}, err
+			return issuedToken{info: st.Info, username: st.Username, idp: st.IdP, subject: st.Subject, credential: st.Credential, client: st.Client}, err
 		})
 }
 

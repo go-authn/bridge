@@ -5,6 +5,7 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"sort"
@@ -73,8 +74,19 @@ func (s *server) readiness() error {
 	if s.state != nil && !s.state.healthy() {
 		return errStateBehind
 	}
+	// Design 5.2: a registry with a quarantined row or a rollback alarm is
+	// degraded, and says so where an operator looks.
+	if s.clients != nil {
+		if why := s.clients.degraded(); why != "" {
+			return fmt.Errorf("%w: %s", errRegistryDegraded, why)
+		}
+	}
 	return nil
 }
+
+// errRegistryDegraded is /readyz while the client registry quarantined a row or
+// reads as a rollback.
+var errRegistryDegraded = errors.New("the client registry is degraded")
 
 // errStateBehind is /readyz while a revocation has not reached the database.
 var errStateBehind = errors.New("a revocation has not reached the state database yet")

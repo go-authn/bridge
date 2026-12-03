@@ -1,0 +1,2 @@
+go test fuzz v1
+[]byte("{\"id\":\"bc-aaaaaaaaaaaaaaaaaaaaaaaaaa\",\"status\":\"active\",\"redirect_uris\":[null],\"scopes\":[null],\"grant_types\":[\"\"],\"review_at\":-1}")

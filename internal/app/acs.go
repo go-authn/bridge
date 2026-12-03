@@ -145,6 +145,17 @@ func (s *server) finishLogin(w http.ResponseWriter, r *http.Request, l *login, w
 		resources:   l.resources,
 		who:         who,
 	}, s.now().Add(s.cfg.codeTTL))
+	// A stored client disabled or deleted while the person logged in: no code
+	// for it. Looked up again after the put, as a disable between a check and a
+	// put would not find the code it should take back.
+	if err := s.stillThere(l.client); err != nil {
+		s.codes.take(code)
+		s.logf("login: %v", err)
+		// A page, never a redirect: the client is gone, and what it registered
+		// is no address to send the person to (RFC 6749 4.1.2.1).
+		s.page(w, http.StatusUnauthorized, "Refusé : cette application n'est plus disponible. / Refused: this application is no longer available.")
+		return
+	}
 	u, _ := url.Parse(l.redirectURI)
 	v := u.Query()
 	v.Set("code", code)

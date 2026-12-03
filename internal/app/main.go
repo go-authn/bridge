@@ -234,6 +234,7 @@ func newRootCmd(out io.Writer) *cobra.Command {
 	root.AddCommand(newSSHCertCmd(out))
 	root.AddCommand(newNFSCertCmd(out))
 	root.AddCommand(newLocalAccountCmd(func() []string { return files }))
+	root.AddCommand(newClientsCmd(func() []string { return files }))
 	return root
 }
 
@@ -245,6 +246,23 @@ func serve(ctx context.Context, cfg *config, out io.Writer) error {
 		return err
 	}
 	defer ignoreHangup(s.logf)()
+	// ⛔ With a client_registration block, one provider at a time writes the
+	// registry: the lease is taken here (not in newServer, which `check` and
+	// `metadata` also call), and a start that cannot take it does not serve.
+	if s.clients != nil && cfg.ClientRegistration != nil {
+		l, err := acquireLease(s.state, s.now)
+		if err != nil {
+			return fmt.Errorf("client registry: %w", err)
+		}
+		if err := s.clients.begin(l); err != nil {
+			l.release()
+			return fmt.Errorf("client registry: %w", err)
+		}
+		lctx, stopLease := context.WithCancel(ctx)
+		leaseDone := make(chan struct{})
+		go func() { l.run(lctx, s.logf); close(leaseDone) }()
+		defer func() { stopLease(); <-leaseDone }()
+	}
 	// The metadata is fetched before listening: a provider that cannot
 	// name a single institution is one nobody can log in through, and it
 	// should say so rather than start.

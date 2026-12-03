@@ -49,6 +49,14 @@ func (s *server) newRefresh(client *clientBlock, who *person, scopes, resources 
 	rt := token()
 	s.refresh.put(hashToken(rt), &refreshGrant{client: client, who: who, scopes: scopes, resources: resources, family: family, until: until, created: s.now()}, until)
 	s.families.put(family, []string{jti}, until.Add(s.cfg.tokenTTL))
+	// A stored client deleted or disabled while this was made: no refresh token
+	// for a client that is gone (its access token is taken back by the caller's
+	// own re-check or at /userinfo).
+	if s.stillThere(client) != nil {
+		s.refresh.take(hashToken(rt))
+		s.revokeFamily(family)
+		return "", ""
+	}
 	return rt, family
 }
 
@@ -106,6 +114,9 @@ func (s *server) rotate(w http.ResponseWriter, r *http.Request, client *clientBl
 		tokenError(w, http.StatusBadRequest, "invalid_grant", "the refresh token was issued to another client")
 		return
 	}
+	// The grant that comes back from the database may hold only the client's ID
+	// (state.go); from here on it holds the client as authenticated just now.
+	g.client = client
 	if _, alive := s.families.get(g.family); !alive {
 		tokenError(w, http.StatusBadRequest, "invalid_grant", "the refresh token was revoked")
 		return
@@ -132,6 +143,10 @@ func (s *server) rotate(w http.ResponseWriter, r *http.Request, client *clientBl
 			tokenError(w, http.StatusBadRequest, "invalid_grant", "access has been disabled")
 			return
 		}
+		if errors.Is(err, errClientGone) {
+			tokenError(w, http.StatusUnauthorized, "invalid_client", "client authentication failed")
+			return
+		}
 		if errors.Is(err, errKindRefused) {
 			tokenError(w, http.StatusBadRequest, "access_denied", "this client does not take this kind of account")
 			return
@@ -144,6 +159,13 @@ func (s *server) rotate(w http.ResponseWriter, r *http.Request, client *clientBl
 	g.lastUsed = s.now()
 	s.refresh.put(hashToken(next), g, g.until)
 	s.families.update(g.family, func(j *[]string) { *j = append(*j, jti) })
+	if err := s.stillThere(client); err != nil {
+		s.logf("token: %v", err)
+		s.refresh.take(hashToken(next))
+		s.revokeFamily(g.family)
+		tokenError(w, http.StatusUnauthorized, "invalid_client", "client authentication failed")
+		return
+	}
 	resp["refresh_token"] = next
 	s.counters.inc("bridge_tokens_issued_total", "refresh_token")
 	s.logf("token: refresh_token issued to %s for %s", client.ID, orUnnamed(g.who.username))

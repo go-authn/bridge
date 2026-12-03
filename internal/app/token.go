@@ -60,8 +60,11 @@ func (s *server) authenticateClient(r *http.Request) (*clientBlock, bool) {
 	} else {
 		id, secret = r.PostForm.Get("client_id"), r.PostForm.Get("client_secret")
 	}
-	c, ok := s.cfg.client(id)
-	if !ok {
+	c, err := s.resolveClient(id)
+	if err != nil {
+		if !errors.Is(err, errClientUnknown) {
+			s.logf("token: client %s refused: %v", id, err)
+		}
 		return nil, false
 	}
 	if c.keys != nil {
@@ -69,10 +72,36 @@ func (s *server) authenticateClient(r *http.Request) (*clientBlock, bool) {
 		// compare equal to the empty secret it holds.
 		return nil, false
 	}
+	if c.stored {
+		return s.authenticateStored(c, secret, basic)
+	}
 	if c.public() {
 		return c, secret == ""
 	}
 	return c, subtle.ConstantTimeCompare([]byte(secret), []byte(c.secret)) == 1
+}
+
+// authenticateStored checks the secret of a client registered from the portal
+// against its keyed hash. The method the client registered is the only one it
+// may use (RFC 6749 2.3: one method per request, and the server knows which),
+// and a presented secret that is not 43 base64url characters is refused before
+// it is hashed.
+func (s *server) authenticateStored(c *clientBlock, secret string, basic bool) (*clientBlock, bool) {
+	switch c.storedAuth {
+	case "client_secret_basic":
+		if !basic {
+			return nil, false
+		}
+	case "client_secret_post":
+		if basic {
+			return nil, false
+		}
+	default:
+		// "none": a PKCE-only client sends no secret. private_key_jwt never gets
+		// here (its keys are set, above).
+		return c, secret == "" && !basic
+	}
+	return c, c.matchesSecret(s.clients.sk, secret, s.now())
 }
 
 // token is the token endpoint (OIDC Core 3.1.3).
@@ -97,6 +126,14 @@ func (s *server) token(w http.ResponseWriter, r *http.Request) {
 		// Refused rather than ignored: a client that asked for a token
 		// for one resource must not be handed one for another.
 		tokenError(w, http.StatusBadRequest, "invalid_target", "resource indicators are taken with the authorization_code and refresh_token grants")
+		return
+	}
+	// A stored client has an allow-list of grants, checked before any grant is
+	// looked at: authorization_code and refresh_token, and nothing a portal
+	// form could add (a stored client is never a machine identity, RFC 9700
+	// 4.15). A configured client's set is implicit in its flags.
+	if client.stored && !slices.Contains(client.grants, r.PostForm.Get("grant_type")) {
+		tokenError(w, http.StatusBadRequest, "unauthorized_client", "this client may not use this grant type")
 		return
 	}
 	switch r.PostForm.Get("grant_type") {
@@ -178,6 +215,10 @@ func (s *server) exchangeCode(w http.ResponseWriter, r *http.Request, client *cl
 			tokenError(w, http.StatusBadRequest, "invalid_grant", "access has been disabled")
 			return
 		}
+		if errors.Is(err, errClientGone) {
+			tokenError(w, http.StatusUnauthorized, "invalid_client", "client authentication failed")
+			return
+		}
 		if errors.Is(err, errKindRefused) {
 			tokenError(w, http.StatusBadRequest, "access_denied", "this client does not take this kind of account")
 			return
@@ -185,10 +226,21 @@ func (s *server) exchangeCode(w http.ResponseWriter, r *http.Request, client *cl
 		tokenError(w, http.StatusInternalServerError, "server_error", "")
 		return
 	}
+	spent := []string{jti}
+	rt, family := s.newRefresh(client, g.who, g.scopes, g.resources, jti)
+	// A stored client removed between issue and here: the refresh family is
+	// already taken back by newRefresh, and the answer is not a 200 (design 5.1).
+	if err := s.stillThere(client); err != nil {
+		if family != "" {
+			s.revokeFamily(family)
+		}
+		s.logf("token: %v", err)
+		tokenError(w, http.StatusUnauthorized, "invalid_client", "client authentication failed")
+		return
+	}
 	s.counters.inc("bridge_tokens_issued_total", "authorization_code")
 	s.logf("token: authorization_code issued to %s for %s", client.ID, orUnnamed(g.who.username))
-	spent := []string{jti}
-	if rt, family := s.newRefresh(client, g.who, g.scopes, g.resources, jti); rt != "" {
+	if rt != "" {
 		resp["refresh_token"] = rt
 		spent = append(spent, spentFamily+family)
 	}
@@ -198,6 +250,12 @@ func (s *server) exchangeCode(w http.ResponseWriter, r *http.Request, client *cl
 
 // issue makes an access token and an ID token for who, for client.
 func (s *server) issue(client *clientBlock, who *person, scopes []string, nonce string, aud any) (map[string]any, string, error) {
+	// ⛔ Every token passes here, so a stored client is looked up again here
+	// (code exchange, refresh and device poll all come in with the block they
+	// authenticated a moment ago), and once more after the token is stored.
+	if err := s.stillThere(client); err != nil {
+		return nil, "", err
+	}
 	if why := s.refused(who); why != "" {
 		return nil, "", fmt.Errorf("%w: %s (%s via %s)", errDisabled, why, orUnnamed(who.username), who.idp)
 	}
@@ -250,13 +308,20 @@ func (s *server) issue(client *clientBlock, who *person, scopes []string, nonce 
 
 	info := who.claimsFor(scopes)
 	info["sub"] = sub
-	s.issued.put(jti, issuedToken{info: info, username: who.username, idp: who.idp, subject: who.subject, credential: who.credential}, now.Add(s.cfg.tokenTTL))
+	s.issued.put(jti, issuedToken{info: info, username: who.username, idp: who.idp, subject: who.subject, credential: who.credential, client: client.ID}, now.Add(s.cfg.tokenTTL))
 	// A disable between the check above and this put would not find the
 	// token it is revoking: the disable is recorded before it revokes, so
 	// looking again after the put closes the window.
 	if why := s.refused(who); why != "" {
 		s.issued.take(jti)
 		return nil, "", fmt.Errorf("%w: %s (%s via %s)", errDisabled, why, orUnnamed(who.username), who.idp)
+	}
+	// The same for the client: a disable or delete of a stored client between
+	// the lookup and the put. A token held to its client (userinfo) would also
+	// be refused there, but one that is never handed out is better.
+	if err := s.stillThere(client); err != nil {
+		s.issued.take(jti)
+		return nil, "", err
 	}
 
 	// The ID token is for the CLIENT: aud is its ID, and it carries the
@@ -334,6 +399,14 @@ func (s *server) userinfo(w http.ResponseWriter, r *http.Request) {
 		info = it.info
 		if !ok {
 			err = errRevoked
+		} else if it.client != "" && storedClientID.MatchString(it.client) {
+			// A token of a stored client is held to the client: disabling or
+			// deleting it ends what it bought. A token with no client ID (one
+			// issued before it was kept) and a configured client's are as
+			// they were.
+			if _, cerr := s.resolveClient(it.client); cerr != nil {
+				err = errClientGone
+			}
 		}
 	}
 	if err != nil {

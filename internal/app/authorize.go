@@ -55,7 +55,7 @@ func (s *server) authorize(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	client, ok := s.cfg.client(q.Get("client_id"))
+	client, ok := s.clientByID(q.Get("client_id"))
 	if !ok {
 		s.page(w, http.StatusBadRequest, "This application is not known here.")
 		return

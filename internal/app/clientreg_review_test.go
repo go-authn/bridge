@@ -4,6 +4,7 @@ package app
 // reproducers). Each one fails on the code the review was written against.
 
 import (
+	"encoding/base32"
 	"encoding/base64"
 	"encoding/json"
 	"net/http"
@@ -154,8 +155,9 @@ func TestRollbackWithoutTheFileIsSeen(t *testing.T) {
 	if c := res.byID(idA); c == nil || c.Effective != clientPending {
 		t.Errorf("%+v", c)
 	}
-	// The one legitimate absent file: the first mutation crashed before writing it.
-	if res := loadIn(t, km, old, 1, nil); res.RolledBack || !res.UpdateFile {
+	// No absent file is legitimate, generation 1 included (round 2, N2): the file
+	// is written at generation 0 when the registry is created.
+	if res := loadIn(t, km, old, 1, nil); !res.RolledBack || res.UpdateFile {
 		t.Errorf("generation 1: %+v", res)
 	}
 	// Rows with no registry row and no file at all.
@@ -323,7 +325,10 @@ func TestTheRegistryIsBoundedBeforeItIsParsed(t *testing.T) {
 	// Too many rows: nothing loads, and the alarm is up.
 	rows := make(map[string][]byte, maxRegistryRows+1)
 	for i := 0; i <= maxRegistryRows; i++ {
-		rows[strings.Repeat("k", 1)+string(rune('a'+i%26))+strings.Repeat("0", i%7)+base64.RawURLEncoding.EncodeToString([]byte{byte(i), byte(i >> 8), byte(i >> 16)})] = []byte(`{}`)
+		// Only a key with the shape of a generated id counts toward the bound.
+		id := make([]byte, 16)
+		id[0], id[1], id[2] = byte(i), byte(i>>8), byte(i>>16)
+		rows["bc-"+strings.ToLower(base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(id))] = []byte(`{}`)
 	}
 	if len(rows) <= maxRegistryRows {
 		t.Skipf("only %d distinct keys", len(rows))
