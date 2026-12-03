@@ -522,6 +522,9 @@ every request:
 4. A `mail` block exists (otherwise the page is a 404) and the account is not
    already there.
 
+`admins` itself needs no `mail` block: only this page does. Without one, an
+administrator signs in as before and the account page shows no invitation link.
+
 The form takes a login, an e-mail address and an optional display name. The
 address is parsed with `net/mail` as a bare address (no display name, no list)
 and anything with CR, LF or another control character is refused; the form
@@ -538,6 +541,78 @@ If the invitee's mail cannot be sent the account is not created.
 The process must be able to rewrite the accounts file: it must own it (0640 or
 tighter) and write its directory (the file is replaced by a rename). Under
 `ProtectSystem=`, add `ReadWritePaths=` for that directory.
+
+## Registering clients from the web: `client_registration` (foundation)
+
+Design: [go-authn/bridge#142](https://github.com/go-authn/bridge/pull/142).
+This release holds the **configuration side** only. Nothing in the web portal
+registers a client yet, and the stored-client loader (below) is not wired to the
+server: it arrives with the registry in a later release. What you can set now:
+
+```hcl
+client_registration {
+  redirect_hosts = ["notebook.example.org", ".apps.example.org"]
+  scopes         = ["openid", "email"]        # default: ["openid"]
+  accounts       = ["local", "federated"]     # default: both
+  reserved_names = ["IT Security"]
+  max_clients    = 500                        # default 500, at most 100000
+  review_after   = "8760h"                    # default one year
+}
+```
+
+The block is the **ceiling** of what a client registered from the web can ever
+be. A web session cannot edit the configuration file, so the ceiling holds even
+if an administrator's key or session is stolen. **Absent, the feature is off.**
+It is refused without a `state` block, without `local { admins }`, and without
+either a `mail` block or at least two admins (somebody other than the registering
+administrator must be told). `redirect_hosts` entries are exact hosts or
+`.suffix` entries that match on a label boundary; a suffix that is a public
+suffix (`.org`, `.github.io`) is refused. Only `openid`, `profile`, `email`,
+`eduperson` and `groups` can be listed: the scopes that open the bridge's own
+services (`ssh`, `nfs`, `kerberos`, `wireguard`, `ssf`) stay configuration-only.
+
+### Per-client `scopes`
+
+```hcl
+client "web" {
+  scopes = ["openid", "email"]
+}
+```
+
+With `scopes`, `/authorize` (and the device grant) refuses any scope outside the
+list with `invalid_scope`, without echoing it; `openid` must be listed. **Without
+`scopes` nothing changes**: the client may ask for every scope the bridge offers,
+gated only by its own flags (`ssh_certificates` and the like), as before this
+field existed.
+
+### Reserved client IDs
+
+Client IDs starting with `bc-` (any case) are reserved for the clients the
+provider will generate. A configured `client "bc-..."` is now a configuration
+error: **a minor-version breaking change** for the (unlikely) deployment that
+uses such an ID; rename it.
+
+### Redirect URIs and stored rows
+
+A registered redirect URI must be canonical: `https://host[:port]/path`. A
+loopback or `http` redirect (a native app, RFC 8252 7.3) is **configuration-only**:
+it can be set on a configured `client`, never on a registered one. No
+userinfo, fragment, wildcard, default port, trailing dot, dot segment, backslash,
+lower-case percent-encoding or IP-literal host; at most 10 per client, 512
+bytes each. The stored client row carries its own HMAC-SHA-256 (key derived with
+HKDF from the subject salt) over the exact stored bytes, as its last member
+(`,"mac":"<43 characters of base64url>"}`, one spelling only), so a database
+writer without the salt file cannot add or change a client. A row with a
+duplicate member name (at any depth, case-folded), an unknown field, trailing
+data or a bad MAC is quarantined, not loaded, and the others still load; a
+registry of more than 2 x `max_clients` rows or 64 MiB is refused before it is
+parsed. A registry restored from an old backup is detected against a signed
+file beside `subject_salt_file`, and so is a registry file that has gone
+missing while the database remembers it: it fails closed, and every stored
+client is then `pending` until an administrator approves it again. A database
+exactly one generation ahead of the file is a crash between the two writes and
+is repaired; further ahead is a rollback. No secret is ever stored in a row,
+only a hash.
 
 ### How a model is proved
 

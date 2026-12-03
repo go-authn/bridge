@@ -425,9 +425,9 @@ func (l *localBlock) checkAdmins(c *config) error {
 	if !strings.HasPrefix(l.MDSDir, "/") && !filepath.IsAbs(l.MDSDir) {
 		return fmt.Errorf("mds_dir %q: an absolute path", l.MDSDir)
 	}
-	if c.Mail == nil {
-		return errors.New("admins needs a mail { } block: the invitation goes only by e-mail")
-	}
+	// No mail block is required here: an administrator can exist without one.
+	// Only the invitation page needs mail, and it refuses without it
+	// (accountInvite).
 	if len(l.AdminAAGUIDs) == 0 {
 		return errors.New("admins needs admin_aaguids: the models of authenticator an administrator's passkey may be")
 	}

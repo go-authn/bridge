@@ -75,6 +75,10 @@ func (s *server) deviceAuthorization(w http.ResponseWriter, r *http.Request) {
 	if len(scopes) == 0 {
 		scopes = []string{"openid"}
 	}
+	if client.scopeRefused(scopes) != "" {
+		tokenError(w, http.StatusBadRequest, "invalid_scope", "this client may not ask for one of the scopes it requested")
+		return
+	}
 	if slices.Contains(scopes, "ssh") && !client.SSHCertificates {
 		tokenError(w, http.StatusBadRequest, "invalid_scope", "this client may not ask for SSH certificates")
 		return

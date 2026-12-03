@@ -402,6 +402,29 @@ func TestTheInvitationPageNeedsAMailBlock(t *testing.T) {
 	if e.exists("erin") {
 		t.Error("an account was created without a mail block")
 	}
+	// The administrator still exists, and its gate still passes: only the
+	// invitation is gone, and the account page does not offer it.
+	req, err := http.NewRequest("GET", e.s.cfg.Issuer+"/account", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Cookie", e.sess.cookie)
+	_, as, ok := e.s.session(req)
+	if !ok {
+		t.Fatal("no session")
+	}
+	if !e.s.isAdmin(as.who) {
+		t.Error("an administrator stopped being one without a mail block")
+	}
+	if why := e.s.adminRefusal(as); why != "" {
+		t.Errorf("the admin gate refused without a mail block: %s", why)
+	}
+	if e.s.canInvite(as.who) {
+		t.Error("canInvite without a mail block")
+	}
+	if _, body := e.accountPage(e.sess.cookie); strings.Contains(body, "invite-link") {
+		t.Error("the account page offers an invitation that cannot be sent")
+	}
 }
 
 // Nothing in the form reaches a header.
@@ -597,7 +620,8 @@ func TestTheAdminSettingsAreChecked(t *testing.T) {
 	}{
 		{"none", localBlock{}, withMail, ""},
 		{"ok", localBlock{Admins: []string{"alice"}, AdminAAGUIDs: []string{strings.ToUpper(yubikeyBio)}}, withMail, ""},
-		{"no mail block", localBlock{Admins: []string{"alice"}, AdminAAGUIDs: []string{yubikeyBio}}, &config{}, "mail"},
+		// An administrator needs no mail block; only the invitation page does.
+		{"no mail block", localBlock{Admins: []string{"alice"}, AdminAAGUIDs: []string{yubikeyBio}}, &config{}, ""},
 		{"no models", localBlock{Admins: []string{"alice"}}, withMail, "admin_aaguids"},
 		{"models alone", localBlock{AdminAAGUIDs: []string{yubikeyBio}}, withMail, "without admins"},
 		{"unknown admin", localBlock{Admins: []string{"zoe"}, AdminAAGUIDs: []string{yubikeyBio}}, withMail, "not an account"},

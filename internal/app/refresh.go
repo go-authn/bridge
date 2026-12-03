@@ -62,16 +62,25 @@ func (s *server) rotate(w http.ResponseWriter, r *http.Request, client *clientBl
 	// is spent, so that asking for too much does not cost the client its
 	// refresh token. The refresh token itself keeps everything it had.
 	asked := strings.Fields(r.PostForm.Get("scope"))
+	//
+	// The client's scopes list is read NOW, not when the grant was made: a
+	// grant never widens (RFC 6749 6), and an operator who narrows the list
+	// narrows every refresh under it.
 	if peek, ok := s.refresh.get(hashToken(rt)); ok {
+		allowed := client.clipScopes(peek.scopes)
+		if len(allowed) == 0 {
+			tokenError(w, http.StatusBadRequest, "invalid_grant", "this client may no longer ask for the scopes of this grant")
+			return
+		}
 		for _, sc := range asked {
-			if !slices.Contains(peek.scopes, sc) {
+			if !slices.Contains(allowed, sc) {
 				tokenError(w, http.StatusBadRequest, "invalid_scope", "the refresh token was not granted "+sc)
 				return
 			}
 		}
 		// The same for a resource (RFC 8707 2.2): asking for one the grant
 		// is not for must not cost the refresh token.
-		if _, err := s.targetAudience(client, narrowed(peek.scopes, asked), peek.resources, r.PostForm.Get("resource"), r.PostForm.Has("resource")); err != nil {
+		if _, err := s.targetAudience(client, narrowed(allowed, asked), peek.resources, r.PostForm.Get("resource"), r.PostForm.Has("resource")); err != nil {
 			tokenError(w, http.StatusBadRequest, "invalid_target", err.Error())
 			return
 		}
@@ -101,6 +110,11 @@ func (s *server) rotate(w http.ResponseWriter, r *http.Request, client *clientBl
 		tokenError(w, http.StatusBadRequest, "invalid_grant", "the refresh token was revoked")
 		return
 	}
+	// The grant that goes on is the narrowed one: it does not come back if the
+	// list is widened again. The grant is the one read and checked above, which
+	// refused it when nothing of it was left; were it empty here the token would
+	// carry no scope, never more.
+	g.scopes = client.clipScopes(g.scopes)
 	scopes := narrowed(g.scopes, asked)
 	// RFC 8707 2.2: a refresh may ask for a token for one of the resources
 	// the grant is for; the refresh token keeps the whole grant. Checked

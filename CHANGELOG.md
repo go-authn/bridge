@@ -5,6 +5,23 @@ v0.23.6 are described in their [GitHub releases](https://github.com/go-authn/bri
 
 ## Unreleased
 
+- **MINOR break:** a configured `client` whose ID starts with `bc-` (any case)
+  is refused: the prefix is reserved for the clients the provider will generate
+  (design go-authn/bridge#142). Rename such a client.
+- `client_registration { redirect_hosts, scopes, accounts, reserved_names,
+  max_clients, review_after }`: the ceiling of the clients that will be
+  registered from the web portal. Absent, off. This release holds the
+  configuration, the canonical redirect URI rules and the stored-row format
+  (per-row HMAC, quarantine, rollback detection); nothing registers a client
+  yet. A registered redirect URI is https only; loopback stays
+  configuration-only. The docs-site page waits for the last slice.
+- A refresh token is now clipped to the client's current `scopes` list
+  (never widened), `client_credentials` honours it, and a loopback redirect
+  is compared as sent (escaped path, no fragment, a real port).
+- `client { scopes = [...] }`: when set, `/authorize` and the device grant
+  refuse any other scope with `invalid_scope`. Unset: unchanged.
+- `local { admins }` no longer needs a `mail` block; only the invitation page
+  (`/account/invite`) does, and it is a 404 without one.
 - `POST /kerberos/tgt` now sends `method` to the KDC (`passkey` for a local
   account, `federated` for a person through their institution, `machine` for
   a machine identity). go-authn/kdc v0.13.0 refuses a mint request without it
