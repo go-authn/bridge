@@ -208,13 +208,22 @@ bound.
 Rules:
 
 - Plain text, 1 to 64 characters after NFC normalisation, always
-  HTML-escaped by `html/template`.
+  HTML-escaped by `html/template`. A name that NFKC normalisation would
+  change is refused. This covers fullwidth `ＡＤＭＩＮ`, modifier `ᴬᴰᴹᴵᴺ` and
+  digraph `ǆ`: script tables such as `unicode.Latin` admit these forms, and
+  they would otherwise get past the reserved list and the uniqueness check.
 - A **restricted profile**: letters from a single script (Latin, Greek or
   Cyrillic; no mixing), digits, space, and `-_.()&'`. Control characters,
   bidirectional overrides and zero-width characters fail by construction.
-  There is no UTS #39 skeleton table: `golang.org/x/text` has none, an
-  embedded table would drift between releases, and a single-script profile
-  stops the mixed-script spoofing that table exists for.
+  There is no UTS #39 skeleton table: `golang.org/x/text` has none, and an
+  embedded table would drift between releases. The single-script profile
+  stops **mixed-script** spoofing only. A name written entirely in a
+  look-alike script still passes: all-Cyrillic `Мооԁӏе` is accepted even
+  when `Moodle` is reserved. The same holds for look-alikes within one
+  script (`ADMİN` with U+0130 against `Admin`). This residual risk is
+  accepted, because a name is never shown alone: the interstitial (§5.8)
+  and the portal always show it beside the redirect host and the client ID.
+  Second-admin approval (§6.3) covers clients outside the ceiling.
 - Unique, after Unicode case folding, across configured clients, stored
   clients and tombstones.
 - Not on the **reserved list** in `client_registration { reserved_names }`.
@@ -686,7 +695,7 @@ landing page are updated in the implementation pull requests.
 | Threat | Mitigation |
 |---|---|
 | **A malicious, compromised or deceived admin makes any host a silent relying party** (review H1) | Ceiling in the configuration file (§5.7). Per-client scopes, `openid` by default (§5.6). First-use interstitial naming the host and the registering admin (§5.8). A second admin is required outside the ceiling (§6.3). Audience fixed to the client's own ID; pairwise subjects only. |
-| **Spoofed name** | Single-script profile, reserved names from the configuration, uniqueness including tombstones (§4.2). The name is always shown beside the host and the ID. No logo. |
+| **Spoofed name** | NFKC-stable names only; a single-script profile; reserved names from the configuration; uniqueness including tombstones (§4.2). Residual risk: a whole-name look-alike in one script (all-Cyrillic `Мооԁӏе`) passes. It is mitigated because the name is always shown beside the host and the ID. No logo. |
 | **Open redirect** (RFC 9700 §2.1, §4.11.2) | Canonical https URIs only, checked as listed in §5.5. Exact match. Hosts within the ceiling. Errors before redirect validation are not redirected. |
 | **Admin session theft** | One WebAuthn assertion per action, bound to the action's digest and consumed once (§6.2). Attested AAGUID that is still trusted, min certification L2, CSRF, `sameOrigin`, `SameSite=Strict` `__Host-` cookie. A stolen session cookie alone performs nothing. |
 | **Silent abuse by one admin key** | A notification sink is required. Audit entries are stored and chained. Other admins see changes at their next step-up. Failed notifications are surfaced (§6.5). |
