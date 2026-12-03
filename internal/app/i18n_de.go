@@ -74,6 +74,7 @@ var catDE = map[string]string{
 	"consent.title":           "%s möchte, dass Sie sich anmelden",
 	"consent.host":            "Sie werden zurückgeleitet an",
 	"consent.id":              "Anwendungs-ID",
+	"consent.by":              "Registriert von / am",
 	"consent.recv":            "Sie erhält",
 	"h.consent.warn":          "<strong>Fahren Sie nur fort, wenn Sie diese Website kennen.</strong> Diese Anwendung wurde über das Portal registriert; der Name, den sie angibt, ist nicht geprüft.",
 	"consent.cancel":          "Abbrechen",

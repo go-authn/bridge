@@ -509,6 +509,14 @@ type clientBlock struct {
 	secret      string
 	refreshTTL  time.Duration
 	sshValidity time.Duration // ssh_validity, or the ssh_ca validity
+
+	// What a client registered from the portal knows about its registration
+	// (design 5.8). A configured client has none of it. Slice 2, which loads
+	// the stored rows, fills them from the row's created_by, created_at and
+	// review_at; until then only tests set them.
+	registeredBy string
+	registeredAt time.Time
+	reviewAt     time.Time
 }
 
 func (c *clientBlock) public() bool { return c.secret == "" && c.keys == nil }

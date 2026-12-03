@@ -74,6 +74,7 @@ var catES = map[string]string{
 	"consent.title":           "%s quiere que inicie sesión",
 	"consent.host":            "Será devuelto a",
 	"consent.id":              "ID de la aplicación",
+	"consent.by":              "Registrada por / el",
 	"consent.recv":            "Recibirá",
 	"h.consent.warn":          "<strong>Continúe solo si reconoce este sitio.</strong> Esta aplicación se registró desde el portal; el nombre que da no está verificado.",
 	"consent.cancel":          "Cancelar",

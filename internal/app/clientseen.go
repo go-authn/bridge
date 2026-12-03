@@ -51,19 +51,37 @@ func portalClient(c *clientBlock) bool {
 // the client's registered scopes and redirect hosts at that time (a change
 // asks again), and the scopes and redirect hosts of the requests approved.
 type seenRecord struct {
-	FP     string   `json:"f"`
-	Scopes []string `json:"s"`
-	Hosts  []string `json:"h"`
+	FP    string     `json:"f"`
+	Pairs []seenPair `json:"p"`
 }
+
+// A seenPair is one page the person approved: the host it named and the scopes
+// it listed. A request is covered by ONE pair, never by a host from one page
+// and scopes from another: the person was shown each pair together.
+type seenPair struct {
+	Host   string   `json:"h"`
+	Scopes []string `json:"s"`
+}
+
+// maxPairs bounds the pairs kept for one person and one client.
+const maxPairs = 32
 
 // A pendingConsent is a login the person has authenticated for, held until
 // they answer. The redirect URI it ends at is the one the login already
 // carries, matched against the client's registered ones at /authorize: nothing
-// of the answer's request names a destination.
+// of the answer's request names a destination. It keeps the client's ID, not
+// the client: the answer looks the client up again (design 5.1), so a client
+// changed or removed while the page was open is not obeyed.
 type pendingConsent struct {
-	l   *login
-	who *person
+	clientID string
+	l        *login
+	who      *person
 }
+
+// consentClient finds a client by ID at the time of the answer. Stored clients
+// are not wired to the server yet (slice 2); until then only configured ones
+// resolve, and a portal client is refused -- the safe side. Tests replace it.
+var consentClient = func(s *server, id string) (*clientBlock, bool) { return s.cfg.client(id) }
 
 // consentState is what the interstitial remembers, built at first use so that
 // a provider without a portal client costs nothing.
@@ -151,16 +169,24 @@ func (s *server) consentRequired(l *login, who *person) bool {
 	if !ok || rec.FP != clientFingerprint(l.client) {
 		return true
 	}
+	// A host that cannot be read is in no pair (rememberSeen keeps none).
 	host := redirectHost(l)
-	if host == "" || !slices.Contains(rec.Hosts, host) {
-		return true
-	}
-	for _, sc := range l.scopes {
-		if !slices.Contains(rec.Scopes, sc) {
-			return true
+	for _, p := range rec.Pairs {
+		if p.Host == host && coversScopes(p.Scopes, l.scopes) {
+			return false
 		}
 	}
-	return false
+	return true
+}
+
+// coversScopes says whether every scope asked is among those approved.
+func coversScopes(approved, asked []string) bool {
+	for _, sc := range asked {
+		if !slices.Contains(approved, sc) {
+			return false
+		}
+	}
+	return true
 }
 
 // rememberSeen records that the person approved this login's client, scopes and
@@ -172,19 +198,30 @@ func (s *server) rememberSeen(l *login, who *person) {
 		return
 	}
 	st := s.consents()
+	// An approval ends at the client's review date (design 5.8); a client that
+	// does not carry one gets the ceiling's review period from now.
+	expires := s.now().Add(s.seenLifetime())
+	if !l.client.reviewAt.IsZero() {
+		expires = l.client.reviewAt
+	}
+	// A review date already past stores a row that is already expired.
+	host := redirectHost(l)
+	if host == "" {
+		return
+	}
 	rec := seenRecord{FP: clientFingerprint(l.client)}
 	if old, ok := st.seen.get(k); ok && old.FP == rec.FP {
 		rec = old
 	}
-	for _, sc := range l.scopes {
-		if !slices.Contains(rec.Scopes, sc) {
-			rec.Scopes = append(rec.Scopes, sc)
+	pair := seenPair{Host: host, Scopes: slices.Clone(l.scopes)}
+	slices.Sort(pair.Scopes)
+	if !slices.ContainsFunc(rec.Pairs, func(p seenPair) bool { return p.Host == host && slices.Equal(p.Scopes, pair.Scopes) }) {
+		rec.Pairs = append(slices.Clone(rec.Pairs), pair)
+		if len(rec.Pairs) > maxPairs {
+			rec.Pairs = rec.Pairs[len(rec.Pairs)-maxPairs:]
 		}
 	}
-	if h := redirectHost(l); h != "" && !slices.Contains(rec.Hosts, h) {
-		rec.Hosts = append(rec.Hosts, h)
-	}
-	if err := st.seen.put(k, rec, s.now().Add(s.seenLifetime())); err != nil {
+	if err := st.seen.put(k, rec, expires); err != nil {
 		s.logf("consent: not remembered: %v", err)
 	}
 }
@@ -206,9 +243,16 @@ func (s *server) firstUse(w http.ResponseWriter, r *http.Request, l *login, who 
 		s.finishError(w, r, l, "consent_required", "the person has not approved this application yet")
 		return true
 	}
+	// An approval is kept per person: without a stable subject there is nothing
+	// to keep it under, and asking again every time would be a loop. Say so.
+	if who.subject == "" {
+		s.logf("consent: %s has no stable subject: %s cannot be approved", orUnnamed(who.username), l.client.ID)
+		s.page(w, http.StatusForbidden, "This application cannot be approved from this sign-in.")
+		return true
+	}
 	handle := token()
 	st := s.consents()
-	if err := st.pending.put(hashToken(handle), &pendingConsent{l: l, who: who}, s.now().Add(consentLifetime)); err != nil {
+	if err := st.pending.put(hashToken(handle), &pendingConsent{clientID: l.client.ID, l: l, who: who}, s.now().Add(consentLifetime)); err != nil {
 		s.logf("consent: %v", err)
 		s.page(w, http.StatusServiceUnavailable, "Too many approvals in progress; try again in a minute.")
 		return true
@@ -237,10 +281,17 @@ func (s *server) firstUse(w http.ResponseWriter, r *http.Request, l *login, who 
 	// the answer ends in a redirect to the client, which Chrome checks.
 	pageHeaders(w, localFormAction(l))
 	w.WriteHeader(http.StatusOK)
-	s.show(w, "consent", map[string]any{
+	data := map[string]any{
 		"Client": name, "ClientID": l.client.ID, "Host": redirectHost(l),
 		"Scopes": scopes, "CSRF": csrf, "Action": s.cfg.Issuer + "/consent",
-	})
+	}
+	// "Registered by ... on ..." is shown when the client knows it (design 5.8);
+	// slice 2, which loads the stored rows, fills registeredBy and registeredAt.
+	if l.client.registeredBy != "" && !l.client.registeredAt.IsZero() {
+		data["By"] = l.client.registeredBy
+		data["On"] = l.client.registeredAt.UTC().Format("2006-01-02")
+	}
+	s.show(w, "consent", data)
 	return true
 }
 
@@ -294,11 +345,24 @@ func (s *server) consentAnswer(w http.ResponseWriter, r *http.Request) {
 		s.finishError(w, r, p.l, "access_denied", "the person declined to sign in to this application")
 		return
 	}
-	s.rememberSeen(p.l, p.who)
-	s.logf("consent: %s approved %s for %s", orUnnamed(p.who.username), p.l.client.ID, redirectHost(p.l))
+	// The client is looked up again (design 5.1): it may have been removed, or
+	// lost the redirect URI or the scope, while the page was open.
+	cl, found := consentClient(s, p.clientID)
+	if !found || !redirectAllowed(cl, p.l.redirectURI) {
+		s.logf("consent: %s is gone or no longer registers %q", p.clientID, p.l.redirectURI)
+		s.page(w, http.StatusBadRequest, "This application changed while you were answering; start again from the application.")
+		return
+	}
+	if cl.scopeRefused(p.l.scopes) != "" {
+		s.finishError(w, r, p.l, "invalid_scope", "this client may no longer ask for one of the scopes it requested")
+		return
+	}
+	done := *p.l
+	done.client = cl
+	s.rememberSeen(&done, p.who)
+	s.logf("consent: %s approved %s for %s", orUnnamed(p.who.username), cl.ID, redirectHost(p.l))
 	// The login ends as it would have: finishLogin asks its refusals again --
 	// the person may have been disabled meanwhile -- and finds the approval.
-	done := *p.l
 	done.forceConsent = false
 	s.finishLogin(w, r, &done, p.who)
 }

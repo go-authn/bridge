@@ -74,6 +74,7 @@ var catJA = map[string]string{
 	"consent.title":           "%s がサインインを求めています",
 	"consent.host":            "戻り先",
 	"consent.id":              "アプリケーション ID",
+	"consent.by":              "登録者 / 登録日",
 	"consent.recv":            "受け取る情報",
 	"h.consent.warn":          "<strong>このサイトに心当たりがある場合のみ続けてください。</strong> このアプリケーションはポータルから登録されたもので、表示される名前は確認されていません。",
 	"consent.cancel":          "キャンセル",

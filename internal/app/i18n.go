@@ -174,6 +174,7 @@ var catalogue = map[string][2]string{
 	"consent.host":  {"Vous serez renvoyé vers", "You will be sent back to"},
 	"consent.id":    {"Identifiant de l'application", "Application ID"},
 	"consent.recv":  {"Elle recevra", "It will receive"},
+	"consent.by":    {"Enregistrée par / le", "Registered by / on"},
 	"h.consent.warn": {
 		"<strong>Ne continuez que si vous reconnaissez ce site.</strong> Cette application a été enregistrée depuis le portail ; le nom qu'elle donne n'est pas vérifié.",
 		"<strong>Only continue if you recognise this site.</strong> This application was registered from the portal; the name it gives is not verified."},

@@ -4,7 +4,8 @@
 <h1 id="t" class="text-2xl font-semibold tracking-tight">{{tf "consent.title" .Client}}</h1>
 <dl class="mt-5 space-y-3 rounded-xl bg-slate-100 p-4 dark:bg-white/5">
 <div><dt class="muted">{{t "consent.host"}}</dt><dd><strong class="font-mono break-all">{{.Host}}</strong></dd></div>
-<div><dt class="muted">{{t "consent.id"}}</dt><dd><code class="break-all">{{.ClientID}}</code></dd></div>
+{{if .By}}<div><dt class="muted">{{t "consent.by"}}</dt><dd>{{.By}} &middot; {{.On}}</dd></div>
+{{end}}<div><dt class="muted">{{t "consent.id"}}</dt><dd><code class="break-all">{{.ClientID}}</code></dd></div>
 </dl>
 <h2 class="mt-5 text-base font-semibold">{{t "consent.recv"}}</h2>
 <ul class="mt-2 space-y-1 text-sm">{{range .Scopes}}<li><code>{{.Name}}</code>{{if .Known}} &ndash; {{t .Key}}{{end}}</li>{{end}}</ul>

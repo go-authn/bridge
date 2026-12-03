@@ -40,6 +40,11 @@ func consentPerson() *person {
 }
 
 func finish(f *fixture, l *login, who *person) *httptest.ResponseRecorder {
+	// Stored clients are not looked up by the server yet: the answer finds the
+	// client the test handed to the login, by ID, as the registry will.
+	old, c := consentClient, l.client
+	consentClient = func(_ *server, id string) (*clientBlock, bool) { return c, c != nil && id == c.ID }
+	f.t.Cleanup(func() { consentClient = old })
 	w := httptest.NewRecorder()
 	r := httptest.NewRequest("GET", f.s.cfg.Issuer+"/saml/acs", nil)
 	f.s.finishLogin(w, r, l, who)
@@ -332,10 +337,161 @@ func TestAPersonWithoutASubjectIsAlwaysAskedAndNeverRecorded(t *testing.T) {
 	f := newFixture(t, "")
 	c := portalClientBlock()
 	anon := &person{idp: idpEntity, username: "nobody"}
-	page := finish(f, portalLoginFor(c, "https://notebook.example.org/cb"), anon)
-	answer(f, page, url.Values{"consent": {"yes"}})
-	if w := finish(f, portalLoginFor(c, "https://notebook.example.org/cb"), anon); w.Code != http.StatusOK {
-		t.Fatalf("a person with no subject was remembered: %d", w.Code)
+	// Refused cleanly: no page to loop on, no cookie, no code.
+	w := finish(f, portalLoginFor(c, "https://notebook.example.org/cb"), anon)
+	if w.Code != http.StatusForbidden || len(w.Result().Cookies()) != 0 || strings.Contains(w.Header().Get("Location"), "code=") {
+		t.Fatalf("a person with no subject got %d, cookies %v", w.Code, w.Result().Cookies())
+	}
+	if n := f.s.consents().pending.count(); n != 0 {
+		t.Fatalf("%d approvals held for a person who cannot answer", n)
+	}
+}
+
+// F1: an approval is a (host, scopes) pair the person was shown, not a union.
+func TestAnApprovalIsForTheHostAndScopesItShowed(t *testing.T) {
+	f := newFixture(t, "")
+	c := portalClientBlock()
+	c.Scopes = []string{"openid", "email", "groups"}
+	who := consentPerson()
+	all := []string{"openid", "email", "groups"}
+	l1 := portalLoginFor(c, "https://notebook.example.org/cb")
+	l1.scopes = all
+	answer(f, finish(f, l1, who), url.Values{"consent": {"yes"}})
+	l2 := portalLoginFor(c, "https://other.example.org/cb")
+	l2.scopes = []string{"openid"}
+	answer(f, finish(f, l2, who), url.Values{"consent": {"yes"}})
+
+	l3 := portalLoginFor(c, "https://other.example.org/cb")
+	l3.scopes = all
+	l3.options.IsPassive = true
+	u := locationOf(t, finish(f, l3, who))
+	if u.Query().Get("code") != "" || u.Query().Get("error") != "consent_required" {
+		t.Fatalf("a host and scopes never shown together got %v", u)
+	}
+	l4 := portalLoginFor(c, "https://other.example.org/cb")
+	l4.scopes = all
+	if w := finish(f, l4, who); w.Code != http.StatusOK {
+		t.Fatalf("the pair was not asked about: %d", w.Code)
+	}
+	// What was shown stays covered, and a narrower request is covered by a wider page.
+	l5 := portalLoginFor(c, "https://notebook.example.org/cb")
+	l5.scopes = []string{"openid", "email"}
+	if w := finish(f, l5, who); w.Code != http.StatusFound {
+		t.Fatalf("a narrower request at an approved host was asked again: %d", w.Code)
+	}
+}
+
+// F2: the answer looks the client up again.
+func TestTheClientIsLookedUpAgainAtTheAnswer(t *testing.T) {
+	redirect := "https://notebook.example.org/cb"
+	for name, change := range map[string]func(c *clientBlock) bool{
+		"redirect removed": func(c *clientBlock) bool { c.RedirectURIs = []string{"https://other.example.org/cb"}; return true },
+		"client gone":      func(c *clientBlock) bool { return false },
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t, "")
+			c := portalClientBlock()
+			page := finish(f, portalLoginFor(c, redirect), consentPerson())
+			found := change(c)
+			consentClient = func(*server, string) (*clientBlock, bool) { return c, found }
+			w := answer(f, page, url.Values{"consent": {"yes"}})
+			if w.Code != http.StatusBadRequest || strings.Contains(w.Header().Get("Location"), "code=") {
+				t.Fatalf("answered %d %q", w.Code, w.Header().Get("Location"))
+			}
+		})
+	}
+	t.Run("scope removed", func(t *testing.T) {
+		f := newFixture(t, "")
+		c := portalClientBlock()
+		page := finish(f, portalLoginFor(c, redirect), consentPerson())
+		c.Scopes = []string{"openid"}
+		u := locationOf(t, answer(f, page, url.Values{"consent": {"yes"}}))
+		if u.Query().Get("code") != "" || u.Query().Get("error") != "invalid_scope" {
+			t.Fatalf("a scope the client lost was granted: %v", u)
+		}
+	})
+}
+
+// F3: an approval ends at the client's review date.
+func TestAnApprovalEndsAtTheClientsReviewDate(t *testing.T) {
+	f := newFixture(t, "")
+	now := time.Now()
+	f.s.now = func() time.Time { return now }
+	who := consentPerson()
+	redirect := "https://notebook.example.org/cb"
+	c := portalClientBlock()
+	c.reviewAt = now.Add(3 * time.Hour)
+	answer(f, finish(f, portalLoginFor(c, redirect), who), url.Values{"consent": {"yes"}})
+	now = now.Add(2 * time.Hour)
+	if w := finish(f, portalLoginFor(c, redirect), who); w.Code != http.StatusFound {
+		t.Fatalf("before the review date: %d", w.Code)
+	}
+	now = now.Add(2 * time.Hour)
+	if w := finish(f, portalLoginFor(c, redirect), who); w.Code != http.StatusOK {
+		t.Fatalf("after the review date: %d", w.Code)
+	}
+	// A client past its review date is not remembered at all.
+	late := portalClientBlock()
+	late.reviewAt = now.Add(-time.Hour)
+	f.s.rememberSeen(portalLoginFor(late, redirect), who)
+	if w := finish(f, portalLoginFor(late, redirect), who); w.Code != http.StatusOK {
+		t.Fatalf("a client past its review date was remembered: %d", w.Code)
+	}
+}
+
+func TestARedirectWithNoReadableHostIsNeverRemembered(t *testing.T) {
+	f := newFixture(t, "")
+	c := portalClientBlock()
+	who := consentPerson()
+	l := portalLoginFor(c, "http://[::1")
+	f.s.rememberSeen(l, who)
+	if !f.s.consentRequired(l, who) {
+		t.Fatal("a redirect with no readable host was taken for an approval")
+	}
+}
+
+// F4 and F7: who registered the client, and no language switch on the page.
+func TestThePageNamesTheRegistrarWhenKnown(t *testing.T) {
+	f := newFixture(t, "")
+	c := portalClientBlock()
+	page := finish(f, portalLoginFor(c, "https://notebook.example.org/cb"), consentPerson())
+	if strings.Contains(page.Body.String(), "carol") {
+		t.Fatal("a registrar nobody knows is shown")
+	}
+	if strings.Contains(page.Body.String(), `action="/lang"`) {
+		t.Fatal("the language switch is on a page it would lose")
+	}
+	c.registeredBy = "carol"
+	c.registeredAt = time.Date(2026, 11, 3, 9, 0, 0, 0, time.UTC)
+	page = finish(f, portalLoginFor(c, "https://notebook.example.org/cb"), consentPerson())
+	if !strings.Contains(page.Body.String(), "carol") || !strings.Contains(page.Body.String(), "2026-11-03") {
+		t.Fatalf("the registrar is not shown: %s", page.Body.String())
+	}
+}
+
+// F5: rows loaded at a restart are evictable.
+func TestRowsLoadedAtARestartAreEvicted(t *testing.T) {
+	f := newFixture(t, stateExtra(t))
+	now := func() time.Time { return f.s.now() }
+	exp := f.s.now().Add(time.Hour)
+	a := newTTL[seenRecord](now).capped(2).evicting()
+	if err := a.persist(f.s.state, "evict-test", jsonEnc[seenRecord], jsonDec[seenRecord]); err != nil {
+		t.Fatal(err)
+	}
+	a.put("old1", seenRecord{FP: "x"}, exp)
+	a.put("old2", seenRecord{FP: "x"}, exp.Add(time.Minute))
+	b := newTTL[seenRecord](now).capped(2).evicting()
+	if err := b.persist(f.s.state, "evict-test", jsonEnc[seenRecord], jsonDec[seenRecord]); err != nil {
+		t.Fatal(err)
+	}
+	b.put("new1", seenRecord{FP: "x"}, exp)
+	b.put("new2", seenRecord{FP: "x"}, exp)
+	_, o1 := b.get("old1")
+	_, o2 := b.get("old2")
+	_, n1 := b.get("new1")
+	_, n2 := b.get("new2")
+	if b.count() != 2 || o1 || o2 || !n1 || !n2 {
+		t.Fatalf("count %d old1=%v old2=%v new1=%v new2=%v: the loaded rows were not the ones pushed out", b.count(), o1, o2, n1, n2)
 	}
 }
 
@@ -503,7 +659,7 @@ func TestTheErrorPathsAskAgainOrRefuse(t *testing.T) {
 	// A record under the empty key is what a failed derivation would find if the
 	// error were ignored: it must not be taken for the person's approval.
 	if err := f.s.consents().seen.put("", seenRecord{
-		FP: clientFingerprint(c), Scopes: []string{"openid", "email"}, Hosts: []string{"notebook.example.org"},
+		FP: clientFingerprint(c), Pairs: []seenPair{{Host: "notebook.example.org", Scopes: []string{"email", "openid"}}},
 	}, f.s.now().Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}

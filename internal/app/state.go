@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -336,6 +337,7 @@ func (t *ttl[V]) persist(p *persister, kind string, enc func(V) ([]byte, error),
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	var loaded []string
 	for k, raw := range vals {
 		v, err := dec(raw)
 		if err != nil {
@@ -346,6 +348,14 @@ func (t *ttl[V]) persist(p *persister, kind string, enc func(V) ([]byte, error),
 			continue
 		}
 		t.m[k] = entry[V]{v, exps[k]}
+		loaded = append(loaded, k)
+	}
+	if t.evict {
+		// What was loaded is evictable too, soonest to expire first: left out of
+		// order, a restart would pin the old rows and every new put would push
+		// out the previous new one.
+		slices.SortFunc(loaded, func(a, b string) int { return exps[a].Compare(exps[b]) })
+		t.order = append(loaded, t.order...)
 	}
 	t.store = &persistent[V]{p: p, kind: kind, enc: enc, dec: dec}
 	return nil

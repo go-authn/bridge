@@ -194,7 +194,9 @@ func (s *server) show(w http.ResponseWriter, name string, data map[string]any) {
 	// The enrolment page keeps its invitation in the URL's fragment, which a
 	// reload through the switch would lose; the auto-submitting page has
 	// nothing to switch. Both still follow the cookie and Accept-Language.
-	data["Switch"] = name != "localenroll" && name != "accountopen"
+	// The approval page is drawn by a POST (the sign-in's answer) and answers by
+	// POST: the switch would return to it with a GET, and lose the sign-in.
+	data["Switch"] = name != "localenroll" && name != "accountopen" && name != "consent"
 	if name == "account" && data["Signed"] == true {
 		data["Wide"] = true
 	}

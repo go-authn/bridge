@@ -74,6 +74,7 @@ var catKO = map[string]string{
 	"consent.title":           "%s에서 로그인을 요청합니다",
 	"consent.host":            "되돌아갈 곳",
 	"consent.id":              "애플리케이션 ID",
+	"consent.by":              "등록자 / 등록일",
 	"consent.recv":            "받게 되는 정보",
 	"h.consent.warn":          "<strong>이 사이트를 알아보시는 경우에만 계속하세요.</strong> 이 애플리케이션은 포털에서 등록되었으며, 표시되는 이름은 확인되지 않았습니다.",
 	"consent.cancel":          "취소",
