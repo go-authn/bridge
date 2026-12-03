@@ -56,6 +56,9 @@ type lease struct {
 	mu   sync.Mutex // guards mine and val, which renew replaces
 	mine []byte     // the exact value in the row
 	val  leaseValue
+
+	// fenceHook runs inside fence, under mu, before its UPDATE (tests only).
+	fenceHook func()
 }
 
 func leaseBytes(v leaseValue) []byte {
@@ -145,11 +148,26 @@ var errLeaseLost = errors.New("the client registry lease is no longer ours")
 
 // fence touches the lease row inside tx, matching the exact value this process
 // wrote: one row affected means it is still ours and stays ours until tx ends.
+//
+// ⛔ The UPDATE must CHANGE the row. MySQL counts changed rows, not matched
+// ones, unless the data source name asks otherwise, so `SET v = v` reads 0 there
+// and refuses every write. The expiry is moved by one second, up and down
+// alternately (an even value goes up, an odd one down), so that it always
+// differs from what it was and never drifts: the lease's real expiry is the
+// in-memory one, which renew writes; a second more or less in the row is far
+// inside the heartbeat's margin.
+//
+// ⛔ The lock is held through the UPDATE: a renew between reading the value and
+// writing would change the value, the UPDATE would match nothing, and a lease
+// that is held would be marked lost for good.
 func (l *lease) fence(tx *sql.Tx) error {
 	l.mu.Lock()
-	mine := string(l.mine)
-	l.mu.Unlock()
-	res, err := tx.Exec(`UPDATE bridge_state SET v = v WHERE kind = `+l.p.b.arg(1)+` AND k = `+l.p.b.arg(2)+` AND v = `+l.p.b.arg(3), leaseKind, leaseKey, mine)
+	defer l.mu.Unlock()
+	if l.fenceHook != nil {
+		l.fenceHook()
+	}
+	res, err := tx.Exec(`UPDATE bridge_state SET expires = CASE WHEN expires % 2 = 0 THEN expires + 1 ELSE expires - 1 END WHERE kind = `+
+		l.p.b.arg(1)+` AND k = `+l.p.b.arg(2)+` AND v = `+l.p.b.arg(3), leaseKind, leaseKey, string(l.mine))
 	if err != nil {
 		return err
 	}
