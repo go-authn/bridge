@@ -108,6 +108,14 @@ func TestARefreshIsNarrowedByTheCurrentScopesList(t *testing.T) {
 				if err == nil {
 					t.Fatalf("a refresh was served for a grant the client may no longer hold: scope %v", fresh.Extra("scope"))
 				}
+				// Refused BEFORE the token is spent: once the operator widens the
+				// list again, the same refresh token still works.
+				cl.Scopes = []string{"openid", "groups", "profile"}
+				again := *tok
+				again.Expiry = time.Now().Add(-time.Minute)
+				if _, err := cfg.TokenSource(t.Context(), &again).Token(); err != nil {
+					t.Errorf("the refused refresh spent the token: %v", err)
+				}
 				return
 			}
 			if err != nil {

@@ -8,6 +8,11 @@ import "testing"
 // fragment of any spelling, no bare "?", and a port that is a real port.
 func TestLoopbackRedirectIsComparedAsSent(t *testing.T) {
 	c := &clientBlock{RedirectURIs: []string{"http://127.0.0.1/cb%2Fx"}}
+	// A registered port is no part of the match: the listener picks its own, and
+	// a request with none (the default port) is as good as one with any.
+	if p := (&clientBlock{RedirectURIs: []string{"http://127.0.0.1:5/cb"}}); !redirectAllowed(p, "http://127.0.0.1/cb") {
+		t.Error("a request with no port was refused")
+	}
 	for _, tc := range []struct {
 		got  string
 		want bool
