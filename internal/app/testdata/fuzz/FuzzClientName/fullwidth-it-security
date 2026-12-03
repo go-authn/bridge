@@ -1,0 +1,2 @@
+go test fuzz v1
+string("\uff29\uff34 \uff33\uff45\uff43\uff55\uff52\uff49\uff54\uff59")

@@ -1,0 +1,2 @@
+go test fuzz v1
+string("Cafe\u0301")
