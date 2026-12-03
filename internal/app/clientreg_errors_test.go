@@ -65,6 +65,18 @@ func TestAStaleLeaseTakeoverIsConditional(t *testing.T) {
 	sqliteOnly(t)
 	r := newRegFixture(t)
 	r.off.Store(int64(2 * leaseTTL / time.Second)) // the held lease is now stale
+
+	// A delete of the stale row that the database refuses is an error of its own,
+	// not a lease held: acquiring would otherwise go on to take it over.
+	r.sql(t, `CREATE TRIGGER nodelete BEFORE DELETE ON bridge_state WHEN OLD.kind = '`+leaseKind+`' BEGIN SELECT RAISE(ABORT, 'refused'); END`)
+	if l, err := acquireLease(r.s.state, r.clock); err == nil || errors.Is(err, errLeaseHeld) {
+		if l != nil {
+			l.release()
+		}
+		t.Fatalf("a refused delete of the stale lease: %v, want the database's error", err)
+	}
+	r.sql(t, `DROP TRIGGER nodelete`)
+
 	r.sql(t, `CREATE TRIGGER keepstale BEFORE DELETE ON bridge_state WHEN OLD.kind = '`+leaseKind+`' BEGIN SELECT RAISE(IGNORE); END`)
 
 	r.sql(t, `CREATE TRIGGER noupdate BEFORE UPDATE ON bridge_state WHEN OLD.kind = '`+leaseKind+`' BEGIN SELECT RAISE(ABORT, 'refused'); END`)
@@ -215,8 +227,8 @@ func TestACreateOrChangeThatDoesNotValidateIsRefused(t *testing.T) {
 		Name: "Bad app", Auth: "client_secret_basic", RedirectURIs: []string{"http://insecure.example.org/cb"},
 		Scopes: []string{"openid"}, Accounts: []string{accountsLocal}, CreatedBy: "alice", Status: clientPending,
 	}
-	if _, _, err := r.reg.create(in); err == nil {
-		t.Error("a redirect URI over http was accepted")
+	if _, _, err := r.reg.create(in); err == nil || !strings.Contains(err.Error(), `redirect URI "http://insecure.example.org/cb"`) {
+		t.Errorf("a redirect URI over http: %v, want it named", err)
 	}
 	in.RedirectURIs = []string{"https://app.example.org/cb"}
 	in.Auth = "bogus"
@@ -274,5 +286,133 @@ func TestTheClientsCommandOnABrokenSetUp(t *testing.T) {
 	// Not rolled back: the command says so, and says nothing was done.
 	if err := run(func(*config) {}, false); err == nil || !strings.Contains(err.Error(), "not rolled back") {
 		t.Errorf("accept-rollback of a healthy registry: %v", err)
+	}
+}
+
+// A registry that is rolled back AND whose file lags by one generation writes
+// nothing at start-up: the lagging file is evidence, not something to repair.
+func TestBeginKeepsTheFileOfARolledBackRegistryThatLags(t *testing.T) {
+	sqliteOnly(t)
+	r := newRegFixture(t)
+	r.newClient(t, "Lagging app", "client_secret_basic")
+	path := r.s.cfg.registryFilePath()
+	old, err := signRegistryFile(r.reg.km, 0, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := writeRegistryFile(path, old); err != nil {
+		t.Fatal(err)
+	}
+	r.sql(t, `DELETE FROM bridge_state WHERE kind = '`+clientRowKind+`'`)
+	reg, err := openRegistry(r.s.cfg, r.s.state, r.clock, func(string, ...any) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sn := reg.snap.Load()
+	if !sn.rolledBack || !sn.updateFile {
+		t.Fatalf("the fixture is rolled back %v and lagging %v, want both", sn.rolledBack, sn.updateFile)
+	}
+	if err := reg.begin(r.lease); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != string(old) {
+		t.Error("begin rewrote the file of a rolled-back registry")
+	}
+}
+
+// A callback that refuses leaves the row as it was.
+func TestAChangeWhoseCallbackRefusesWritesNothing(t *testing.T) {
+	r := newRegFixture(t)
+	c, _ := r.newClient(t, "Callback app", "client_secret_basic")
+	err := r.reg.change(c.ID, "alice", func(*storedClient, time.Time) error { return errors.New("callback refused") })
+	if err == nil || !strings.Contains(err.Error(), "callback refused") {
+		t.Fatalf("a callback that refuses: %v", err)
+	}
+	if _, err := r.reg.lookup(c.ID); err != nil {
+		t.Errorf("the client changed although the callback refused: %v", err)
+	}
+}
+
+// The change is stored in one transaction; if the rows cannot be read back, the
+// error says so and the snapshot stays the one served before.
+func TestACommitWhoseReadBackFailsIsReportedAndKeepsTheSnapshot(t *testing.T) {
+	sqliteOnly(t)
+	r := newRegFixture(t)
+	c, _ := r.newClient(t, "Readback app", "client_secret_basic")
+	r.sql(t, `INSERT INTO bridge_state (kind, k, v, expires) VALUES ('sentinel', 's', 'x', 253402300799)`)
+	r.sql(t, `CREATE TRIGGER keepsentinel BEFORE DELETE ON bridge_state WHEN OLD.kind = 'sentinel' BEGIN SELECT RAISE(ABORT, 'refused'); END`)
+	for _, ev := range []string{"INSERT", "UPDATE"} {
+		r.sql(t, `CREATE TRIGGER lapse`+ev+` AFTER `+ev+` ON bridge_state WHEN NEW.kind = '`+registryKind+`' BEGIN UPDATE bridge_state SET expires = 0 WHERE kind = 'sentinel'; END`)
+	}
+	if err := r.reg.setStatus(c.ID, "alice", clientDisabled); err == nil {
+		t.Fatal("a commit whose read-back failed was reported as done")
+	}
+	if _, err := r.reg.lookup(c.ID); err != nil {
+		t.Errorf("the snapshot changed although the read-back failed: %v", err)
+	}
+}
+
+// The offline command writes the file at its start when the registry is new; a
+// file it cannot write stops it before it does anything else.
+func TestTheClientsCommandStopsWhenItCannotStartTheRegistry(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a read-only directory is not how Windows refuses a write")
+	}
+	r := newRegFixture(t)
+	r.lease.release()
+	path := r.s.cfg.registryFilePath()
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Dir(path)
+	if err := os.Chmod(dir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(dir, 0o700) })
+	old := clientsConfig
+	t.Cleanup(func() { clientsConfig = old })
+	clientsConfig = func([]string, bool) (*config, error) {
+		cp := *r.s.cfg
+		st := *r.s.cfg.State
+		if err := st.check(); err != nil {
+			return nil, err
+		}
+		cp.State = &st
+		return &cp, nil
+	}
+	cmd := newClientsCmd(func() []string { return nil })
+	cmd.SetArgs([]string{"accept-rollback"})
+	cmd.SetOut(new(strings.Builder))
+	cmd.SetErr(new(strings.Builder))
+	err := cmd.Execute()
+	if err == nil || strings.Contains(err.Error(), "not rolled back") {
+		t.Fatalf("a registry whose file cannot be written: %v, want the write's error", err)
+	}
+}
+
+// A secret is matched only when it has the shape this provider issues and the
+// client has a secret of its own.
+func TestASecretMatchNeedsItsShapeAndACurrentHash(t *testing.T) {
+	k := make([]byte, 32)
+	now := time.Now()
+	secret, err := newClientSecret()
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := &clientBlock{ID: "bc-x", secretHash: hashClientSecret(k, "bc-x", secret)}
+	if !c.matchesSecret(k, secret, now) {
+		t.Fatal("the issued secret does not match")
+	}
+	short := &clientBlock{ID: "bc-x", secretHash: hashClientSecret(k, "bc-x", "short")}
+	if short.matchesSecret(k, "short", now) {
+		t.Error("a secret of another shape matched its own tag")
+	}
+	prevOnly := &clientBlock{ID: "bc-x", secretHashPrev: hashClientSecret(k, "bc-x", secret), secretPrevUntil: now.Add(time.Minute)}
+	if prevOnly.matchesSecret(k, secret, now) {
+		t.Error("a client with no current secret matched its previous one")
 	}
 }
