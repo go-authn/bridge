@@ -136,7 +136,7 @@ Kind `client` in `bridge_state`, with key = client ID and value = JSON:
 ```json
 {
   "v": 1,
-  "id": "bc-5n3q7k2m9x4w8r6t1v0y3z5a7c",
+  "id": "bc-5n3q7k2mzx4wqr6tavby3z5a7c",
   "name": "Lab wiki",
   "status": "active",
   "source": "portal",
