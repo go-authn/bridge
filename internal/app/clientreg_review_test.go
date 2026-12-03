@@ -4,6 +4,7 @@ package app
 // reproducers). Each one fails on the code the review was written against.
 
 import (
+	"encoding/base32"
 	"encoding/base64"
 	"encoding/json"
 	"net/http"
@@ -324,7 +325,10 @@ func TestTheRegistryIsBoundedBeforeItIsParsed(t *testing.T) {
 	// Too many rows: nothing loads, and the alarm is up.
 	rows := make(map[string][]byte, maxRegistryRows+1)
 	for i := 0; i <= maxRegistryRows; i++ {
-		rows[strings.Repeat("k", 1)+string(rune('a'+i%26))+strings.Repeat("0", i%7)+base64.RawURLEncoding.EncodeToString([]byte{byte(i), byte(i >> 8), byte(i >> 16)})] = []byte(`{}`)
+		// Only a key with the shape of a generated id counts toward the bound.
+		id := make([]byte, 16)
+		id[0], id[1], id[2] = byte(i), byte(i>>8), byte(i>>16)
+		rows["bc-"+strings.ToLower(base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(id))] = []byte(`{}`)
 	}
 	if len(rows) <= maxRegistryRows {
 		t.Skipf("only %d distinct keys", len(rows))
