@@ -486,6 +486,81 @@ What the sources did not settle, and what would:
 - BiHA's licence terms: not read; BiHA is out of scope anyway unless the
   project adopts Postgres Pro.
 
+### 5.6 Process supervision (go-supervise/supervisor, `svd`)
+
+BiHA and pg_replica leave PostgreSQL restarts to "the supervisor" [B2, R2].
+The fleet's candidate is go-supervise/supervisor, read at `0b829b4` [S1]
+(no tags). Everything below is from its design document and code; nothing
+was run.
+
+**State at `0b829b4`.** "Status: design, with phase P0 implemented … Nothing
+is supervised yet: no process is started" (`README.md:5-15`); `cmd/svd`
+has only the hidden `helper` entry point (`cmd/svd/main.go:1-2, 19-33`); the
+FSM's states and actions exist as data (`fsm/types.go:36, 252-253`). The
+`run`/`start`/`restart` CLI is phase P1 = v0.1.0, Linux
+(`SUPERVISOR.md:1740`, `:1569-1573`). **So it cannot supervise a site
+today**; the answers below are about the design.
+
+| Question | What the design gives (`docs/design/SUPERVISOR.md` at `0b829b4`) | For a site's PostgreSQL + operator |
+|---|---|---|
+| Start order | `require` / `want` / `order` edges; `require` also means "A fails if B fails", `want` does not; cycles refused (`:451-457`, `:471`) | `postgresql` → `want` → `operator`: PostgreSQL starts after the operator settles, and an operator crash does not stop PostgreSQL. **Never** `operator require postgresql`: it would drag the voter down with every PostgreSQL stop (inference from `:454`). |
+| Restart, backoff | `restart.on` ∈ never/on-failure/always (`:639-645`); Backoff delay `min(initial·factor^(n−1), max)` (`:669-670`, `fsm/types.go:253`); intensity per service and per instance, OTP-style; a `terminal` service failing, or instance overflow, puts the **whole instance** in Quiescing and exits (`:695-700`) | Covers PostgreSQL crash loops. PostgreSQL must not be `terminal`, and instance intensity must be set so a flapping PostgreSQL cannot quiesce the instance and take the voter with it (inference from `:696`). |
+| Health | readiness by inherited fd, `sd_notify` (main-pid check), polled probe, or exit for oneshots (`:1212-1231`); liveness by watchdog or probe, not cascading (`:1246-1253`); `/v1/health` (`:1256-1258`) | Readiness by probe (`pg_isready`-style exec) works for any PostgreSQL build; `sd_notify` needs a PostgreSQL built with systemd support (not verified for Debian's). The probe sees liveness only, never role. |
+| Demote → restart | No notion of a role or of a per-start argument. The API and CLI offer `start`, `stop`, `restart` (`:1570`) | The operator writes `standby.signal` itself, then calls `svd restart postgresql`; the operator needs an API grant for that service (§8.2 of [S1]). Workable, all role logic stays in the operator. |
+| `pg_rewind`, re-clone | `kind = oneshot`, Done on a natural exit 0 (`:638`, `:674`); the "oneshot obligation": a stopped oneshot is re-run, so it "must tolerate being run again" (`:656`) | Both fit as oneshots the operator starts before restarting PostgreSQL. A re-clone into a half-filled data directory must therefore clean up first; writing it re-runnable is ours. |
+| Supervisor restarts | "children never outlive svd", except Leaked trees (and a macOS escape) (`:1287-1291`); trees are cgroups on Linux (`:1276`) | **A restart or upgrade of `svd` stops PostgreSQL and the operator together**: the site loses its database and its vote at once, the very coupling §5.5 rejects for the postmaster, one level up. |
+| Under systemd | mode B: `Type=notify`, `Delegate=yes`; svd moves into a sub-cgroup (`:1309-1313`) | On the Debian VMs it would run as one systemd unit. |
+
+**Library or service.** Failure modes compared (inference):
+- *Operator embeds a supervisor library and owns the `postgres` child*: any
+  operator restart (crash, upgrade) kills PostgreSQL, because the child dies
+  or is orphaned with its parent. A voter restart becomes a database
+  restart. Rejected: it inverts the requirement that the voter outlive
+  PostgreSQL, not the other way round. (The fleet's go-proc/supervisor and
+  go-proc/respawn libraries, extracted from weft, untagged, were not read
+  for this section.)
+- *Operator and PostgreSQL as two services of `svd`*: an operator crash
+  leaves PostgreSQL running (with `want`); a PostgreSQL crash leaves the
+  operator voting. An `svd` restart stops both [S1 `:1287-1291`]. Upgrades
+  of `svd` must then be scheduled like a site failover.
+- *Operator and PostgreSQL as two systemd units* (today's Debian): the same
+  independence, and no third process whose restart stops both (inference;
+  how systemd re-executes itself on upgrade was not read). `Restart=`, `After=`/`Wants=`, `Type=notify` and oneshot units cover the
+  table above for these two processes (systemd behaviour as documented in
+  [S1]'s own citations, `:464`, `:1310`; systemd's manual was not reopened
+  here).
+
+**Single package.** `svd` is a supervisor, not a packager: it does not build
+or ship a `.deb`. "One package, one service per site" would be a `.deb`
+holding `svd`, the operator, the HCL recipes and one systemd unit for `svd`
+(mode B). Inference: on Debian this replaces two systemd units with one unit
+plus a second supervisor inside it, and adds the `svd`-restart coupling
+above. go-zpkg/zpkx's `zpks` is the other fleet supervisor; it was not read
+for this section.
+
+**Verdict: open.** For the production Debian VMs, two systemd units
+(operator; PostgreSQL with `Wants=`/`After=` the operator) give every
+property the table needs without the restart coupling. `svd` becomes the
+candidate where there is no systemd (containers, mode C; FreeBSD; macOS
+test sites) once P1 ships. What would settle it: P1 released, then item 11's
+partition tests run once under systemd and once under `svd`, counting votes
+lost per supervisor restart.
+
+**Missing for this use** (requests for the go-supervise session; nothing
+filed):
+1. A runtime: P1 (`run`, `start`, `restart`, cgroup trees, API) is not
+   implemented at `0b829b4`.
+2. A way to restart or upgrade `svd` without stopping its trees (re-adopt
+   running cgroups after an `exec` of the new binary), or a per-service
+   "survives the supervisor" flag; the design states the opposite
+   (`:1287-1291`).
+3. Persistent holds: whether a `stop` (goal = down) set by the operator to
+   fence PostgreSQL survives an `svd` restart is not stated in the sections
+   read (§2.3 holders was not read); a fenced PostgreSQL must not come back
+   up because `svd` restarted.
+4. Debian packaging of `svd` itself (a `.deb` with its mode-B unit).
+5. A tagged release, so a site can pin it.
+
 ### B. raftkit-replicated store
 
 Replicate `bridge_state` itself with a Raft library (hashicorp/raft README:
@@ -793,6 +868,16 @@ Patroni
   `Makefile`, `src/pgraft.c`, `src/pgraft_go.c`, `src/pgraft_go.go`,
   `src/pgraft_apply.c`, `src/pgraft_sql.c`, `src/pgraft_core.c`,
   `src/pgraft_state.c`, `docs/concepts/split-brain.md`.
+
+§5.6 sources
+- [S1] go-supervise/supervisor at commit
+  `0b829b48b05da82a6112367bd07c94227add2fa0` (main head on 2026-12-04, no
+  tags, read through the GitHub contents API): `README.md`, `doc.go`,
+  `cmd/svd/main.go`, `schema.go`, `fsm/types.go`, and
+  `docs/design/SUPERVISOR.md` (draft 17) §0 header, §2.1–2.2, §3.2 (lines
+  636–675), §3.3 (689–713), §4, §5, §8.3, §11. Not read: §1, §2.3–2.4,
+  §3.4–3.8, §6–7, §9–10, §12–13, the reviews and bibliographies beside it,
+  `compile.go`, `fsm/step.go`, `fsm/tables.go`, `internal/`.
 - [A1] pg_auto_failover *Architecture*,
   https://pg-auto-failover.readthedocs.io/en/main/architecture.html
 - [G1] PostgreSQL, *Background Worker Processes*,
