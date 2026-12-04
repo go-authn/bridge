@@ -294,11 +294,15 @@ func (s *passkeyStore) savePasskey(r *passkeyRecord) error {
 	return s.put(kindPasskey, r.key(), r, passkeyForever)
 }
 
+// touchMarshal encodes a row for touchPasskey; a variable so that a test can
+// make the encoding fail, which no record can do.
+var touchMarshal = json.Marshal
+
 // touchPasskey writes r over the row of its key only if the row is there, and
 // says whether it was: unlike savePasskey it never brings back a key that was
 // removed since r was read.
 func (s *passkeyStore) touchPasskey(r *passkeyRecord) (bool, error) {
-	raw, err := json.Marshal(r)
+	raw, err := touchMarshal(r)
 	if err != nil {
 		return false, err
 	}

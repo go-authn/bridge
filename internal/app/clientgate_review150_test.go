@@ -145,6 +145,32 @@ func TestAPasskeyThatCannotBeStoredRunsNothing(t *testing.T) {
 	}
 }
 
+// touchPasskey reports an encoding that fails and a store that fails, and a row
+// that is not there is `false` without an error.
+func TestTouchPasskeyReportsItsErrors(t *testing.T) {
+	e := newGateEnv(t)
+	rec, found, err := e.s.passkeys.passkey(passkeyKey(e.alice.ID))
+	if err != nil || !found {
+		t.Fatalf("reading the key: %v %v", found, err)
+	}
+	if still, err := e.s.passkeys.touchPasskey(rec); err != nil || !still {
+		t.Fatalf("touching a present key: %v %v", still, err)
+	}
+	real := touchMarshal
+	touchMarshal = func(any) ([]byte, error) { return nil, errors.New("no encoding") }
+	still, err := e.s.passkeys.touchPasskey(rec)
+	touchMarshal = real
+	if err == nil || still {
+		t.Errorf("an encoding that fails: %v %v", still, err)
+	}
+	if err := e.s.passkeys.b.db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if still, err := e.s.passkeys.touchPasskey(rec); err == nil || still {
+		t.Errorf("a store that fails: %v %v", still, err)
+	}
+}
+
 // A client written by anybody between begin and finish is refused, not only one
 // deleted: the action was confirmed for the row the administrator saw.
 func TestAClientChangedAfterBeginIsNotActedOn(t *testing.T) {
