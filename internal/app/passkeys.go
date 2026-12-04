@@ -298,22 +298,54 @@ func (s *passkeyStore) savePasskey(r *passkeyRecord) error {
 // make the encoding fail, which no record can do.
 var touchMarshal = json.Marshal
 
-// touchPasskey writes r over the row of its key only if the row is there, and
-// says whether it was: unlike savePasskey it never brings back a key that was
-// removed since r was read.
+// touchBetween is called by touchPasskey between its read and its write; nil
+// in production, a test writes the row there.
+var touchBetween func()
+
+const touchTries = 5
+
+var errTouchContended = errors.New("the passkey row kept changing")
+
+// touchPasskey stores the counter, the backup state and the last use of r on
+// the row of its key AS IT IS NOW, and says whether the row was there: unlike
+// savePasskey it never brings a removed key back, and it never overwrites a
+// field of the row (a removal requested meanwhile) with the copy r was read as.
+// The write is conditional on the bytes it read, and read again if they moved.
 func (s *passkeyStore) touchPasskey(r *passkeyRecord) (bool, error) {
-	raw, err := touchMarshal(r)
-	if err != nil {
-		return false, err
+	for i := 0; i < touchTries; i++ {
+		var old string
+		err := s.b.db.QueryRow(`SELECT v FROM bridge_state WHERE kind = `+s.b.arg(1)+` AND k = `+s.b.arg(2),
+			kindPasskey, r.key()).Scan(&old)
+		if errors.Is(err, sql.ErrNoRows) {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		var cur passkeyRecord
+		if err := json.Unmarshal([]byte(old), &cur); err != nil {
+			return false, err
+		}
+		cur.SignCount, cur.BackupState, cur.LastUsed = r.SignCount, r.BackupState, r.LastUsed
+		raw, err := touchMarshal(&cur)
+		if err != nil {
+			return false, err
+		}
+		if touchBetween != nil {
+			touchBetween()
+		}
+		res, err := s.b.db.Exec(`UPDATE bridge_state SET v = `+s.b.arg(1)+` WHERE kind = `+s.b.arg(2)+
+			` AND k = `+s.b.arg(3)+` AND v = `+s.b.arg(4), string(raw), kindPasskey, r.key(), old)
+		if err != nil {
+			return false, err
+		}
+		n, err := res.RowsAffected()
+		if err != nil || n > 0 {
+			return n > 0, err
+		}
+		// Not written: the row moved (or went) since the read; look again.
 	}
-	res, err := s.b.db.Exec(`UPDATE bridge_state SET v = `+s.b.arg(1)+`, expires = `+s.b.arg(2)+
-		` WHERE kind = `+s.b.arg(3)+` AND k = `+s.b.arg(4), string(raw), passkeyForever.Unix(), kindPasskey, r.key())
-	if err == nil {
-		var n int64
-		n, err = res.RowsAffected()
-		return n > 0, err
-	}
-	return false, err
+	return false, errTouchContended
 }
 
 // removePasskey deletes the credential of login whose row key starts with

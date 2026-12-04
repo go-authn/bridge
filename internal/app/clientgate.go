@@ -46,7 +46,6 @@ const (
 
 	// Bounds on what a request may carry, checked before anything is kept.
 	clientActionMaxParams = 16
-	clientActionNameMax   = 32
 	clientActionTotalMax  = 32 << 10
 	clientIDMax           = 256
 
@@ -68,12 +67,24 @@ var errTooManyActions = errors.New("too many pending actions of this administrat
 func (s *server) startAction(c *ceremony) (string, error) {
 	s.actionMu.Lock()
 	defer s.actionMu.Unlock()
+	// A new begin for the same administrator, action and client REPLACES the
+	// earlier prompt: an abandoned one (a cancelled touch, a closed tab) is
+	// never a place held until it expires.
+	var same []string
 	n := 0
-	s.actions.each(func(_ string, v *ceremony) {
-		if v.login == c.login {
-			n++
+	s.actions.each(func(k string, v *ceremony) {
+		if v.login != c.login {
+			return
 		}
+		if v.act != nil && c.act != nil && v.act.Action == c.act.Action && v.act.Client == c.act.Client {
+			same = append(same, k)
+			return
+		}
+		n++
 	})
+	for _, k := range same {
+		s.actions.take(k)
+	}
 	if n >= maxPendingActionsPerAdmin {
 		return "", errTooManyActions
 	}

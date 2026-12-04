@@ -4,6 +4,7 @@ package app
 
 import (
 	"net/http"
+	"net/url"
 	"sort"
 	"strings"
 	"time"
@@ -17,9 +18,8 @@ import (
 // database row, so it is bounded here and escaped by the template.
 
 const (
-	portalTextMax   = 200 // runes of a name, a URI or a reason on a page
-	portalListMax   = 64  // URIs or scopes of one client on a page
-	clientIDPathMax = 128
+	portalTextMax = 200 // runes of a name, a URI or a reason on a page
+	portalListMax = 64  // URIs or scopes of one client on a page
 )
 
 // portalText bounds a text for a page: at most max runes, and a rune that is
@@ -64,6 +64,7 @@ func portalTime(unix int64) string {
 // clientView is one client as the page shows it.
 type clientView struct {
 	ID, Name, Source, Status    string
+	Href                        string // the ID as one escaped path segment
 	Configured                  bool
 	WithinCeiling               bool
 	CreatedBy                   string
@@ -78,7 +79,7 @@ func configuredPortalClient(c *clientBlock) clientView {
 		auth = "none"
 	}
 	return clientView{
-		ID: portalText(c.ID, clientIDMax), Name: portalText(c.Name, portalTextMax), Configured: true, Status: clientActive, WithinCeiling: true,
+		ID: portalText(c.ID, clientIDMax), Href: url.PathEscape(c.ID), Name: portalText(c.Name, portalTextMax), Configured: true, Status: clientActive, WithinCeiling: true,
 		Auth: auth, Redirects: portalTexts(c.RedirectURIs, portalTextMax), Scopes: portalTexts(c.Scopes, 64), Accounts: portalTexts(c.Accounts, 16),
 	}
 }
@@ -86,7 +87,7 @@ func configuredPortalClient(c *clientBlock) clientView {
 func storedPortalClient(rc *regClient) clientView {
 	row := rc.row
 	pc := clientView{
-		ID: row.ID, Name: portalText(row.Name, portalTextMax), Source: portalText(row.Source, 16), Status: rc.status,
+		ID: row.ID, Href: url.PathEscape(row.ID), Name: portalText(row.Name, portalTextMax), Source: portalText(row.Source, 16), Status: rc.status,
 		WithinCeiling: row.WithinCeiling, CreatedBy: portalText(row.CreatedBy, 64),
 		Created: portalTime(row.CreatedAt), LastUsed: portalTime(row.LastUsed), Review: portalTime(row.ReviewAt),
 		Auth: portalText(row.Auth, 32),
@@ -182,8 +183,12 @@ func (s *server) accountClients(w http.ResponseWriter, r *http.Request) {
 
 // accountClientDetail is /account/clients/{id}.
 func (s *server) accountClientDetail(w http.ResponseWriter, r *http.Request) {
-	id := strings.TrimPrefix(r.URL.Path, "/account/clients/")
-	if id == "" || len(id) > clientIDPathMax || strings.Contains(id, "/") {
+	// The ID is ONE escaped path segment (clientView.Href): "/", "?" and "#" in
+	// an ID travel as %2F, %3F and %23, so the segment is cut from the escaped
+	// path and decoded last. A raw "/" is a path inside an ID, and refused.
+	seg := strings.TrimPrefix(r.URL.EscapedPath(), "/account/clients/")
+	id, err := url.PathUnescape(seg)
+	if err != nil || id == "" || len(id) > clientIDMax || strings.Contains(seg, "/") {
 		http.NotFound(w, r)
 		return
 	}
