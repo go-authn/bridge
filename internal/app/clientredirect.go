@@ -130,15 +130,12 @@ func checkRedirectURI(raw, issuerHost string) (redirectURI, error) {
 // browser that receives the code (RFC 6749 3.1.2, RFC 9700 4.1). url.Parse
 // lower-cases the scheme, so the spelling is checked on the raw text.
 func checkConfigRedirectScheme(raw string, u *url.URL) error {
-	switch u.Scheme {
-	case "https", "http":
-		if !strings.HasPrefix(raw, u.Scheme+"://") {
-			return errors.New("the scheme is spelled in lower case, followed by //")
-		}
-		return nil
-	}
-	if !strings.Contains(u.Scheme, ".") {
+	web := u.Scheme == "https" || u.Scheme == "http"
+	if u.Scheme != "https" && u.Scheme != "http" && !strings.Contains(u.Scheme, ".") {
 		return errors.New("the scheme is https, http on a loopback host, or a reverse-domain private-use scheme (RFC 8252 7.1)")
+	}
+	if web && !strings.HasPrefix(raw, u.Scheme+"://") {
+		return errors.New("the scheme is spelled in lower case, followed by //")
 	}
 	if !strings.HasPrefix(raw, u.Scheme+":") {
 		return errors.New("the scheme is spelled in lower case")
