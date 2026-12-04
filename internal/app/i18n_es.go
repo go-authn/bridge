@@ -124,6 +124,7 @@ var catES = map[string]string{
 	"cli.stored":         "Registrados desde el portal",
 	"cli.none":           "Ninguno.",
 	"cli.quarantined":    "Filas en cuarentena",
+	"cli.warnings":       "Clientes que ya no cumplen la política (no rechazados)",
 	"cli.st.active":      "activo",
 	"cli.st.pending":     "pendiente de aprobación",
 	"cli.st.disabled":    "desactivado",

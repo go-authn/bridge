@@ -124,6 +124,7 @@ var catJA = map[string]string{
 	"cli.stored":         "ポータルから登録",
 	"cli.none":           "なし。",
 	"cli.quarantined":    "隔離された行",
+	"cli.warnings":       "ポリシーを満たさなくなったクライアント（拒否はされません）",
 	"cli.st.active":      "有効",
 	"cli.st.pending":     "承認待ち",
 	"cli.st.disabled":    "無効",

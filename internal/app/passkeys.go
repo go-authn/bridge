@@ -294,6 +294,23 @@ func (s *passkeyStore) savePasskey(r *passkeyRecord) error {
 	return s.put(kindPasskey, r.key(), r, passkeyForever)
 }
 
+// touchPasskey writes r over the row of its key only if the row is there, and
+// says whether it was: unlike savePasskey it never brings back a key that was
+// removed since r was read.
+func (s *passkeyStore) touchPasskey(r *passkeyRecord) (bool, error) {
+	raw, err := json.Marshal(r)
+	if err != nil {
+		return false, err
+	}
+	res, err := s.b.db.Exec(`UPDATE bridge_state SET v = `+s.b.arg(1)+`, expires = `+s.b.arg(2)+
+		` WHERE kind = `+s.b.arg(3)+` AND k = `+s.b.arg(4), string(raw), passkeyForever.Unix(), kindPasskey, r.key())
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n > 0, err
+}
+
 // removePasskey deletes the credential of login whose row key starts with
 // prefix (at least eight characters, and unique among the login's).
 func (s *passkeyStore) removePasskey(login, prefix string) (*passkeyRecord, error) {

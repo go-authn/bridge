@@ -163,8 +163,19 @@ func (s *server) accountClients(w http.ResponseWriter, r *http.Request) {
 	if len(quarantined) > maxQuarantineReported {
 		quarantined = quarantined[:maxQuarantineReported]
 	}
+	// Policy warnings of the load (design 5.2): clients that no longer meet a
+	// rule, kept and served. Bounded and escaped like the quarantine.
+	var warnings []string
+	sorted := append([]string(nil), sn.warnings...)
+	sort.Strings(sorted)
+	for _, w := range sorted {
+		if len(warnings) == maxQuarantineReported {
+			break
+		}
+		warnings = append(warnings, portalText(w, portalTextMax))
+	}
 	s.render(w, http.StatusOK, "clients", map[string]any{
-		"CSRF": csrf, "Configured": configured, "Stored": stored, "Quarantined": quarantined,
+		"CSRF": csrf, "Configured": configured, "Stored": stored, "Quarantined": quarantined, "Warnings": warnings,
 		"Degraded": portalText(s.clients.degraded(), portalTextMax),
 	})
 }

@@ -7,6 +7,7 @@ package app
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strings"
 	"sync"
@@ -316,10 +317,16 @@ func TestTheGateRefusesFinish(t *testing.T) {
 	st, _ = e.finish(e.sess, e.alice, "alice", h, other, webauthntest.Options{}, nil)
 	refused("a challenge of other parameters", st, http.StatusUnauthorized)
 
-	// No user verification.
+	// No user verification, and nothing else wrong: UP, BE and BS are set (the
+	// flags of a synced passkey, so that the stored backup state agrees and no
+	// other check can answer), UV is not. Flags 0x01 alone would also clear BE
+	// and be refused for that, whatever the policy says.
 	h, ch = begin(e.sess)
-	st, _ = e.finish(e.sess, e.alice, "alice", h, ch, webauthntest.Options{NoDefaultFlags: true, Flags: 0x01}, nil)
+	st, _ = e.finish(e.sess, e.alice, "alice", h, ch, webauthntest.Options{NoDefaultFlags: true, Flags: byte(webauthn.FlagUP | webauthn.FlagBE | webauthn.FlagBS)}, nil)
 	refused("no user verification", st, http.StatusUnauthorized)
+	if !strings.Contains(e.log(), "user verification") {
+		t.Errorf("the refusal is not about user verification:\n%s", e.log())
+	}
 
 	// Another account's key, with its own user handle.
 	h, ch = begin(e.sess)
@@ -591,7 +598,30 @@ func FuzzClientActionRequest(f *testing.F) {
 	f.Add([]byte(`{"csrf":"c","action":"probe","client":"bc-aaaaaaaaaaaaaaaaaaaaaaaaaa","params":{"note":"hello"}}`))
 	f.Add([]byte(`{"action":"probe","params":{"note":"a\u0000b"}}`))
 	f.Add([]byte(`{"action":"probe","params":{"Note":"x","1":"y"}}`))
+	// The spec takes 20 names of up to 4096 bytes: 17 parameters and a total
+	// above 32 KiB are each within every other bound, so that the count bound and
+	// the total bound are the only things that can refuse them, and the seeds
+	// below sit at and just past each.
 	spec := &clientActionSpec{Client: true, Params: map[string]int{"note": 16, "why": 8}}
+	for i := 0; i < 20; i++ {
+		spec.Params[fmt.Sprintf("p%02d", i)] = 4096
+	}
+	seed := func(n, size int) []byte {
+		params := map[string]string{}
+		for i := 0; i < n; i++ {
+			params[fmt.Sprintf("p%02d", i)] = strings.Repeat("v", size)
+		}
+		raw, err := json.Marshal(clientActionRequest{Action: "probe", Params: params})
+		if err != nil {
+			f.Fatal(err)
+		}
+		return raw
+	}
+	f.Add(seed(clientActionMaxParams, 1))
+	f.Add(seed(clientActionMaxParams+1, 1))
+	// 16 names of 3 bytes: the total is exactly the bound at 2045, past it at 2046.
+	f.Add(seed(clientActionMaxParams, clientActionTotalMax/clientActionMaxParams-3))
+	f.Add(seed(clientActionMaxParams, clientActionTotalMax/clientActionMaxParams-2))
 	f.Fuzz(func(t *testing.T, raw []byte) {
 		var req clientActionRequest
 		dec := json.NewDecoder(bytes.NewReader(raw))

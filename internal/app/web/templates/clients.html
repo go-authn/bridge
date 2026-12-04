@@ -20,6 +20,11 @@
 <div class="muted mt-1">{{t "cli.by"}} {{.CreatedBy}} · {{if .LastUsed}}{{t "keys.lastused"}} {{.LastUsed}}{{else}}{{t "keys.never"}}{{end}}{{if .Review}} · {{t "cli.review"}} {{.Review}}{{end}}</div></li>{{end}}</ul>{{else}}<p class="muted mt-3">{{t "cli.none"}}</p>{{end}}
 </section>
 
+{{if .Warnings}}<section class="surface p-5 sm:p-6" aria-labelledby="h-w" id="clients-warnings">
+<h2 id="h-w" class="text-lg font-semibold">{{t "cli.warnings"}}</h2>
+<ul class="rows mt-3">{{range .Warnings}}<li class="py-2 muted">{{.}}</li>{{end}}</ul>
+</section>{{end}}
+
 {{if .Quarantined}}<section class="surface p-5 sm:p-6" aria-labelledby="h-q">
 <h2 id="h-q" class="text-lg font-semibold">{{t "cli.quarantined"}}</h2>
 <ul class="rows mt-3">{{range .Quarantined}}<li class="py-2 muted">{{.}}</li>{{end}}</ul>

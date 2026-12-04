@@ -124,6 +124,7 @@ var catDE = map[string]string{
 	"cli.stored":         "Über das Portal registriert",
 	"cli.none":           "Keine.",
 	"cli.quarantined":    "Zeilen in Quarantäne",
+	"cli.warnings":       "Clients, die die Richtlinie nicht mehr erfüllen (nicht abgelehnt)",
 	"cli.st.active":      "aktiv",
 	"cli.st.pending":     "wartet auf Genehmigung",
 	"cli.st.disabled":    "deaktiviert",

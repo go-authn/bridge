@@ -14,6 +14,11 @@ v0.23.6 are described in their [GitHub releases](https://github.com/go-authn/bri
   parameter; the key must be the administrator's own, attested and of an allowed
   model still trusted. No action is registered yet, so nothing can be changed.
   Seven languages; fuzz target `FuzzClientActionRequest` with its corpus.
+  Reviewed: the client is judged again at finish (deleted or written since
+  begin is refused), a key removed mid-verification is not written back,
+  pending actions have their own table (8 per administrator), the audit
+  records the outcome after the action, and the listing shows the load
+  warnings.
 - **MINOR break:** a configured `client` whose ID starts with `bc-` (any case)
   is refused: the prefix is reserved for the clients the provider will generate
   (design go-authn/bridge#142). Rename such a client.

@@ -596,7 +596,13 @@ parameter** (an extra field is refused): the server performs exactly what it kep
 at `begin`, once, for the session that asked, after checking again that the key
 is the administrator's own, attested, of an allowed model that is still trusted,
 and that the administrator is still one. A client of the configuration file is
-never changed from here. In this release no action is registered, so the gate
+never changed from here. The client is judged again at `finish`: one deleted or
+written since `begin` is refused (409), and a key removed while it was being
+verified is neither written back nor accepted. An administrator may have 8
+actions waiting, in a table of their own that logins cannot push them out of.
+The audit says "authorised" before the action and the outcome after it. The
+listing also shows the policy warnings of the load and the degraded state of the
+registry. In this release no action is registered, so the gate
 cannot change anything yet; creation, rotation, disabling and approval arrive on
 top of it in the next ones.
 

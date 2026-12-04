@@ -125,6 +125,7 @@ var catZH = map[string]string{
 	"cli.stored":         "通过门户注册",
 	"cli.none":           "无。",
 	"cli.quarantined":    "被隔离的行",
+	"cli.warnings":       "不再符合策略的客户端（未被拒绝）",
 	"cli.st.active":      "已启用",
 	"cli.st.pending":     "等待批准",
 	"cli.st.disabled":    "已停用",

@@ -124,6 +124,7 @@ var catKO = map[string]string{
 	"cli.stored":         "포털에서 등록됨",
 	"cli.none":           "없음.",
 	"cli.quarantined":    "격리된 행",
+	"cli.warnings":       "정책을 더 이상 충족하지 않는 클라이언트(거부되지 않음)",
 	"cli.st.active":      "활성",
 	"cli.st.pending":     "승인 대기 중",
 	"cli.st.disabled":    "비활성",

@@ -227,6 +227,7 @@ var catalogue = map[string][2]string{
 	"cli.stored":         {"Enregistrés depuis le portail", "Registered through the portal"},
 	"cli.none":           {"Aucun.", "None."},
 	"cli.quarantined":    {"Lignes en quarantaine", "Quarantined rows"},
+	"cli.warnings":       {"Clients qui ne respectent plus la politique (non refusés)", "Clients that no longer meet the policy (not refused)"},
 	"cli.st.active":      {"actif", "active"},
 	"cli.st.pending":     {"en attente d'approbation", "waiting for approval"},
 	"cli.st.disabled":    {"désactivé", "switched off"},

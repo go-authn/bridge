@@ -94,6 +94,12 @@ type server struct {
 	localLimit *localThrottle
 	passkeys   *passkeyStore
 	ceremonies *ttl[*ceremony]
+	// actions holds the pending administrators' actions (clientgate.go), apart
+	// from ceremonies: what anybody may start without a session must not push
+	// an administrator's action out, nor the reverse. actionMu makes the count
+	// per administrator and the put one step.
+	actions  *ttl[*ceremony]
+	actionMu sync.Mutex
 	// attest proves the model of an administrator's passkey (attest.go). Nil
 	// unless the local block has admins.
 	attest *attestVerifier
@@ -237,6 +243,7 @@ func newServer(cfg *config, log io.Writer) (*server, error) {
 		s.passkeys = &passkeyStore{b: cfg.State, now: now, onRemoved: s.removalDone}
 		s.notifySlots = make(chan struct{}, 8)
 		s.ceremonies = newTTL[*ceremony](now).capped(maxPending).evicting()
+		s.actions = newTTL[*ceremony](now).capped(maxPendingActions)
 		cfg.Local.store.logf = s.logf
 		if len(cfg.Local.adminSet) > 0 {
 			s.attest = newAttestVerifier(cfg.Local.MDSDir, now, s.logf)

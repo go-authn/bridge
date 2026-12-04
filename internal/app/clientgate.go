@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"regexp"
@@ -48,7 +49,49 @@ const (
 	clientActionNameMax   = 32
 	clientActionTotalMax  = 32 << 10
 	clientIDMax           = 256
+
+	// Pending actions live in a table of their own (server.actions): at most
+	// maxPendingActionsPerAdmin for one administrator, maxPendingActions for all.
+	// A pending action holds up to clientActionTotalMax bytes of parameters, so
+	// the table is bounded to about 9 MB, and what the logins fill cannot push
+	// an action out.
+	maxPendingActionsPerAdmin = 8
+	maxPendingActions         = 256
 )
+
+// errTooManyActions is a begin past the per-administrator bound.
+var errTooManyActions = errors.New("too many pending actions of this administrator")
+
+// startAction keeps a pending action ceremony and returns its handle. It
+// refuses an administrator who already has maxPendingActionsPerAdmin waiting,
+// whatever the table holds.
+func (s *server) startAction(c *ceremony) (string, error) {
+	s.actionMu.Lock()
+	defer s.actionMu.Unlock()
+	n := 0
+	s.actions.each(func(_ string, v *ceremony) {
+		if v.login == c.login {
+			n++
+		}
+	})
+	if n >= maxPendingActionsPerAdmin {
+		return "", errTooManyActions
+	}
+	h := token()
+	if err := s.actions.put(hashToken(h), c, s.now().Add(ceremonyTTL)); err != nil {
+		return "", err
+	}
+	return h, nil
+}
+
+// takeAction is the single-use take of a pending action.
+func (s *server) takeAction(handle string) (*ceremony, bool) {
+	c, ok := s.actions.take(hashToken(handle))
+	if !ok || c.act == nil || c.purpose != purposeClientAction {
+		return nil, false
+	}
+	return c, true
+}
 
 var actionParamName = regexp.MustCompile(`^[a-z][a-z0-9_]{0,31}$`)
 
@@ -75,6 +118,11 @@ type actionError struct {
 type gatedAction struct {
 	Admin, Action, Client string
 	Params                map[string]string
+	// ClientFP is the fingerprint of the client's row when begin validated it
+	// (nil for an action that names no client). finish refuses when the row has
+	// changed, and an action that writes the client passes it to
+	// clientRegistry.changeIf, so the check and the write are one step.
+	ClientFP *[sha256.Size]byte
 	// Credential and AAGUID are the key that asserted, and Addr the address it
 	// came from; they are set at finish, for the audit.
 	Credential, AAGUID, Addr string
@@ -246,7 +294,16 @@ func (s *server) clientActionBegin(w http.ResponseWriter, r *http.Request) {
 		s.refusedAdmin(w, sess, addr, "action", why)
 		return
 	}
-	if _, aerr := s.checkClientAction(&req); aerr != nil {
+	spec, aerr := s.checkClientAction(&req)
+	var clientFP *[sha256.Size]byte
+	if aerr == nil && spec.Client {
+		fp, there := s.clients.fingerprint(req.Client)
+		if !there {
+			aerr = &actionError{http.StatusNotFound, "no such client"}
+		}
+		clientFP = &fp
+	}
+	if aerr != nil {
 		s.logf("account: audit: client action %q refused for %s from %s: %s", req.Action, sess.who.username, addr, aerr.msg)
 		s.counters.inc("bridge_logins_total", "client_action_refused")
 		http.Error(w, aerr.msg, aerr.status)
@@ -272,12 +329,13 @@ func (s *server) clientActionBegin(w http.ResponseWriter, r *http.Request) {
 	for k, v := range req.Params {
 		params[k] = v
 	}
-	handle, err := s.startCeremony(&ceremony{challenge: ch, purpose: purposeClientAction, login: admin, loginID: k,
-		act: &pendingAction{gatedAction: gatedAction{Admin: admin, Action: req.Action, Client: req.Client, Params: params}, nonce: nonce, digest: digest, challenge: ch}})
+	handle, err := s.startAction(&ceremony{challenge: ch, purpose: purposeClientAction, login: admin, loginID: k,
+		act: &pendingAction{gatedAction: gatedAction{Admin: admin, Action: req.Action, Client: req.Client, Params: params, ClientFP: clientFP}, nonce: nonce, digest: digest, challenge: ch}})
 	if err == nil {
 		err = s.fault("ceremony")
 	}
 	if err != nil {
+		s.logf("account: audit: client action %q refused for %s from %s: %v", req.Action, admin, addr, err)
 		http.Error(w, "too many in progress; try again in a minute", http.StatusServiceUnavailable)
 		return
 	}
@@ -323,8 +381,8 @@ func (s *server) clientActionFinish(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Taken first and consumed whatever follows: an assertion is tried once.
-	cer, ok := s.takeCeremonyFor(req.Handle, purposeClientAction)
-	if !ok || cer.act == nil {
+	cer, ok := s.takeAction(req.Handle)
+	if !ok {
 		refuse("unknown, reused or another kind of ceremony")
 		return
 	}
@@ -376,9 +434,19 @@ func (s *server) clientActionFinish(w http.ResponseWriter, r *http.Request) {
 		refuse(fmt.Sprintf("%s: %v", rec.Login, err))
 		return
 	}
+	// The counter is written only to a row that is still there: a key removed
+	// while it was being verified (by its owner, or by the operator who cuts a
+	// lost key off) is never written back, and does not authorise the action.
 	rec.SignCount, rec.BackupState, rec.LastUsed = res.SignCount, res.BackupState, s.now()
-	if err := s.passkeys.savePasskey(rec); err != nil {
+	still, err := s.passkeys.touchPasskey(rec)
+	if err != nil {
 		s.logf("local: storing the counter of a passkey of %s: %v", rec.Login, err)
+		http.Error(w, "the passkey could not be checked", http.StatusInternalServerError)
+		return
+	}
+	if !still {
+		refuse("the key was removed while it was being verified")
+		return
 	}
 	// Time has passed since begin: the administrator and the action are judged
 	// again, with the registry as it is now.
@@ -394,13 +462,28 @@ func (s *server) clientActionFinish(w http.ResponseWriter, r *http.Request) {
 	}
 	in := cer.act.gatedAction
 	in.Credential, in.AAGUID, in.Addr = rec.key(), rec.AttestedAAGUID, addr
-	s.logf("account: audit: client: %s %s %s with credential %s aaguid %s from %s", in.Admin, in.Action, shown(in.Client), in.Credential, in.AAGUID, addr)
-	s.counters.inc("bridge_logins_total", "client_action")
+	// The client is judged again too: begin saw one row, and the action must run
+	// on that one. A client deleted, or written by anybody, since is refused.
+	if spec.Client {
+		if fp, there := s.clients.fingerprint(in.Client); !there || in.ClientFP == nil || fp != *in.ClientFP {
+			s.logf("account: audit: client action %s refused for %s on %s from %s: the client changed or is gone since the confirmation", in.Action, in.Admin, shown(in.Client), addr)
+			s.counters.inc("bridge_logins_total", "client_action_refused")
+			http.Error(w, "the client changed since you started; look again", http.StatusConflict)
+			return
+		}
+	}
 	s.localLimit.succeeded("")
+	// Two lines, so that a crash or a refusal in Run leaves the truth: this one
+	// says the assertion held, the outcome follows Run.
+	s.logf("account: audit: client action authorised: %s %s %s with credential %s aaguid %s from %s", in.Admin, in.Action, shown(in.Client), in.Credential, in.AAGUID, addr)
 	out, aerr := spec.Run(s, &in)
 	if aerr != nil {
+		s.logf("account: audit: client action failed: %s %s %s with credential %s from %s: %d %s", in.Admin, in.Action, shown(in.Client), in.Credential, addr, aerr.status, aerr.msg)
+		s.counters.inc("bridge_logins_total", "client_action_failed")
 		http.Error(w, aerr.msg, aerr.status)
 		return
 	}
+	s.logf("account: audit: client: %s %s %s with credential %s aaguid %s from %s", in.Admin, in.Action, shown(in.Client), in.Credential, in.AAGUID, addr)
+	s.counters.inc("bridge_logins_total", "client_action")
 	writeJSONNoStore(w, http.StatusOK, map[string]any{"ok": true, "result": out})
 }
