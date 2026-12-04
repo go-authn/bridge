@@ -38,6 +38,9 @@ type server struct {
 	// has asserted a key for them (clientgate.go). Empty in this slice: the
 	// routes that change a client arrive in the next ones.
 	clientActs map[string]*clientActionSpec
+	// gateFault lets a test fail, or act between two steps of, the gate at a
+	// named point (clientgate.go). Nil in production.
+	gateFault func(point string) error
 	// ssfStreams and ssfEvents are the SSF transmitter's streams and its
 	// undelivered events, by stream/jti (ssf.go).
 	ssfStreams *ttl[storedStream]

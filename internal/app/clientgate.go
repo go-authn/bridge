@@ -202,6 +202,9 @@ func (s *server) checkClientAction(req *clientActionRequest) (*clientActionSpec,
 func (s *server) adminKeys(login string) []credentialDescriptor {
 	out := []credentialDescriptor{}
 	have, err := s.passkeys.passkeys(login)
+	if err == nil {
+		err = s.fault("keys")
+	}
 	if err != nil {
 		return out
 	}
@@ -211,6 +214,14 @@ func (s *server) adminKeys(login string) []credentialDescriptor {
 		}
 	}
 	return out
+}
+
+// fault runs the test hook of the gate at point; nil in production.
+func (s *server) fault(point string) error {
+	if s.gateFault == nil {
+		return nil
+	}
+	return s.gateFault(point)
 }
 
 // refusedAdmin answers a request an administrator may not make.
@@ -248,6 +259,9 @@ func (s *server) clientActionBegin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	nonce, err := webauthn.NewChallenge()
+	if err == nil {
+		err = s.fault("nonce")
+	}
 	if err != nil {
 		http.Error(w, "no challenge", http.StatusInternalServerError)
 		return
@@ -260,6 +274,9 @@ func (s *server) clientActionBegin(w http.ResponseWriter, r *http.Request) {
 	}
 	handle, err := s.startCeremony(&ceremony{challenge: ch, purpose: purposeClientAction, login: admin, loginID: k,
 		act: &pendingAction{gatedAction: gatedAction{Admin: admin, Action: req.Action, Client: req.Client, Params: params}, nonce: nonce, digest: digest, challenge: ch}})
+	if err == nil {
+		err = s.fault("ceremony")
+	}
 	if err != nil {
 		http.Error(w, "too many in progress; try again in a minute", http.StatusServiceUnavailable)
 		return
@@ -326,6 +343,9 @@ func (s *server) clientActionFinish(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	rec, found, err := s.passkeys.passkey(passkeyKey(credID))
+	if err == nil {
+		err = s.fault("passkey")
+	}
 	if err != nil {
 		s.logf("local: reading a passkey: %v", err)
 		http.Error(w, "the passkey could not be checked", http.StatusInternalServerError)
@@ -362,6 +382,7 @@ func (s *server) clientActionFinish(w http.ResponseWriter, r *http.Request) {
 	}
 	// Time has passed since begin: the administrator and the action are judged
 	// again, with the registry as it is now.
+	_ = s.fault("asserted") // a test acts here; there is nothing to refuse
 	if why := s.adminRefusal(sess); why != "" {
 		s.refusedAdmin(w, sess, addr, "assertion", why)
 		return
