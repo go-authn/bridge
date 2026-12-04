@@ -1012,6 +1012,89 @@ Refresh tokens still rotate for every client, confidential ones included: RFC
 client nothing that does not refresh twice with one token -- and the portal
 spends its refresh token in one place for exactly that reason.
 
+## Logout: RP-Initiated Logout 1.0
+
+The discovery document advertises `end_session_endpoint`
+(`https://login.example.org/logout`), implementing
+[OpenID Connect RP-Initiated Logout 1.0](https://openid.net/specs/openid-connect-rpinitiated-1_0.html)
+(final, 2022-09-12). It answers `GET` and `POST` (§2) with `id_token_hint`,
+`logout_hint`, `client_id`, `post_logout_redirect_uri`, `state` and `ui_locales`.
+
+The bridge keeps no browser session: a login lives in a sealed cookie for as
+long as it takes. What it keeps, to know which clients a person is signed in to,
+is an **application session**, opened by each login at an identity provider.
+Every ID token of that login carries its `sid` claim, and the session record
+(in the `state` block when there is one) names the clients that got a token.
+Logging out ends that session: the refresh tokens, access tokens and
+unexchanged codes bought under it, and the person's open `/account` page.
+Another login of the same person, in another browser, is not touched.
+
+```hcl
+client "my-app" {
+  redirect_uris             = ["https://app.example.org/callback"]
+  post_logout_redirect_uris = ["https://app.example.org/signed-out"]   # up to 10
+}
+```
+
+| | |
+|---|---|
+| **`id_token_hint`** | an ID token **this provider** signed (any published key, a retired one too), `typ` `JWT`, `iss` this issuer. An access token, a logout token, a forged or other-issuer token is refused with a page: no redirect, no logout. Expired is accepted when its `sid` names a session still held for that client (§2); an expired one whose session is gone proves nothing, and the person is asked |
+| **`client_id`** | must be the hint's `aud` when both are given, and a client of this provider |
+| **`post_logout_redirect_uri`** | compared **as a string** (no normalisation) against the client's `post_logout_redirect_uris` (§3). Absolute, `https` (or `http` to a loopback address), no fragment, no userinfo. Anything else, or any URI without a client to check it against: a page, no redirect, and nothing is logged out. `state` is added to the redirect when given |
+| **no valid hint** | the person is **asked** (§5, §6: a link or an `<img>` must not log anybody out): a page with a form that only this browser can post (a `Strict`, path-scoped cookie, a CSRF token, a same-origin check). "Yes" ends this browser's `/account` page and redirects to the registered URI; without a hint there is no `sid`, so no token is revoked. "No" changes nothing |
+| **bounds** | the hint ≤ 8 KiB, the URI ≤ 2 KiB, the others ≤ 512 bytes, a form body ≤ 16 KiB; a parameter given twice, or with a control character, is refused |
+
+`post_logout_redirect_uris` belongs to clients of the configuration file; a
+client registered from the web portal has none (it cannot ask for a redirect
+after logout, and a logout for it shows a page).
+
+### Open OnDemand (Apache `mod_auth_openidc`)
+
+[Open OnDemand](https://openondemand.org) signs in through Apache's
+`mod_auth_openidc`. Register it as a confidential client with PKCE
+(`S256`) and its logout landing page:
+
+```hcl
+client "ood-cholesky" {
+  secret_file               = "/etc/authn-bridge/ood.secret"
+  redirect_uris             = ["https://ood.example.org/oidc"]
+  post_logout_redirect_uris = ["https://ood.example.org/"]
+}
+```
+
+and, in `/etc/ood/config/ood_portal.yml` (settings from the
+[ood_portal.yml reference](https://osc.github.io/ood-documentation/latest/reference/files/ood-portal-yml.html)):
+
+```yaml
+oidc_uri: /oidc
+oidc_discover_uri: /discover
+auth:
+  - 'AuthType openid-connect'
+  - 'Require valid-user'
+oidc_provider_metadata_url: https://login.example.org/.well-known/openid-configuration
+oidc_client_id: ood-cholesky
+oidc_client_secret: <the content of ood.secret>
+oidc_remote_user_claim: preferred_username
+oidc_scope: "openid profile email"
+oidc_settings:
+  OIDCPKCEMethod: S256
+  OIDCPassIDTokenAs: serialized
+  OIDCProviderEndSessionEndpoint: https://login.example.org/logout
+logout_redirect: /oidc?logout=https%3A%2F%2Food.example.org%2F
+```
+
+`logout_redirect` is how OOD's own "Log Out" link reaches the provider
+([Configure Logout](https://osc.github.io/ood-documentation/latest/authentication/overview/configure-logout.html)):
+`mod_auth_openidc` ends its own session, then sends the browser to
+`OIDCProviderEndSessionEndpoint` with `id_token_hint` (the stored ID token,
+usually expired by then) and `post_logout_redirect_uri` set to the URL named by
+`logout=` (`oidc_logout`, `oidc_logout_build_op_request` in its
+[`src/handle/logout.c`](https://github.com/OpenIDC/mod_auth_openidc/blob/master/src/handle/logout.c)).
+`mod_auth_openidc` accepts only a URL of its own host there, so the URI in
+`post_logout_redirect_uris` must be exactly that URL, `https://ood.example.org/`
+above. It sends no `state` and no `client_id`; the hint alone says whose
+session ends.
+
 ## SSH certificates, for SFTP
 
 ```hcl

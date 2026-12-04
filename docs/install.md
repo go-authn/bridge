@@ -153,7 +153,8 @@ chmod 0640 /etc/authn-bridge/*
 
 Give the secret to the relying party. The README covers the rest of the
 configuration: claims, TLS and ACME, SSH and X.509 certificates, Kerberos
-tickets for SMB, the admin API and metrics.
+tickets for SMB, the admin API and metrics, logout
+(`post_logout_redirect_uris`) and the Open OnDemand settings.
 
 Check the configuration and the federation's metadata as the service will
 read them. Then print the SP metadata to register with the federation:

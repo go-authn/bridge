@@ -308,7 +308,7 @@ func (s *server) issue(client *clientBlock, who *person, scopes []string, nonce 
 
 	info := who.claimsFor(scopes)
 	info["sub"] = sub
-	s.issued.put(jti, issuedToken{info: info, username: who.username, idp: who.idp, subject: who.subject, credential: who.credential, client: client.ID}, now.Add(s.cfg.tokenTTL))
+	s.issued.put(jti, issuedToken{info: info, username: who.username, idp: who.idp, subject: who.subject, credential: who.credential, client: client.ID, sid: who.sid}, now.Add(s.cfg.tokenTTL))
 	// A disable between the check above and this put would not find the
 	// token it is revoking: the disable is recorded before it revokes, so
 	// looking again after the put closes the window.
@@ -337,6 +337,13 @@ func (s *server) issue(client *clientBlock, who *person, scopes []string, nonce 
 	}
 	if nonce != "" {
 		id["nonce"] = nonce
+	}
+	// sid: the session this token belongs to (OIDC Front-Channel Logout 1.0
+	// section 3, Back-Channel Logout 1.0 section 2.1), so that a logout can name
+	// it and a client can tell its sessions apart.
+	if who.sid != "" {
+		id["sid"] = who.sid
+		s.noteSession(client, who, sub)
 	}
 	if who.acr != "" {
 		id["acr"] = who.acr

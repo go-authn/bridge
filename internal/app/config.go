@@ -383,6 +383,11 @@ type clientBlock struct {
 	// command-line tool listens.
 	RedirectURIs []string `hcl:"redirect_uris,optional"`
 
+	// PostLogoutRedirectURIs are where RP-Initiated Logout 1.0 may send the person
+	// after logout (post_logout_redirect_uri): compared EXACTLY, and never any
+	// other (logout.go). Absent, logout ends the session and shows a page.
+	PostLogoutRedirectURIs []string `hcl:"post_logout_redirect_uris,optional"`
+
 	// Accounts says which kind of account may sign in to this client: "local"
 	// (a local account, with a passkey), "federated" (a person of a SAML
 	// IdP), or both. Absent, both. Held at the authorization endpoint, where
@@ -994,6 +999,9 @@ func (c *config) check() error {
 			if ru.Scheme == "http" && !loopbackHost(ru.Hostname()) {
 				return fmt.Errorf("client %q: redirect URI %q: a code sent over cleartext http is a code anybody on the path has", cl.ID, r)
 			}
+		}
+		if err := cl.checkPostLogoutURIs(); err != nil {
+			return fmt.Errorf("client %q: %w", cl.ID, err)
 		}
 		if err := cl.checkAccounts(c.Local != nil); err != nil {
 			return fmt.Errorf("client %q: %w", cl.ID, err)
