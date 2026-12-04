@@ -308,11 +308,12 @@ func (s *passkeyStore) touchPasskey(r *passkeyRecord) (bool, error) {
 	}
 	res, err := s.b.db.Exec(`UPDATE bridge_state SET v = `+s.b.arg(1)+`, expires = `+s.b.arg(2)+
 		` WHERE kind = `+s.b.arg(3)+` AND k = `+s.b.arg(4), string(raw), passkeyForever.Unix(), kindPasskey, r.key())
-	if err != nil {
-		return false, err
+	if err == nil {
+		var n int64
+		n, err = res.RowsAffected()
+		return n > 0, err
 	}
-	n, err := res.RowsAffected()
-	return n > 0, err
+	return false, err
 }
 
 // removePasskey deletes the credential of login whose row key starts with
