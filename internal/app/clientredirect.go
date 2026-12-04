@@ -122,6 +122,29 @@ func checkRedirectURI(raw, issuerHost string) (redirectURI, error) {
 	return r, nil
 }
 
+// checkConfigRedirectScheme is the scheme rule of the configuration file: the
+// scheme is "https", "http" (whose host the caller then requires to be
+// loopback, RFC 8252 7.3), or a private-use scheme of a native app, which is a
+// reverse domain name in lower case, so it holds a dot (RFC 8252 7.1, 8.4).
+// "javascript:", "data:" and "vbscript:" have no dot and run script in the
+// browser that receives the code (RFC 6749 3.1.2, RFC 9700 4.1). url.Parse
+// lower-cases the scheme, so the spelling is checked on the raw text.
+func checkConfigRedirectScheme(raw string, u *url.URL) error {
+	if u.Scheme != "https" && u.Scheme != "http" {
+		if !strings.Contains(u.Scheme, ".") {
+			return errors.New("the scheme is https, http on a loopback host, or a reverse-domain private-use scheme (RFC 8252 7.1)")
+		}
+		if !strings.HasPrefix(raw, u.Scheme+":") {
+			return errors.New("the scheme is spelled in lower case")
+		}
+		return nil
+	}
+	if !strings.HasPrefix(raw, u.Scheme+"://") {
+		return errors.New("the scheme is spelled in lower case, followed by //")
+	}
+	return nil
+}
+
 // checkRedirectPort refuses an empty port ("h:/cb"), a default one, one with a
 // leading zero or sign, and one out of range: each is another spelling of a
 // destination that another spelling already names.
