@@ -688,6 +688,27 @@ exactly one generation ahead of the file is a crash between the two writes and
 is repaired; further ahead is a rollback. No secret is ever stored in a row,
 only a hash.
 
+Every change an administrator makes to a stored client is audited. One record
+per change (administrator, action, client, name, scopes, credential, AAGUID,
+address, registry generation, digest of what was confirmed) is stored in the
+state table, signed with its own HKDF-derived HMAC key and chained to the
+previous record, so a deleted or changed record shows on the client's page
+("the audit log's chain is broken"); the newest 5000 are kept and 50 shown. It
+is also logged (`account: audit: client: ...`). Each other administrator is
+mailed one notice of their own (no secret, no link to follow), waiting at most
+10 seconds to learn whether it went out; one that could not be sent, or an
+audit record that could not be stored, is reported to the acting administrator
+in the response's `warnings` and counted in
+`bridge_client_notify_failures_total` and `bridge_client_audit_failures_total`;
+`bridge_client_notify_last_failure_timestamp_seconds` gives the time of the
+last failed notice. `/readyz` is not changed by them: the endpoint library can
+only fail readiness, which would take the provider out of rotation for a mail
+that did not leave. With two or more administrators the clients list shows how
+many changes by others were made since the viewer's last visit. An
+administrator makes at most 20 changes an hour (429 above it, checked at begin
+and again at finish). `max_clients` counts active, disabled and pending
+clients; a removed client's tombstone holds no place.
+
 ### How a model is proved
 
 For an administrator (and only for one) the registration asks the browser for

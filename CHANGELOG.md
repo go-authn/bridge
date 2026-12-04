@@ -5,6 +5,22 @@ v0.23.6 are described in their [GitHub releases](https://github.com/go-authn/bri
 
 ## Unreleased
 
+- Client registration, step 6 part (b2): every client change by an
+  administrator is now audited, notified and rate-limited. A hash-chained,
+  HMAC-signed audit record is stored per change (admin, action, client, name,
+  scopes, credential, AAGUID, address, generation, digest) and shown on the
+  client's page, which says so when the chain is broken (a deleted or changed
+  row). Each other administrator is mailed one notice (no secret, no link to
+  follow); a notice or audit record that cannot be sent or stored is reported
+  to the acting administrator and counted in
+  `bridge_client_notify_failures_total` / `bridge_client_audit_failures_total`
+  (and `bridge_client_notify_last_failure_timestamp_seconds`); `/readyz` is
+  unchanged, since its endpoint can only fail readiness. With two or more
+  administrators the list shows a banner of the changes since the last visit.
+  An administrator makes at most 20 changes an hour, checked at begin and
+  again at finish. Disable and remove go through the same conditional write as
+  the other changes. `max_clients` counts active, disabled and pending clients,
+  not tombstones.
 - Client registration, step 6 part (b1): the findings deferred from the 6a
   review. A stale WebAuthn assertion no longer LOWERS a passkey's stored
   signature counter: the gate refuses when the row's counter is not the one the

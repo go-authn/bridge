@@ -2,6 +2,7 @@
 <section class="surface p-6 sm:p-8" aria-labelledby="t">
 <h1 id="t" class="text-2xl font-semibold tracking-tight">{{t "cli.title"}}</h1>
 <p class="mt-4">{{t "cli.p"}}</p>
+{{if .Banner}}<p id="clients-banner" class="mt-4" role="status">{{tf "cli.banner" .Banner}}</p>{{end}}
 {{if .Degraded}}<p id="clients-degraded" class="mt-4" role="status">{{tf "cli.degraded" .Degraded}}</p>{{end}}
 </section>
 

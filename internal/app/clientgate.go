@@ -5,6 +5,7 @@ package app
 import (
 	"crypto/sha256"
 	"crypto/subtle"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -149,6 +150,8 @@ type gatedAction struct {
 	// Credential and AAGUID are the key that asserted, and Addr the address it
 	// came from; they are set at finish, for the audit.
 	Credential, AAGUID, Addr string
+	// Digest is the hex digest of what the administrator confirmed.
+	Digest string
 }
 
 // pendingAction is a gatedAction waiting for its assertion.
@@ -315,6 +318,16 @@ func (s *server) clientActionBegin(w http.ResponseWriter, r *http.Request) {
 	addr := s.clientAddr(r)
 	if why := s.adminRefusal(sess); why != "" {
 		s.refusedAdmin(w, sess, addr, "action", why)
+		return
+	}
+	if over, err := s.clients.audit.over(sess.who.username); err != nil || over {
+		why, status := "too many client changes in the last hour", http.StatusTooManyRequests
+		if err != nil {
+			why, status = "the rate limit could not be read: "+err.Error(), http.StatusServiceUnavailable
+		}
+		s.logf("account: audit: client action %q refused for %s from %s: %s", req.Action, sess.who.username, addr, why)
+		s.counters.inc("bridge_logins_total", "client_action_refused")
+		http.Error(w, "too many client changes this hour; try again later", status)
 		return
 	}
 	spec, aerr := s.checkClientAction(&req)
@@ -503,6 +516,20 @@ func (s *server) clientActionFinish(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	// The mutation is counted when it is authorised, whatever Run answers: the
+	// limit bounds what one administrator's key can attempt in an hour.
+	in.Digest = hex.EncodeToString(cer.act.digest)
+	if ok, err := s.clients.audit.take(admin); err != nil || !ok {
+		why := "too many client changes in the last hour"
+		status := http.StatusTooManyRequests
+		if err != nil {
+			why, status = "the rate limit could not be read: "+err.Error(), http.StatusServiceUnavailable
+		}
+		s.logf("account: audit: client action %s refused for %s from %s: %s", in.Action, in.Admin, addr, why)
+		s.counters.inc("bridge_logins_total", "client_action_refused")
+		http.Error(w, "too many client changes this hour; try again later", status)
+		return
+	}
 	s.localLimit.succeeded("")
 	// Two lines, so that a crash or a refusal in Run leaves the truth: this one
 	// says the assertion held, the outcome follows Run.
@@ -514,7 +541,11 @@ func (s *server) clientActionFinish(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, aerr.msg, aerr.status)
 		return
 	}
-	s.logf("account: audit: client: %s %s %s with credential %s aaguid %s from %s", in.Admin, in.Action, shown(in.Client), in.Credential, in.AAGUID, addr)
+	warnings := s.recordClientChange(&in)
 	s.counters.inc("bridge_logins_total", "client_action")
-	writeJSONNoStore(w, http.StatusOK, map[string]any{"ok": true, "result": out})
+	resp := map[string]any{"ok": true, "result": out}
+	if len(warnings) > 0 {
+		resp["warnings"] = warnings
+	}
+	writeJSONNoStore(w, http.StatusOK, resp)
 }
