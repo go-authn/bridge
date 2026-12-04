@@ -24,6 +24,11 @@ single-use statements, on a PostgreSQL cluster run by
 and the bridge's own driver choosing the primary (libpq-style multi-host,
 `target_session_attrs=read-write`). No failover logic in any proxy.
 
+Topology (user decision, 2026-12-04): **three data sites**, each holding one
+etcd member, one PostgreSQL node and stateless bridge nodes; every commit is
+acknowledged by `ANY 1` of the two other sites. RPO = 0 (user requirement).
+See §5.1 for the topology, §5.2 for the latency it costs, §9 for the PR plan.
+
 ## 2. How it was measured
 
 ```
@@ -141,8 +146,8 @@ standbys), `synchronous_standby_names = 'ANY 1 (<standbys in other sites>)'`.
 PostgreSQL §26.2.8 warns commits "may never be completed if any one of the
 synchronous standbys should crash" with a FIRST list of one; ANY 1 over ≥2
 standbys avoids that. RPO 0 across sites requires at least one standby in
-another failure domain, and three failure domains (or two sites + an etcd
-witness) so that etcd keeps a quorum when one site is cut off.
+another failure domain, and three failure domains so that etcd keeps a
+quorum when one site is cut off (§5.1).
 
 Routing to the primary — **no failover logic in a proxy.** The bridge DSN
 lists every PostgreSQL host with `target_session_attrs=read-write` (libpq
@@ -167,6 +172,79 @@ Rejected for the failover path:
 - **pgbouncer**: a pooler; useful for connection count, not for choosing the
   primary. Not needed at the bridge's load.
 
+### 5.1 Topology: three data sites (recommended)
+
+| Site | etcd | PostgreSQL | bridge |
+|---|---|---|---|
+| 1 | 1 member | 1 node | N stateless nodes |
+| 2 | 1 member | 1 node | N stateless nodes |
+| 3 | 1 member | 1 node | N stateless nodes |
+
+- etcd has a real quorum (2 of 3): losing any one site keeps a leader, and
+  weft can fence and promote automatically.
+- PostgreSQL: `synchronous_standby_names = 'ANY 1 (<site-a>, <site-b>)'` on
+  each node, naming the two other sites. A commit returns once one other site
+  has it, so losing any one site loses no committed write (RPO 0) and leaves a
+  synchronous standby for the survivors.
+- Losing two sites at once: etcd has no quorum, nothing is promoted, writes
+  stop. That is the correct behaviour for RPO 0; recovery is manual.
+- Bridge nodes in every site, behind DNS (§6). A bridge node talks to the
+  current primary, wherever it is.
+
+**Where the three sites are.** All current sites are on the Plateau de
+Saclay; a second region (Lognes, Seine-et-Marne, about 40 km in a straight
+line, 400GbE link) may come later.
+- Three plateau sites: cheapest per commit (§5.2), but a plateau-wide event
+  (power, fibre, flood) takes all three.
+- Two plateau sites + Lognes: `ANY 1` will usually be acknowledged by the
+  other plateau site (the fastest standby answers first), so normal latency
+  stays plateau-level. But then Lognes may lack the last commits, and after a
+  plateau-wide event Lognes alone is 1 etcd member of 3: no quorum, no
+  automatic promotion, and promoting it by hand could lose writes. To survive
+  a plateau-wide event with RPO 0, Lognes must be in every commit
+  (`FIRST 1 (lognes)` or `ANY 2 (…)`), so every commit pays the Lognes RTT,
+  and the failover to Lognes is still a manual, operator-confirmed step.
+
+**Rejected: two data sites + an etcd witness.** A witness (etcd only, at a
+third plateau site or at Lognes) gives etcd its quorum, but holds no data.
+When one data site is lost, the survivor is primary with no synchronous
+standby left: with strict synchronous mode it stops accepting writes
+(available but read-only, RPO 0 kept), and without it it continues
+asynchronously (writes accepted, RPO > 0 until the site returns). Neither
+meets "RPO 0 and keep serving" through a single-site loss, which three data
+sites do. With exactly two sites and no witness, there is no quorum at all:
+either failover is manual, or an automatic one risks split brain and loses
+the writes made on the side that is later discarded when the link drops.
+
+### 5.2 Sizing: what synchronous replication costs per flow
+
+Stated formula (upper bound: a bridge node in another site than the primary,
+every statement a round trip, every commit waiting for a remote standby):
+
+  added latency per flow = RTT × DB writes per flow
+
+with the writes measured in §4: ACS 8, code exchange 4, refresh 17. (More
+precisely: statements pay the node→primary RTT, and each COMMIT also pays the
+primary→fastest-standby RTT, PostgreSQL §26.2.8.)
+
+| Inter-site RTT | ACS (×8) | code (×4) | refresh (×17) |
+|---|---|---|---|
+| 0.1 ms (same plateau, expected well under 1 ms; estimate) | 0.8 ms | 0.4 ms | 1.7 ms |
+| 0.6 ms (Saclay–Lognes, 60 km fibre path; estimate) | 4.8 ms | 2.4 ms | 10.2 ms |
+| 1.0 ms (Saclay–Lognes, 100 km fibre path; estimate) | 8 ms | 4 ms | 17 ms |
+
+Saclay–Lognes estimate from fibre physics: light in fibre ≈ 5 µs/km one way;
+a 40 km straight line is probably a 60–100 km fibre path, so 0.3–0.5 ms one
+way, **0.6–1.0 ms RTT plus equipment delay**. This is an estimate, not a
+measurement. The 100GbE/400GbE figures are bandwidth and do not bound the RTT.
+
+**Measurement that settles it** (before choosing the third site): from each
+actual host to each other, (1) TCP round-trip time to the PostgreSQL port,
+p50/p99 over at least a week including busy hours, and (2) commit latency of
+a one-row INSERT with `synchronous_commit = on` against a standby in the
+other site, compared with the same INSERT with `synchronous_commit = local`.
+The difference is the per-commit price; multiply by the counts above.
+
 ### B. raftkit-replicated store
 
 Replicate `bridge_state` itself with a Raft library (hashicorp/raft README:
@@ -188,9 +266,15 @@ Acceptable only as an interim while A is built.
 ## 6. The front
 
 - **Name and traffic**: one hostname (`login.mesocentre.plateau-de-saclay.net`
-  today, behind Caddy 2.11.9 on one host). Choices: DNS failover with a short
-  TTL (simplest; clients cache), GSLB, or anycast (needs the sites' network
-  operator). Any of them works with option A because nodes are stateless.
+  today, behind Caddy 2.11.9 on one host). **Baseline: DNS** (available): one
+  A/AAAA record per site's front, short TTL, and a health-driven update that
+  withdraws a site whose bridge `/healthz` fails. Clients and resolvers cache,
+  so a site loss costs up to one TTL for some users; a browser's retry on
+  another address often hides it. **Optional improvement: anycast** (maybe
+  possible): the same address announced from every site, withdrawn by the
+  site's router when its health check fails; failover is then a routing
+  convergence, not a cache expiry. Either works because bridge nodes are
+  stateless; neither needs failover logic in a proxy.
 - **TLS/ACME**: Caddy obtains the certificate today. Per site, each Caddy can
   run ACME on its own (HTTP-01 fails on the site DNS does not point at; use
   TLS-ALPN-01/DNS-01, or a shared Caddy storage backend), or one certificate is
@@ -200,6 +284,24 @@ Acceptable only as an interim while A is built.
   SAML profiles §4.1.4.5 ("maintaining the set of used ID values for the
   length of time for which the assertion would be considered valid") must be
   global — this is what option A's insert-if-absent gives.
+- **One entityID, one ACS — does the federation accept it?** What the SAML
+  specification says (opened): `entityID` "Specifies the unique identifier of
+  the SAML entity whose metadata is described" (metadata §2.3.2); an
+  `<SPSSODescriptor>` carries `<AssertionConsumerService>` "[One or More]"
+  indexed endpoints (§2.4.4). An entity is a logical service, not a host: the
+  IdP posts to the ACS URL and cannot see how many servers answer it. Since
+  every node serves the same hostname, the metadata does not change at all
+  for HA: one entityID, one ACS URL, one key, exactly what is registered
+  today. Every node must hold the same SP private key (to decrypt
+  assertions) and the same metadata. What RENATER requires (not verified):
+  `services.renater.fr/federation/…` answered HTTP 403 to an unauthenticated
+  fetch and `federation.renater.fr/registry` did not resolve from here, so
+  RENATER's own rules were NOT read. A third-party guide (LemonLDAP::NG,
+  "Connect to Renater Federation") says registration is done in the registry
+  and that RENATER does not allow the same entityID for an SP and an IdP —
+  which does not concern us. Conclusion: no metadata change is needed by the
+  spec; an operator logged in to the RENATER registry should confirm that a
+  multi-site deployment under one registered entity needs no declaration.
 - **Keys and salt**: OIDC signing key, subject salt (also the login-seal key
   root), SAML key identical on every node, distributed by configuration
   management, never through the DB in plaintext. Rotation: publish the new
@@ -219,25 +321,137 @@ Acceptable only as an interim while A is built.
   single-use rows so that node clocks do not disagree on whether a code expired;
   SAML `NotOnOrAfter` keeps its configured skew allowance.
 
-## 7. Open parameters (only the user can answer)
+## 7. The services sharing the host today
 
-1. How many sites, which ones; three failure domains, or two + a witness?
-2. Network between sites: RTT, bandwidth, independent paths?
-3. Is there an existing PostgreSQL (and who runs it), or does weft-ha-postgresql
-   start from scratch?
-4. RPO and RTO targets (RPO 0 costs one inter-site RTT per commit).
-5. RENATER: is one entityID with one ACS on a shared hostname acceptable, or
-   must each site be registered?
-6. Do turnd, Forgejo and ccdps (same Caddy host today) move with the bridge?
-7. DNS failover, GSLB or anycast — what does the network operator offer?
+Read over ssh, read-only, on the production host (`systemctl cat`, the
+Caddyfile, `ls`): the same Caddy fronts turnd, Forgejo, gitcorsproxy and the
+ccdps landing page; a local PostgreSQL 17 (`postgresql@17-main`) runs there,
+and `forgejo.service` is ordered `After=postgresql.service`. Each must either
+move with the bridge (fail over with it) or become HA itself.
 
-Production config (`/etc/authn-bridge*`, `/var/lib/authn-bridge`) was not
-readable by the read-only account, so which features are enabled there
-(`client_registration`, certificates, local accounts) is unverified.
+### 7.1 turnd (go-turn/turn)
 
-## 8. Bibliography (opened)
+State: secrets in `/etc/turnd/` (OIDC client secret, session key, TURN
+secret; files, rotatable by repeating the flag — README); refresh tokens in
+memory, "lost on a restart: everybody signs in again once" (README); room and
+rendezvous state and TURN relay allocations in process (the README does not
+say otherwise); `--relay-ip 157.136.250.7`, a per-host public address. No
+state directory (`/var/lib/turnd` does not exist).
+Verdict: **HA-able as N independent instances**, not as a cluster. TURN
+credentials are HMAC over a shared secret and sessions are signed, so any
+instance with the same secret files accepts them. A TURN allocation is tied
+to one relay IP and cannot move; a lost site drops its relayed calls, the
+clients re-allocate elsewhere (WebRTC ICE restart). Rooms must be on one
+instance per room: either route the rendezvous to one site at a time (DNS,
+active/standby) or teach turnd a shared room store. Recommendation: one turnd
+per site with its own relay IP, same secret files from config management,
+`turn.`/`collab.` names in DNS like the bridge; the rendezvous stays
+active/standby until turnd has a shared store (a turnd change, for its
+session).
+
+### 7.2 Forgejo
+
+State: git repositories, attachments and LFS on local disk
+(`WorkingDirectory=/var/lib/forgejo`; the cheat sheet's
+`[repository] ROOT` defaults under the app data path), its database on the
+local PostgreSQL, and a queue of type `level` by default (LevelDB, local).
+The cheat sheet's only HA mention is `[database] HOST_PRIMARY`/`HOST_REPLICA`
+"for high availability setups which use a primary/secondary architecture";
+it documents no multi-instance Forgejo.
+Verdict: **move with the bridge, active/passive.** Its database moves into the
+same weft-ha-postgresql cluster (another database, RPO 0); its data directory
+needs block- or filesystem-level replication to the standby sites (inference:
+not studied here; the choice belongs to whoever runs Forgejo), and one
+Forgejo runs at a time, started by the failover. Active-active Forgejo would
+need shared repository storage and a shared queue (redis), which this design
+does not attempt.
+
+### 7.3 ccdps landing page and gitcorsproxy
+
+ccdps: static files built by Hugo, installed in `/var/www/ccdps`. No state:
+**HA-able trivially** — install the same build on every site's Caddy.
+gitcorsproxy: a stateless relay to github.com (its unit has `DynamicUser=yes`
+and no state directory; rate limit per IP in memory, so N sites give N× the
+budget, as for the bridge's throttles). **HA-able**: run one per site.
+
+### 7.4 Caddy
+
+Each site runs its own Caddy (with caddy-l4 for TURN over 443) and holds the
+certificates for the shared names: ACME per site with TLS-ALPN-01 or DNS-01,
+or a shared certificate storage. Caddy routes to local upstreams only; it
+does no database failover.
+
+## 8. Parameters: answered and open
+
+Answered by the user (2026-12-04):
+
+1. Sites: at least 2, 3 possible → **3 data sites** (decision). All current
+   sites are on the Plateau de Saclay; Lognes may come later.
+2. Links: 100GbE between plateau sites, 400GbE to Lognes. **RTT: not
+   measured** — kept as a parameter (§5.2 says which measurement settles it).
+3. PostgreSQL: does not exist yet for the bridge; it is to be instantiated.
+   (A local PostgreSQL 17 on the production host serves Forgejo, §7.)
+4. RPO = 0. No loss of data.
+5. RENATER, one entityID and one ACS: answered from the spec in §6; the
+   registry's own rules are still to be confirmed by an operator.
+6. turnd, Forgejo, ccdps: §7.
+7. DNS available (baseline); anycast maybe (optional improvement).
+
+Still open:
+
+- The measured RTT between the actual hosts (§5.2).
+- Which three sites, and whether the third is on the plateau or at Lognes.
+- RTO target (how long a site loss may interrupt logins).
+- Production config (`/etc/authn-bridge*`, `/var/lib/authn-bridge`) was not
+  readable by the read-only account, so which features are enabled there
+  (`client_registration`, certificates, local accounts) is unverified.
+
+## 9. Implementation plan (numbered PRs, go-authn/bridge unless stated)
+
+Each bridge PR turns one `TestHATwoNodes*` from expected-fail into a normal
+test (drop its `HA_DESIGN_EXPECT_FAIL` gate) and stays correct on SQLite.
+
+1. **State store interface + PostgreSQL driver.** `bridge_state` behind an
+   interface with SQLite and PostgreSQL (pgx v5) implementations; DSN with
+   multi-host `target_session_attrs=read-write`, connection max lifetime,
+   SQLSTATE 25006 = drop the connection. Single statement upserts (cuts the
+   §4 counts). Two-node test harness on PostgreSQL in CI.
+2. **Atomic single use.** `putNew` = insert-if-absent, `take` = delete
+   returning; SAML assertion IDs, used logins, RFC 7523 JTIs, authorization
+   codes. Turns on the SAML-replay and code-on-the-other-node tests.
+3. **Refresh rotation in one transaction** with reuse → family revocation;
+   issued tokens and revocation read from the DB. Turns on the refresh-reuse,
+   revocation and token-issued-elsewhere tests.
+4. **Remaining memory TTL stores to the DB**: device and user codes and
+   attempts, passkey ceremonies, account sessions, client-gate actions,
+   clientseen pending, SSF verify state.
+5. **Files to the DB**: disabled list, certificate store (KRL/CRL number
+   from a sequence, serial uniqueness by a unique key), registry (file
+   becomes an export), local-account invitations.
+6. **Lease for jobs only**: a second node starts and serves; the lease
+   elects the single runner of registry export and SSF delivery.
+7. **Config-consistency check**: hash of security-relevant config compared
+   across nodes through the DB; refuse to serve on mismatch.
+8. **Throttles**: DB-backed counters, or N× documented and accepted.
+9. **Docs**: `docs/install.md` HA section, README, landing page and docs site.
+10. **weft-ha-postgresql** (its own repository and session): document the
+    commit mode and the `synchronous_standby_names` it writes; a 3-site
+    `ANY 1` profile; chaos test (kill a site, partition a site) asserting no
+    committed write is lost.
+11. **Deployment** (infrastructure, not this repository): 3 sites × (etcd,
+    PostgreSQL, bridge, Caddy), DNS records with health-driven withdrawal,
+    RTT and commit-latency measurement of §5.2 before go-live; then turnd
+    per site and Forgejo active/passive (§7).
+
+## 10. Bibliography (opened)
 
 - OASIS, *Profiles for SAML 2.0* (saml-profiles-2.0-os, 2005), §4.1.4.3, §4.1.4.5.
+- OASIS, *Metadata for SAML 2.0* (saml-metadata-2.0-os, 2005), §2.3.2, §2.4.4.
+- LemonLDAP::NG documentation, *Connect to Renater Federation*.
+- go-turn/turn README.
+- Forgejo documentation, *Configuration Cheat Sheet* (first 100 000 characters).
+- Not readable from here: RENATER `services.renater.fr` federation pages (HTTP 403),
+  `federation.renater.fr/registry` (does not resolve).
 - RFC 9700, *OAuth 2.0 Security Best Current Practice*, §4.2.4, §4.14.2.
 - PostgreSQL documentation, §26.2.8 *Synchronous Replication* (26.2.8–26.2.8.4).
 - PostgreSQL documentation, libpq §32.1.1.3, §32.1.2 (multiple hosts, `target_session_attrs`).
