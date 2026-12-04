@@ -25,11 +25,13 @@ and the bridge's own driver choosing the primary (libpq-style multi-host,
 `target_session_attrs=read-write`). No failover logic in any proxy.
 
 Topology (user decision, 2026-12-04): **three geographically distinct data
-sites — Plateau de Saclay, Gennevilliers, Lognes** — each holding one etcd
-member, one PostgreSQL node and stateless bridge nodes; every commit is
+sites — Plateau de Saclay, Gennevilliers, Lognes** — each holding one
+consensus voter (etcd first, then Raft embedded in the weft operator, §5.4),
+one PostgreSQL node and stateless bridge nodes; every commit is
 acknowledged by `ANY 1` of the two other sites. Losing any one site, a
 plateau-wide event included, fails over automatically with RPO 0 (user
-requirement).
+requirement) once weft-ha-postgresql v0.6.0 lands (§5.3); losing two sites
+stops writes until an operator acts.
 See §5.1 for the topology, §5.2 for the latency it costs, §9 for the PR plan.
 
 ## 2. How it was measured
@@ -177,23 +179,29 @@ Rejected for the failover path:
 
 ### 5.1 Topology: three geographically distinct sites (recommended)
 
-| Site | etcd | PostgreSQL | bridge |
+| Site | consensus (DCS) | PostgreSQL | bridge |
 |---|---|---|---|
-| Plateau de Saclay | 1 member | 1 node | N stateless nodes |
-| Gennevilliers (l'UNIF datacenter) | 1 member | 1 node | N stateless nodes |
-| Lognes (l'UNIF datacenter) | 1 member | 1 node | N stateless nodes |
+| Plateau de Saclay | 1 voter | 1 node + weft operator | N stateless nodes |
+| Gennevilliers (l'UNIF datacenter) | 1 voter | 1 node + weft operator | N stateless nodes |
+| Lognes (l'UNIF datacenter) | 1 voter | 1 node + weft operator | N stateless nodes |
 
-- etcd has a real quorum (2 of 3): losing any one site keeps a leader, and
-  weft can fence and promote automatically.
+The consensus voter is an etcd member until the Raft embedded in the weft
+operator replaces it (user decision, §5.4); the target per site is then
+PostgreSQL + operator, no etcd.
+
+- The consensus store has a real quorum (2 of 3): losing any one site keeps
+  a leader, and weft can fence and promote automatically.
 - PostgreSQL: `synchronous_standby_names = 'ANY 1 (<other-site-1>,
   <other-site-2>)'` on each node. A commit returns once one other site has
   it, so every committed write exists in at least two sites.
 - **Losing any one site — including a plateau-wide event — is an automatic
-  failover with RPO 0**: the two survivors hold etcd's quorum, and at least
+  failover with RPO 0**: the two survivors hold the consensus quorum, and at least
   one of them holds every committed write — **provided weft promotes the
-  survivor that holds them**, which v0.5.0 does not fully guarantee (§5.3).
-- Losing two sites at once: etcd has no quorum, nothing is promoted, writes
-  stop. That is the correct behaviour for RPO 0; recovery is manual.
+  survivor that holds them**, which v0.5.0 does not guarantee and v0.6.0
+  (pending) will (§5.3).
+- Losing two sites at once: no quorum, and the survivor cannot read the
+  other sync members' LSNs, so nothing is promoted and writes stop — by
+  design, for RPO 0 (§5.3); recovery is manual.
 - Bridge nodes in every site, behind DNS (§6). A bridge node talks to the
   current primary, wherever it is.
 
@@ -310,8 +318,49 @@ What it does not do:
    asynchronously (RPO > 0) instead of blocking as Patroni's
    `synchronous_mode_strict` does.
 
-Verdict: weft v0.5.0 does compare LSNs, but cannot yet promise RPO 0 across
-a site loss. Item 10 of §9 is the fix, to be filed in openweft.
+The openweft session (owner of weft-ha-postgresql) confirmed the four
+defects above (2026-12-04) and added these (its reading, not re-verified
+here):
+
+- Item 3 is worse than written: `Members()` is lease-bound, so a DOWN peer
+  does not show as LSN 0, it **vanishes** from the list. A dead standby that
+  held the last commits is not even a candidate.
+5. **The dead old primary is never fenced**: fencing covers only LIVE
+   members, so the old leader whose lease expired is skipped.
+6. Member names are joined into `synchronous_standby_names` unquoted; they
+   will be quoted.
+
+Its fix, modelled on Patroni's `/sync` key (Patroni `docs/replication_modes.rst`):
+- a durable, non-lease DCS key `{leader, sync members, pending}`;
+- only a member of that key may promote, and only after it has read the LSN
+  of every other key member — a down key member blocks failover — and is the
+  most advanced;
+- the old leader is fenced;
+- an empty sync set means strict `ANY 1`: commits block instead of going
+  asynchronous;
+- asynchronous fallback only by an explicit `AllowAsyncFallback`, logged at
+  ERROR.
+
+It lands as two PRs, then **v0.6.0 (pending; PR numbers not known yet)**.
+This design requires v0.6.0: v0.5.0 cannot promise RPO 0 across a site loss.
+
+Consequence, by design: **losing two sites blocks automatic failover**. The
+one survivor cannot read the LSN of the two other key members, so it must
+not promote (RPO 0 forbids guessing). This matches what the quorum loss of a
+3-member consensus store (etcd today, the embedded Raft of §5.4 later)
+already imposes; recovery from a two-site loss is manual.
+
+### 5.4 Consensus store: embedded Raft instead of etcd (user decision)
+
+User decision (2026-12-04 19:21): after weft-ha-postgresql v0.6.0, replace
+etcd with Raft **embedded in the weft operator**, behind its `internal/dcs`
+interface.
+- Library: `go.etcd.io/raft`, or `go-raftkit/raftkit` once its state has
+  been assessed.
+- Per site: PostgreSQL + the operator; no etcd process.
+- etcd stays a supported backend until the embedded one passes the same
+  partition tests (kill a site, partition a site, two-site loss).
+- The quorum is unchanged: 3 Raft voters, one per site, 2 of 3 needed.
 
 ### B. raftkit-replicated store
 
@@ -466,6 +515,11 @@ Answered by the user (2026-12-04):
    registry's own rules are still to be confirmed by an operator.
 6. turnd, Forgejo, ccdps: §7.
 7. DNS available (baseline); anycast maybe (optional improvement).
+8. Topology per site (decision, 19:21): after weft-ha-postgresql v0.6.0,
+   PostgreSQL + the weft operator with embedded Raft, no etcd; etcd stays
+   until the embedded backend passes the same partition tests (§5.4).
+9. A two-site loss stops automatic failover by design (RPO 0), as the
+   consensus quorum loss already does (§5.3).
 
 Still open:
 
@@ -505,18 +559,25 @@ test (drop its `HA_DESIGN_EXPECT_FAIL` gate) and stays correct on SQLite.
 8. **Throttles**: DB-backed counters, or N× documented and accepted.
 9. **Docs**: `docs/install.md` HA section, README, landing page and docs site.
 10. **weft-ha-postgresql: promote only the most advanced sync standby**
-    (an issue to file in openweft, its own repository and session; §5.3):
-    compare `pg_last_wal_receive_lsn()` (flushed), not the replay LSN;
-    restrict candidates to the members of `synchronous_standby_names` at the
-    last primary tick (recorded in the DCS); refuse to promote while a
-    sync-set member's position is unknown or stale; a strict mode that never
-    writes an empty `synchronous_standby_names`; document the commit mode;
-    chaos test (kill a site, partition a site, slow a standby's replay)
-    asserting no acknowledged commit is lost.
-11. **Deployment** (infrastructure, not this repository): 3 sites × (etcd,
-    PostgreSQL, bridge, Caddy), DNS records with health-driven withdrawal,
-    RTT and commit-latency measurement of §5.2 before go-live; then turnd
-    per site and Forgejo active/passive (§7).
+    (openweft, its own repository and session; §5.3): two PRs, then
+    **v0.6.0 (pending; PR numbers not known yet)** — a durable non-lease
+    `/sync`-style key `{leader, sync members, pending}`; only a key member
+    promotes, after reading every other key member's LSN and being the most
+    advanced; the old leader fenced; empty set = strict `ANY 1`; async only
+    by explicit `AllowAsyncFallback` (ERROR log); quoted member names;
+    receive/flush rather than replay positions; chaos test (kill a site,
+    partition a site, slow a standby's replay, lose two sites) asserting no
+    acknowledged commit is lost and no promotion after a two-site loss.
+11. **weft-ha-postgresql: embedded Raft DCS** (openweft, after v0.6.0;
+    §5.4): a Raft backend inside the operator behind `internal/dcs`
+    (`go.etcd.io/raft`, or `go-raftkit/raftkit` after its state is
+    assessed); the same partition tests as the etcd backend; etcd stays an
+    option until the embedded backend passes them.
+12. **Deployment** (infrastructure, not this repository): 3 sites ×
+    (PostgreSQL + weft operator, bridge, Caddy), plus one etcd member per
+    site until item 11 passes its partition tests; DNS records with
+    health-driven withdrawal, RTT and commit-latency measurement of §5.2
+    before go-live; then turnd per site and Forgejo active/passive (§7).
 
 ## 10. Bibliography (opened)
 
@@ -531,7 +592,8 @@ test (drop its `HA_DESIGN_EXPECT_FAIL` gate) and stays correct on SQLite.
 - PostgreSQL documentation, §26.2.8 *Synchronous Replication* (26.2.8–26.2.8.4).
 - PostgreSQL documentation, libpq §32.1.1.3, §32.1.2 (multiple hosts, `target_session_attrs`).
 - jackc/pgx v5.12.0 source, `pgconn/config.go`.
-- Patroni documentation, *Replication modes*.
+- Patroni documentation, *Replication modes* (`docs/replication_modes.rst`,
+  the `/sync` key; cited via the openweft session).
 - openweft/weft-ha-postgresql README at v0.5.0; source at v0.5.0:
   `internal/reconcile/reconcile.go`, `internal/reconcile/most_advanced_test.go`,
   `internal/postgres/postgres.go`.
