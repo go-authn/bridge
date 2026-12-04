@@ -120,6 +120,12 @@ type server struct {
 	notifySlots  chan struct{}
 	notifyWG     sync.WaitGroup
 	notifyClient *http.Client
+	// bcSlots bounds the back-channel logout deliveries in flight (backchannel.go),
+	// bcClient and bcBackoff replace the default client and waits (tests). They
+	// are waited for with notifyWG.
+	bcSlots   chan struct{}
+	bcClient  *http.Client
+	bcBackoff []time.Duration
 	// noticeMu guards notices, the e-mail digests waiting per account
 	// (mailnotice.go); mailTLS replaces the system roots (tests).
 	noticeMu sync.Mutex
@@ -243,6 +249,7 @@ func newServer(cfg *config, log io.Writer) (*server, error) {
 	s.sessions = newTTL[sessionRec](now).capped(maxSessions).evicting()
 	s.endedSIDs = newTTL[struct{}](now).capped(maxSessions).evicting()
 	s.logouts = newTTL[*pendingLogout](now).capped(maxPending).evicting()
+	s.bcSlots = make(chan struct{}, maxBackchannelSlots)
 	s.rotated = newTTL[string](now)
 	s.families = newTTL[[]string](now)
 	s.ssfStreams = newTTL[storedStream](now).capped(1000)

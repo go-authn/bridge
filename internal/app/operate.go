@@ -123,6 +123,10 @@ func (s *server) revokePerson(username string, subjects ...string) (revoked, err
 	r := s.revokeMatching(func(u, _, subject string) bool {
 		return (username != "" && oidc.EqualASCIIFold(u, username)) || (subject != "" && slices.Contains(subjects, subject))
 	})
+	// Their sessions, and the clients' own with them (backchannel.go).
+	s.endSessionsWhere(func(rec sessionRec) bool {
+		return (username != "" && oidc.EqualASCIIFold(rec.Username, username)) || (rec.Subject != "" && slices.Contains(subjects, rec.Subject))
+	})
 	// Every step is tried, whatever an earlier one did.
 	var errs []error
 	// A certificate by the username it was issued to, or by the stable
@@ -144,6 +148,7 @@ func (s *server) revokePerson(username string, subjects ...string) (revoked, err
 // institution vouched for.
 func (s *server) revokeIdP(entityID string) (revoked, error) {
 	r := s.revokeMatching(func(_, idp, _ string) bool { return idp == entityID })
+	s.endSessionsWhere(func(rec sessionRec) bool { return rec.IdP == entityID })
 	// Every step is tried, whatever an earlier one did.
 	var errs []error
 	if n, err := s.certs.revoke(func(_, idp string) bool { return idp == entityID }, s.now()); err != nil {

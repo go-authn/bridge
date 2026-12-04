@@ -388,6 +388,13 @@ type clientBlock struct {
 	// other (logout.go). Absent, logout ends the session and shows a page.
 	PostLogoutRedirectURIs []string `hcl:"post_logout_redirect_uris,optional"`
 
+	// BackchannelLogoutURI is where Back-Channel Logout 1.0 POSTs a logout token
+	// when a session of this client ends (backchannel.go): https only, its query
+	// kept. The token always carries the sid as well as the sub, which is what
+	// BackchannelLogoutSessionRequired asks of a provider.
+	BackchannelLogoutURI             string `hcl:"backchannel_logout_uri,optional"`
+	BackchannelLogoutSessionRequired bool   `hcl:"backchannel_logout_session_required,optional"`
+
 	// Accounts says which kind of account may sign in to this client: "local"
 	// (a local account, with a passkey), "federated" (a person of a SAML
 	// IdP), or both. Absent, both. Held at the authorization endpoint, where
@@ -1001,6 +1008,9 @@ func (c *config) check() error {
 			}
 		}
 		if err := cl.checkPostLogoutURIs(); err != nil {
+			return fmt.Errorf("client %q: %w", cl.ID, err)
+		}
+		if err := cl.checkBackchannel(); err != nil {
 			return fmt.Errorf("client %q: %w", cl.ID, err)
 		}
 		if err := cl.checkAccounts(c.Local != nil); err != nil {

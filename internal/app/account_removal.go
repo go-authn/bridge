@@ -322,6 +322,8 @@ func (s *server) accountRemove(w http.ResponseWriter, r *http.Request) {
 	}
 	s.audit(sess, "remove", rec.key(), r)
 	s.keyEvent("removal.done", login, rec, time.Time{}, addr)
+	// What that key began ends with it (backchannel.go).
+	s.endSessionsWhere(func(r sessionRec) bool { return r.Cred == rec.key() })
 	writeJSONNoStore(w, http.StatusOK, map[string]any{"removed": rec.key()[:16], "signedOut": ended})
 }
 
@@ -427,6 +429,7 @@ func (s *server) removalDone(rec *passkeyRecord) {
 	s.logf("account: audit: %s remove-done %s (the delay was over)", orUnnamed(rec.Login), rec.key()[:16])
 	s.counters.inc("bridge_logins_total", "account_remove-done")
 	s.keyEvent("removal.done", rec.Login, rec, time.Time{}, "")
+	s.endSessionsWhere(func(r sessionRec) bool { return r.Cred == rec.key() })
 }
 
 // delayText is a delay as a person reads it in any language: "24 h", "90 min".

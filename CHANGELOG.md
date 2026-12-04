@@ -5,6 +5,16 @@ v0.23.6 are described in their [GitHub releases](https://github.com/go-authn/bri
 
 ## Unreleased
 
+- Back-Channel Logout 1.0: the per-client `backchannel_logout_uri` (https only,
+  query kept) and `backchannel_logout_session_required`, and the discovery
+  entries `backchannel_logout_supported` / `backchannel_logout_session_supported`.
+  When a session ends (logout, administrator revocation of a person or an IdP,
+  removal of the passkey it began with, revoking an application on `/account`)
+  each client of it with a URI is sent a signed `logout+jwt` logout token (`sid`,
+  `sub`, `events`, no `nonce`, two minutes): three attempts, no redirect,
+  bounded in flight, never blocking the logout. README: Open OnDemand
+  `OIDCProviderBackChannelLogoutSupported`.
+
 - Client registration, step 6 part (a): a read-only administrators' portal,
   `GET /account/clients` and `/account/clients/{id}` (configured and stored
   clients, quarantined rows, bounded and escaped), and the per-action WebAuthn

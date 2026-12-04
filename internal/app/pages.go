@@ -36,6 +36,8 @@ func (s *server) discovery(w http.ResponseWriter, r *http.Request) {
 		"token_endpoint":                                   i + "/token",
 		"userinfo_endpoint":                                i + "/userinfo",
 		"end_session_endpoint":                             i + "/logout",
+		"backchannel_logout_supported":                     true,
+		"backchannel_logout_session_supported":             true,
 		"jwks_uri":                                         i + "/jwks",
 		"response_types_supported":                         []string{"code"},
 		"response_modes_supported":                         []string{"query"},

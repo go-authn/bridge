@@ -110,9 +110,11 @@ func (s *server) sessionExpiry(sid string) (time.Time, bool) {
 // and unexchanged codes bought under it. It returns the record it ended, if
 // there was one.
 //
+// The clients that registered a backchannel_logout_uri are told (backchannel.go).
+//
 // ⛔ What it cannot end: an access token is a signed statement a resource server
-// checks on its own (see revokePerson), and the clients' own sessions, which
-// only a back-channel logout reaches.
+// checks on its own (see revokePerson), and the own sessions of a client with no
+// backchannel_logout_uri.
 func (s *server) endSession(sid string) (sessionRec, bool) {
 	if sid == "" {
 		return sessionRec{}, false
@@ -127,6 +129,9 @@ func (s *server) endSession(sid string) (sessionRec, bool) {
 	s.sessMu.Unlock()
 	// Whether or not the record was held: the tokens carry the sid on their own.
 	s.revokeSID(sid)
+	if ok {
+		s.logoutClients(sid, rec, "")
+	}
 	return rec, ok
 }
 
