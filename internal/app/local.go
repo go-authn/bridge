@@ -9,6 +9,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"hash"
 	"net/http"
 	"net/url"
 	"path/filepath"
@@ -164,10 +165,14 @@ func (s *server) localCSRF(id string) (string, error) {
 	return s.csrfToken("go-authn bridge local login csrf v1", id)
 }
 
+// hkdfKey is hkdf.Key, a variable so that a test can make the derivation fail
+// (it does under GODEBUG=fips140=only with a short salt) and see the page refuse.
+var hkdfKey = hkdf.Key[hash.Hash]
+
 // csrfToken is the HMAC of id under a key derived from the salt and label: one
 // label per kind of page, so that a token of one is no token of another.
 func (s *server) csrfToken(label, id string) (string, error) {
-	key, err := hkdf.Key(sha256.New, s.cfg.salt, nil, label, 32)
+	key, err := hkdfKey(sha256.New, s.cfg.salt, nil, label, 32)
 	if err != nil {
 		return "", err
 	}

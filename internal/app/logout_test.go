@@ -414,6 +414,9 @@ func TestLogoutFormAction(t *testing.T) {
 		"":                               "'self'",
 		"%zz":                            "'self'",
 		"/relative":                      "'self'",
+		"//ood.example.org/x":            "'self'",
+		"https:///x":                     "'self'",
+		"mailto:a@b.example":             "'self'",
 		"https://ood.example.org/x":      "'self' https://ood.example.org",
 		"https://a.example;script-src *": "'self'",
 		"https://a.example'x/":           "'self'",
@@ -432,6 +435,7 @@ func TestLogoutConfirmBodyAndExpiry(t *testing.T) {
 	if m == nil {
 		t.Fatal("no form")
 	}
+	var lastBody string
 	post := func(b string) int {
 		req, _ := http.NewRequest("POST", lf.s.cfg.Issuer+"/logout/confirm", strings.NewReader(b))
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
@@ -439,11 +443,14 @@ func TestLogoutConfirmBodyAndExpiry(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		rb, _ := io.ReadAll(r.Body)
 		r.Body.Close()
+		lastBody = string(rb)
 		return r.StatusCode
 	}
-	if st := post("csrf=" + m[1] + "&logout=yes&pad=" + strings.Repeat("a", 5000)); st != http.StatusBadRequest {
-		t.Errorf("oversized answer: status %d", st)
+	if st := post("csrf=" + m[1] + "&logout=yes&pad=" + strings.Repeat("a", 5000)); st != http.StatusBadRequest ||
+		!strings.Contains(lastBody, "could not be read") {
+		t.Errorf("oversized answer: status %d, body %q", st, lastBody)
 	}
 	// The request expires (or is spent) while the page is open.
 	var keys []string

@@ -86,13 +86,14 @@ type hintClaims struct {
 // one client. Its expiry is NOT an error (see above) but is reported.
 func (s *server) checkHint(raw string) (hintClaims, error) {
 	var claims map[string]any
-	var err error
+	verified := false
 	for _, k := range s.cfg.publishedKeys() {
-		if claims, err = k.verify("JWT", raw); err == nil {
+		if c, err := k.verify("JWT", raw); err == nil {
+			claims, verified = c, true
 			break
 		}
 	}
-	if err != nil || claims == nil {
+	if !verified {
 		return hintClaims{}, errors.New("the hint is not an ID token of this provider")
 	}
 	if iss, _ := claims["iss"].(string); iss != s.cfg.Issuer {
