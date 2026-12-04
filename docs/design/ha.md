@@ -190,9 +190,8 @@ Rejected for the failover path:
   it, so every committed write exists in at least two sites.
 - **Losing any one site — including a plateau-wide event — is an automatic
   failover with RPO 0**: the two survivors hold etcd's quorum, and at least
-  one of them holds every committed write. Condition on weft (to verify in
-  its source, its README does not say): it must promote the survivor with
-  the most advanced WAL position, not an arbitrary one.
+  one of them holds every committed write — **provided weft promotes the
+  survivor that holds them**, which v0.5.0 does not fully guarantee (§5.3).
 - Losing two sites at once: etcd has no quorum, nothing is promoted, writes
   stop. That is the correct behaviour for RPO 0; recovery is manual.
 - Bridge nodes in every site, behind DNS (§6). A bridge node talks to the
@@ -264,6 +263,55 @@ p50/p99 over at least a week including busy hours, and (2) commit latency of
 a one-row INSERT with `synchronous_commit = on` against a standby in the
 other site, compared with the same INSERT with `synchronous_commit = local`.
 The difference is the per-commit price; multiply by the counts above.
+
+### 5.3 Does weft-ha-postgresql promote the standby with the newest data?
+
+Read at tag v0.5.0 (`d0224dc`), through the GitHub contents API.
+
+What it does:
+- On a leaderless tick, a replica campaigns only if `isMostAdvanced`
+  (`internal/reconcile/reconcile.go:227-230`), then fences every peer and
+  refuses to promote if one fence fails (`:233-241`), then promotes
+  (`:242`). Good.
+- `isMostAdvanced` compares LSNs, tie-broken by name only when equal
+  (`reconcile.go:278-308`); a test pins that the higher LSN wins over the
+  lexically lower name (`TestIsMostAdvanced_HigherLSNPeerWins`, `most_advanced_test.go:29`).
+- The LSN compared is the **replay** LSN on a standby:
+  `pg_last_wal_replay_lsn()` (`internal/postgres/postgres.go:134-145`), read
+  each tick and published through the DCS member row
+  (`reconcile.go:148-154`, announced at `:117`).
+- The sync set is every member in another DC (`reconcile.go:313-324`),
+  written as `ANY 1 (…)` (`postgres.go:212-215`).
+
+What it does not do:
+1. **It compares replay, not receive/flush, positions.** A synchronous
+   commit (`synchronous_commit = on`) is acknowledged once the standby has
+   flushed the WAL, not replayed it. Scenario: standby G flushed the last
+   acknowledged commit but replays behind; standby L never received it but
+   has replayed everything it got. If L's replay LSN exceeds G's, L
+   campaigns, G does not, and the acknowledged commit is lost on the new
+   timeline. `pg_last_wal_receive_lsn()` is not used anywhere in the two
+   files read.
+2. **It does not restrict candidates to the sync set at failure time.**
+   Every member is a candidate; nothing checks that the winner was in
+   `synchronous_standby_names` when the primary failed.
+3. **Peers absent or at LSN 0 do not gate promotion**
+   (`reconcile.go:285-289`, tests `TestIsMostAdvanced_PeerWithZeroLSNIgnored` and
+   `_AllPeersUnobserved`, `most_advanced_test.go:97,156`): if the
+   standby that acknowledged the last commits has no fresh member row (its
+   agent slow, its lease lapsed), the other one promotes and loses them.
+   Each member's LSN is also up to one period old (5 s default,
+   `reconcile.go:50-52`) — inference: the decision compares a fresh own
+   value with possibly stale peer values.
+4. **Sync replication silently turns off**: with no off-DC standby in the
+   member list, `ConfigureSyncStandbys` writes an empty
+   `synchronous_standby_names` — "sync replication disabled"
+   (`postgres.go:212-213`) — so the primary keeps committing
+   asynchronously (RPO > 0) instead of blocking as Patroni's
+   `synchronous_mode_strict` does.
+
+Verdict: weft v0.5.0 does compare LSNs, but cannot yet promise RPO 0 across
+a site loss. Item 10 of §9 is the fix, to be filed in openweft.
 
 ### B. raftkit-replicated store
 
@@ -407,8 +455,10 @@ Answered by the user (2026-12-04):
 
 1. Sites: **3 data sites** (decision): Plateau de Saclay, Gennevilliers and
    Lognes (the last two are l'UNIF datacenters).
-2. Links: 100GbE between plateau sites, 400GbE to Lognes. **RTT: not
-   measured** — kept as a parameter (§5.2 says which measurement settles it).
+2. Links: the three datacenters are directly linked — Saclay, Gennevilliers
+   and Lognes over 400Gb links operated by l'UNIF (user, 2026-12-04).
+   **RTTs: not measured** — kept as parameters (§5.2 says which measurement
+   settles them).
 3. PostgreSQL: does not exist yet for the bridge; it is to be instantiated.
    (A local PostgreSQL 17 on the production host serves Forgejo, §7.)
 4. RPO = 0. No loss of data.
@@ -419,9 +469,6 @@ Answered by the user (2026-12-04):
 
 Still open:
 
-- The network path between the three datacenters: are Saclay, Gennevilliers
-  and Lognes directly interconnected, or does one pair transit through the
-  third (which would make that pair's RTT the sum of two)?
 - The measured RTTs of the three pairs (§5.2); Gennevilliers–Lognes has no
   estimate at all.
 - RTO target (how long a site loss may interrupt logins).
@@ -457,10 +504,15 @@ test (drop its `HA_DESIGN_EXPECT_FAIL` gate) and stays correct on SQLite.
    across nodes through the DB; refuse to serve on mismatch.
 8. **Throttles**: DB-backed counters, or N× documented and accepted.
 9. **Docs**: `docs/install.md` HA section, README, landing page and docs site.
-10. **weft-ha-postgresql** (its own repository and session): document the
-    commit mode and the `synchronous_standby_names` it writes; a 3-site
-    `ANY 1` profile; chaos test (kill a site, partition a site) asserting no
-    committed write is lost.
+10. **weft-ha-postgresql: promote only the most advanced sync standby**
+    (an issue to file in openweft, its own repository and session; §5.3):
+    compare `pg_last_wal_receive_lsn()` (flushed), not the replay LSN;
+    restrict candidates to the members of `synchronous_standby_names` at the
+    last primary tick (recorded in the DCS); refuse to promote while a
+    sync-set member's position is unknown or stale; a strict mode that never
+    writes an empty `synchronous_standby_names`; document the commit mode;
+    chaos test (kill a site, partition a site, slow a standby's replay)
+    asserting no acknowledged commit is lost.
 11. **Deployment** (infrastructure, not this repository): 3 sites × (etcd,
     PostgreSQL, bridge, Caddy), DNS records with health-driven withdrawal,
     RTT and commit-latency measurement of §5.2 before go-live; then turnd
@@ -480,7 +532,9 @@ test (drop its `HA_DESIGN_EXPECT_FAIL` gate) and stays correct on SQLite.
 - PostgreSQL documentation, libpq §32.1.1.3, §32.1.2 (multiple hosts, `target_session_attrs`).
 - jackc/pgx v5.12.0 source, `pgconn/config.go`.
 - Patroni documentation, *Replication modes*.
-- openweft/weft-ha-postgresql README at v0.5.0.
+- openweft/weft-ha-postgresql README at v0.5.0; source at v0.5.0:
+  `internal/reconcile/reconcile.go`, `internal/reconcile/most_advanced_test.go`,
+  `internal/postgres/postgres.go`.
 - mholt/caddy-l4 pull request #423 and `compare/v0.1.3...f1465b9`.
 - DataDog/pg-proxy README.
 - hashicorp/raft README.
