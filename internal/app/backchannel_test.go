@@ -310,6 +310,53 @@ func TestBackchannelOnPasskeyRemoved(t *testing.T) {
 	}
 }
 
+func TestBackchannelUnknownClientLeavesTheSessionAlone(t *testing.T) {
+	lf, rcv := newBCFix(t)
+	lf.s.endClientSession(lf.sid, "ghost")
+	lf.s.notifyWG.Wait()
+	if n := len(rcv.requests()); n != 0 {
+		t.Errorf("%d deliveries for a client not in the session", n)
+	}
+	if rec, ok := lf.s.sessions.get(lf.sid); !ok || len(rec.Subs) != 1 {
+		t.Errorf("session after: %+v (%v)", rec, ok)
+	}
+}
+
+func TestBackchannelBackoffDefault(t *testing.T) {
+	s := &server{}
+	if got := s.backoff(); len(got) != 3 || got[0] != 0 || got[1] <= 0 || got[2] <= got[1] {
+		t.Errorf("default backoff %v: three attempts, the first at once, then waiting longer", got)
+	}
+	s.bcBackoff = []time.Duration{0}
+	if got := s.backoff(); len(got) != 1 {
+		t.Errorf("an override is ignored: %v", got)
+	}
+}
+
+func TestBackchannelAttemptFailures(t *testing.T) {
+	lf := newLogoutFix(t)
+	// Nobody to name: no token, and asking again changes nothing.
+	if retry, err := lf.s.postLogout(&clientBlock{ID: "ood", BackchannelLogoutURI: "https://a.example/"}, "", ""); err == nil || retry {
+		t.Errorf("no sub and no sid: retry %v, err %v", retry, err)
+	}
+	// A URI that is no request: nothing to retry either.
+	if retry, err := lf.s.postLogout(&clientBlock{ID: "ood", BackchannelLogoutURI: "https://a.example/\x7f"}, "s", "x"); err == nil || retry {
+		t.Errorf("a malformed URI: retry %v, err %v", retry, err)
+	}
+	// A client that is down: retry, and the error does not repeat the URI.
+	rcv := newBCReceiver(t)
+	uri := rcv.URL + "/secret-path?k=v"
+	rcv.Close()
+	lf.s.bcClient = rcv.Client()
+	retry, err := lf.s.postLogout(&clientBlock{ID: "ood", BackchannelLogoutURI: uri}, "s", "x")
+	if err == nil || !retry {
+		t.Fatalf("unreachable: retry %v, err %v", retry, err)
+	}
+	if strings.Contains(err.Error(), "secret-path") {
+		t.Errorf("the error carries the URI: %v", err)
+	}
+}
+
 func TestBackchannelURIConfig(t *testing.T) {
 	ok := []string{"", "https://ood.example.org/oidc", "https://ood.example.org/oidc?logout=backchannel"}
 	bad := []string{"http://ood.example.org/oidc", "http://127.0.0.1/oidc", "/oidc", "ftp://x.example/", "https:///x",

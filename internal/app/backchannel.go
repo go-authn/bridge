@@ -207,15 +207,8 @@ func (s *server) endSessionsWhere(match func(sessionRec) bool) int {
 // application off their account page -- and tells that client only. The
 // session's other clients stay in it.
 func (s *server) endClientSession(sid, clientID string) {
-	if sid == "" {
-		return
-	}
 	s.sessMu.Lock()
-	rec, ok := s.sessions.get(sid)
-	if !ok {
-		s.sessMu.Unlock()
-		return
-	}
+	rec, _ := s.sessions.get(sid) // no such session: no Subs, so nothing below
 	sub, there := rec.Subs[clientID]
 	if !there {
 		s.sessMu.Unlock()
