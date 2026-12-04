@@ -1080,6 +1080,7 @@ client "ood-cholesky" {
   secret_file               = "/etc/authn-bridge/ood.secret"
   redirect_uris             = ["https://ood.example.org/oidc"]
   post_logout_redirect_uris = ["https://ood.example.org/"]
+  backchannel_logout_uri    = "https://ood.example.org/oidc?logout=backchannel"
 }
 ```
 
@@ -1101,6 +1102,7 @@ oidc_settings:
   OIDCPKCEMethod: S256
   OIDCPassIDTokenAs: serialized
   OIDCProviderEndSessionEndpoint: https://login.example.org/logout
+  OIDCProviderBackChannelLogoutSupported: "On"
 logout_redirect: /oidc?logout=https%3A%2F%2Food.example.org%2F
 ```
 
@@ -1115,6 +1117,34 @@ usually expired by then) and `post_logout_redirect_uri` set to the URL named by
 `post_logout_redirect_uris` must be exactly that URL, `https://ood.example.org/`
 above. It sends no `state` and no `client_id`; the hint alone says whose
 session ends.
+
+### Back-Channel Logout 1.0
+
+When a session ends (the person logs out at the provider, an administrator
+revokes them or their institution, a passkey the session began with is removed,
+or they revoke the application on their `/account` page), the provider tells
+each client of that session that registered a `backchannel_logout_uri`
+([OpenID Connect Back-Channel Logout 1.0](https://openid.net/specs/openid-connect-backchannel-1_0.html)):
+a `POST` of `logout_token=<JWT>` (`application/x-www-form-urlencoded`,
+`Cache-Control: no-store`). The token is signed with the provider's key, typed
+`logout+jwt`, and carries `iss`, `aud` (the client), `iat`, `exp` (two minutes),
+a fresh `jti`, the `events` claim, `sub` and `sid`, and never a `nonce` (§2.4);
+it is not an ID token, and is refused as an `id_token_hint`. Discovery says
+`backchannel_logout_supported` and `backchannel_logout_session_supported`.
+
+- The URI must be `https`, absolute, with a host, no fragment and no userinfo
+  (the query is kept: `?logout=backchannel` is what `mod_auth_openidc` listens
+  on). `backchannel_logout_session_required = true` requires a URI and says the
+  client wants the `sid`; it is always sent.
+- Delivery is best effort and never blocks the logout: three attempts (now,
+  2 s, 10 s), a new token each, a 5-second timeout, no redirect followed, at
+  most 16 deliveries in flight (more are dropped and logged). A `200` or `204`
+  is success; a network error, `429` or `5xx` is retried; any other answer is
+  final. The log names the client and the status, never the URI.
+- It cannot end an access token a resource server already holds: those live
+  until they expire.
+- Clients of the configuration file only; portal-registered clients are not
+  told.
 
 ## SSH certificates, for SFTP
 

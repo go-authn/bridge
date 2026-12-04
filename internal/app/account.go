@@ -828,14 +828,23 @@ func (s *server) accountAppsRevoke(w http.ResponseWriter, r *http.Request) {
 	who := sess.who
 	if req.All {
 		rv := s.revokeMatching(func(_, idp, subject string) bool { return idp == who.idp && subject == who.subject })
+		// The person's own sessions, whichever login began them, with their
+		// back-channel logouts (backchannel.go).
+		s.endSessionsWhere(func(rec sessionRec) bool { return rec.IdP == who.idp && rec.Subject == who.subject })
 		s.audit(sess, "revoke-apps", "all", r)
 		writeJSONNoStore(w, http.StatusOK, map[string]any{"families": rv.families, "tokens": rv.tokens})
 		return
 	}
-	var family string
+	var family, sid, clientID string
 	for _, g := range s.grantsOf(who) {
 		if req.ID != "" && familyID(g.family) == req.ID {
 			family = g.family
+			if g.who != nil {
+				sid = g.who.sid
+			}
+			if g.client != nil {
+				clientID = g.client.ID
+			}
 		}
 	}
 	if family == "" {
@@ -853,6 +862,8 @@ func (s *server) accountAppsRevoke(w http.ResponseWriter, r *http.Request) {
 		s.refresh.take(rt)
 	}
 	n := s.revokeFamily(family)
+	// That application only is told: its other sessions here stay (backchannel.go).
+	s.endClientSession(sid, clientID)
 	s.audit(sess, "revoke-app", req.ID, r)
 	writeJSONNoStore(w, http.StatusOK, map[string]any{"tokens": n})
 }
