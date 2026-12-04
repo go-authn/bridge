@@ -281,23 +281,28 @@ func TestTouchPasskeyReadsAgainWhenTheRowMoves(t *testing.T) {
 		}
 	}
 	defer func() { touchBetween = nil }()
+	was := rec.SignCount
 	rec.SignCount = 77
-	if still, err := e.s.passkeys.touchPasskey(rec); err != nil || !still || calls != 2 {
+	if still, err := e.s.passkeys.touchPasskey(rec, was); err != nil || !still || calls != 2 {
 		t.Fatalf("one move: %v %v after %d reads", still, err, calls)
 	}
 	got, _, _ := e.s.passkeys.passkey(key)
 	if got.SignCount != 77 || len(got.Transports) != len(rec.Transports)+1 {
 		t.Errorf("the counter and the concurrent change must both be there: %+v", got)
 	}
-	touchBetween = bump
-	if still, err := e.s.passkeys.touchPasskey(rec); !errors.Is(err, errTouchContended) || still {
+	reads := 0
+	touchBetween = func() { reads++; bump() }
+	if still, err := e.s.passkeys.touchPasskey(rec, 77); !errors.Is(err, errTouchContended) || still {
 		t.Errorf("a row that always moves: %v %v", still, err)
+	}
+	if reads != touchTries {
+		t.Errorf("a row that always moves was read %d times, want exactly touchTries = %d", reads, touchTries)
 	}
 	touchBetween = nil
 	if _, err := e.s.passkeys.b.db.Exec(`UPDATE bridge_state SET v = `+e.s.passkeys.b.arg(1)+` WHERE kind = `+e.s.passkeys.b.arg(2)+` AND k = `+e.s.passkeys.b.arg(3), "not json", kindPasskey, rec.key()); err != nil {
 		t.Fatal(err)
 	}
-	if still, err := e.s.passkeys.touchPasskey(rec); err == nil || still {
+	if still, err := e.s.passkeys.touchPasskey(rec, 77); err == nil || still {
 		t.Errorf("a row that is not JSON: %v %v", still, err)
 	}
 }
@@ -376,12 +381,12 @@ func TestTouchPasskeyReportsItsErrors(t *testing.T) {
 	if err != nil || !found {
 		t.Fatalf("reading the key: %v %v", found, err)
 	}
-	if still, err := e.s.passkeys.touchPasskey(rec); err != nil || !still {
+	if still, err := e.s.passkeys.touchPasskey(rec, rec.SignCount); err != nil || !still {
 		t.Fatalf("touching a present key: %v %v", still, err)
 	}
 	real := touchMarshal
 	touchMarshal = func(any) ([]byte, error) { return nil, errors.New("no encoding") }
-	still, err := e.s.passkeys.touchPasskey(rec)
+	still, err := e.s.passkeys.touchPasskey(rec, rec.SignCount)
 	touchMarshal = real
 	if err == nil || still {
 		t.Errorf("an encoding that fails: %v %v", still, err)
@@ -390,7 +395,7 @@ func TestTouchPasskeyReportsItsErrors(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The store's own error is what comes back, not a later one.
-	if still, err := e.s.passkeys.touchPasskey(rec); err == nil || still || !strings.Contains(err.Error(), "closed") {
+	if still, err := e.s.passkeys.touchPasskey(rec, rec.SignCount); err == nil || still || !strings.Contains(err.Error(), "closed") {
 		t.Errorf("a store that fails: %v %v", still, err)
 	}
 }
@@ -409,7 +414,7 @@ func TestTouchPasskeyReportsAWriteThatFails(t *testing.T) {
 	tries := 0
 	touchBetween = func() { tries++ }
 	defer func() { touchBetween = nil }()
-	still, err := e.s.passkeys.touchPasskey(rec)
+	still, err := e.s.passkeys.touchPasskey(rec, rec.SignCount)
 	if err == nil || still || errors.Is(err, errTouchContended) || !strings.Contains(err.Error(), "write refused") || tries != 1 {
 		t.Errorf("a write that fails: %v %v after %d tries", still, err, tries)
 	}

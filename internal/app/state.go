@@ -83,6 +83,18 @@ func (b *stateBlock) arg(n int) string {
 	return "?"
 }
 
+// vIs is the condition "v is exactly the n-th argument", for a write that must
+// find the bytes it read. MySQL compares TEXT by collation (utf8mb4_0900_ai_ci
+// takes "a" and "A", and "e" and "é", for equal, and ignores trailing spaces
+// under a PAD SPACE one), so there it is BINARY; SQLite and PostgreSQL compare
+// bytes already.
+func (b *stateBlock) vIs(n int) string {
+	if b.Driver == "mysql" {
+		return "v = BINARY " + b.arg(n)
+	}
+	return "v = " + b.arg(n)
+}
+
 // persister writes the stores through to the database.
 type persister struct {
 	b    *stateBlock

@@ -1605,6 +1605,10 @@ meanwhile is not honoured.
   (five flushes over at least thirty seconds) while the database takes other
   writes or deletes is given up the same way. A database that is away takes
   nothing, so an outage gives no row up.
+- A write that must find the bytes it read (the passkey counter, the registry
+  lease) compares the column **byte for byte**: on MySQL, whose default
+  collation takes `a` and `A`, or `e` and `é`, for equal, the condition is
+  `v = BINARY ?`; SQLite and PostgreSQL compare bytes already.
 - Tested across restarts on SQLite and PostgreSQL: tokens still work, revoked
   ones stay revoked, a retired refresh token used again still revokes its
   family; with no `state` block the same restart forgets, which is the control.

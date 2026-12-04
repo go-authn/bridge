@@ -5,6 +5,15 @@ v0.23.6 are described in their [GitHub releases](https://github.com/go-authn/bri
 
 ## Unreleased
 
+- Client registration, step 6 part (b1): the findings deferred from the 6a
+  review. A stale WebAuthn assertion no longer LOWERS a passkey's stored
+  signature counter: the gate refuses when the row's counter is not the one the
+  assertion was verified against (it was 1048576 -> 2 with the action run). A
+  begin that is refused leaves the administrator's earlier prompt in place,
+  and one that replaces it on a full table is accepted. A configured client ID
+  `.`, `..` or longer than 256 bytes is refused at load (the listing could not
+  link to it). Conditional writes of the state table compare bytes on MySQL
+  (`v = BINARY ?`).
 - Client registration, step 6 part (a): a read-only administrators' portal,
   `GET /account/clients` and `/account/clients/{id}` (configured and stored
   clients, quarantined rows, bounded and escaped), and the per-action WebAuthn

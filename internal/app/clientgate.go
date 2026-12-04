@@ -82,15 +82,27 @@ func (s *server) startAction(c *ceremony) (string, error) {
 		}
 		n++
 	})
-	for _, k := range same {
-		s.actions.take(k)
-	}
+	// ⛔ The earlier prompt goes only once the new one is accepted: a begin that is
+	// refused leaves the administrator's previous prompt as it was.
 	if n >= maxPendingActionsPerAdmin {
 		return "", errTooManyActions
 	}
 	h := token()
-	if err := s.actions.put(hashToken(h), c, s.now().Add(ceremonyTTL)); err != nil {
+	exp := s.now().Add(ceremonyTTL)
+	err := s.actions.put(hashToken(h), c, exp)
+	if errors.Is(err, errFull) && len(same) > 0 {
+		// The table is full, and the prompt this one replaces holds a place: the new
+		// one takes it. Only startAction writes the table, under actionMu, so the
+		// place just freed is still free.
+		s.actions.take(same[0])
+		same = same[1:]
+		err = s.actions.put(hashToken(h), c, exp)
+	}
+	if err != nil {
 		return "", err
+	}
+	for _, k := range same {
+		s.actions.take(k)
 	}
 	return h, nil
 }
@@ -448,8 +460,13 @@ func (s *server) clientActionFinish(w http.ResponseWriter, r *http.Request) {
 	// The counter is written only to a row that is still there: a key removed
 	// while it was being verified (by its owner, or by the operator who cuts a
 	// lost key off) is never written back, and does not authorise the action.
+	was := rec.SignCount
 	rec.SignCount, rec.BackupState, rec.LastUsed = res.SignCount, res.BackupState, s.now()
-	still, err := s.passkeys.touchPasskey(rec)
+	still, err := s.passkeys.touchPasskey(rec, was)
+	if errors.Is(err, errCounterMoved) {
+		refuse("the signature counter of the key moved while it was being verified")
+		return
+	}
 	if err == nil {
 		err = s.fault("touch")
 	}

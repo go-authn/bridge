@@ -306,12 +306,21 @@ const touchTries = 5
 
 var errTouchContended = errors.New("the passkey row kept changing")
 
+// errCounterMoved is a touch whose assertion was verified against a counter the
+// row no longer holds: another assertion of the key landed meanwhile. Writing
+// this one's counter would lower the stored one, and a replayed assertion would
+// then pass the "counter must grow" check again.
+var errCounterMoved = errors.New("the signature counter of the passkey moved while its assertion was being verified")
+
 // touchPasskey stores the counter, the backup state and the last use of r on
 // the row of its key AS IT IS NOW, and says whether the row was there: unlike
 // savePasskey it never brings a removed key back, and it never overwrites a
 // field of the row (a removal requested meanwhile) with the copy r was read as.
 // The write is conditional on the bytes it read, and read again if they moved.
-func (s *passkeyStore) touchPasskey(r *passkeyRecord) (bool, error) {
+//
+// was is the counter the assertion was verified against. When the row holds
+// another one, nothing is written and the error is errCounterMoved.
+func (s *passkeyStore) touchPasskey(r *passkeyRecord, was uint32) (bool, error) {
 	for i := 0; i < touchTries; i++ {
 		var old string
 		err := s.b.db.QueryRow(`SELECT v FROM bridge_state WHERE kind = `+s.b.arg(1)+` AND k = `+s.b.arg(2),
@@ -325,6 +334,9 @@ func (s *passkeyStore) touchPasskey(r *passkeyRecord) (bool, error) {
 		var cur passkeyRecord
 		if err := json.Unmarshal([]byte(old), &cur); err != nil {
 			return false, err
+		}
+		if cur.SignCount != was {
+			return true, errCounterMoved
 		}
 		cur.SignCount, cur.BackupState, cur.LastUsed = r.SignCount, r.BackupState, r.LastUsed
 		raw, err := touchMarshal(&cur)
@@ -350,7 +362,7 @@ func (s *passkeyStore) touchPasskey(r *passkeyRecord) (bool, error) {
 // says how many rows it changed.
 func (s *passkeyStore) touchWrite(raw, key, old string) (int64, error) {
 	res, err := s.b.db.Exec(`UPDATE bridge_state SET v = `+s.b.arg(1)+` WHERE kind = `+s.b.arg(2)+
-		` AND k = `+s.b.arg(3)+` AND v = `+s.b.arg(4), raw, kindPasskey, key, old)
+		` AND k = `+s.b.arg(3)+` AND `+s.b.vIs(4), raw, kindPasskey, key, old)
 	if err == nil {
 		var n int64
 		n, err = res.RowsAffected()
