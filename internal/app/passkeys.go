@@ -336,14 +336,16 @@ func (s *passkeyStore) touchPasskey(r *passkeyRecord) (bool, error) {
 		}
 		res, err := s.b.db.Exec(`UPDATE bridge_state SET v = `+s.b.arg(1)+` WHERE kind = `+s.b.arg(2)+
 			` AND k = `+s.b.arg(3)+` AND v = `+s.b.arg(4), string(raw), kindPasskey, r.key(), old)
-		if err != nil {
-			return false, err
+		if err == nil {
+			var n int64
+			n, err = res.RowsAffected()
+			if err != nil || n > 0 {
+				return n > 0, err
+			}
+			// Not written: the row moved (or went) since the read; look again.
+			continue
 		}
-		n, err := res.RowsAffected()
-		if err != nil || n > 0 {
-			return n > 0, err
-		}
-		// Not written: the row moved (or went) since the read; look again.
+		return false, err
 	}
 	return false, errTouchContended
 }
