@@ -24,9 +24,12 @@ single-use statements, on a PostgreSQL cluster run by
 and the bridge's own driver choosing the primary (libpq-style multi-host,
 `target_session_attrs=read-write`). No failover logic in any proxy.
 
-Topology (user decision, 2026-12-04): **three data sites**, each holding one
-etcd member, one PostgreSQL node and stateless bridge nodes; every commit is
-acknowledged by `ANY 1` of the two other sites. RPO = 0 (user requirement).
+Topology (user decision, 2026-12-04): **three geographically distinct data
+sites — Plateau de Saclay, Gennevilliers, Lognes** — each holding one etcd
+member, one PostgreSQL node and stateless bridge nodes; every commit is
+acknowledged by `ANY 1` of the two other sites. Losing any one site, a
+plateau-wide event included, fails over automatically with RPO 0 (user
+requirement).
 See §5.1 for the topology, §5.2 for the latency it costs, §9 for the PR plan.
 
 ## 2. How it was measured
@@ -172,38 +175,40 @@ Rejected for the failover path:
 - **pgbouncer**: a pooler; useful for connection count, not for choosing the
   primary. Not needed at the bridge's load.
 
-### 5.1 Topology: three data sites (recommended)
+### 5.1 Topology: three geographically distinct sites (recommended)
 
 | Site | etcd | PostgreSQL | bridge |
 |---|---|---|---|
-| 1 | 1 member | 1 node | N stateless nodes |
-| 2 | 1 member | 1 node | N stateless nodes |
-| 3 | 1 member | 1 node | N stateless nodes |
+| Plateau de Saclay | 1 member | 1 node | N stateless nodes |
+| Gennevilliers (l'UNIF datacenter) | 1 member | 1 node | N stateless nodes |
+| Lognes (l'UNIF datacenter) | 1 member | 1 node | N stateless nodes |
 
 - etcd has a real quorum (2 of 3): losing any one site keeps a leader, and
   weft can fence and promote automatically.
-- PostgreSQL: `synchronous_standby_names = 'ANY 1 (<site-a>, <site-b>)'` on
-  each node, naming the two other sites. A commit returns once one other site
-  has it, so losing any one site loses no committed write (RPO 0) and leaves a
-  synchronous standby for the survivors.
+- PostgreSQL: `synchronous_standby_names = 'ANY 1 (<other-site-1>,
+  <other-site-2>)'` on each node. A commit returns once one other site has
+  it, so every committed write exists in at least two sites.
+- **Losing any one site — including a plateau-wide event — is an automatic
+  failover with RPO 0**: the two survivors hold etcd's quorum, and at least
+  one of them holds every committed write. Condition on weft (to verify in
+  its source, its README does not say): it must promote the survivor with
+  the most advanced WAL position, not an arbitrary one.
 - Losing two sites at once: etcd has no quorum, nothing is promoted, writes
   stop. That is the correct behaviour for RPO 0; recovery is manual.
 - Bridge nodes in every site, behind DNS (§6). A bridge node talks to the
   current primary, wherever it is.
 
-**Where the three sites are.** All current sites are on the Plateau de
-Saclay; a second region (Lognes, Seine-et-Marne, about 40 km in a straight
-line, 400GbE link) may come later.
-- Three plateau sites: cheapest per commit (§5.2), but a plateau-wide event
-  (power, fibre, flood) takes all three.
-- Two plateau sites + Lognes: `ANY 1` will usually be acknowledged by the
-  other plateau site (the fastest standby answers first), so normal latency
-  stays plateau-level. But then Lognes may lack the last commits, and after a
-  plateau-wide event Lognes alone is 1 etcd member of 3: no quorum, no
-  automatic promotion, and promoting it by hand could lose writes. To survive
-  a plateau-wide event with RPO 0, Lognes must be in every commit
-  (`FIRST 1 (lognes)` or `ANY 2 (…)`), so every commit pays the Lognes RTT,
-  and the failover to Lognes is still a manual, operator-confirmed step.
+**Rejected: two plateau sites + Gennevilliers.**
+
+| Variant | Normal commit latency | Plateau-wide event |
+|---|---|---|
+| (a) `ANY 1` over the two others | lowest: the other plateau site usually acks first (plateau RTT) | Gennevilliers alone is 1 etcd member of 3: no quorum, no automatic promotion; it may lack the last commits, so promoting it by hand can lose writes (RPO > 0) |
+| (b) Gennevilliers required in the sync set (`FIRST 1 (gennevilliers)` or `ANY 2`) | every commit pays Saclay–Gennevilliers RTT, the same price as the recommended topology | RPO 0 (Gennevilliers has every commit), but still 1 etcd member of 3: recovery is a manual, operator-confirmed promotion |
+| Recommended: Saclay + Gennevilliers + Lognes, `ANY 1` | nearest off-site ack (§5.2) | automatic failover, RPO 0 |
+
+Variant (b) pays the recommended topology's latency without its automatic
+recovery; variant (a) is faster but does not survive the event that a third
+geographic site exists for.
 
 **Rejected: two data sites + an etcd witness.** A witness (etcd only, at a
 third plateau site or at Lognes) gives etcd its quorum, but holds no data.
@@ -227,19 +232,34 @@ with the writes measured in §4: ACS 8, code exchange 4, refresh 17. (More
 precisely: statements pay the node→primary RTT, and each COMMIT also pays the
 primary→fastest-standby RTT, PostgreSQL §26.2.8.)
 
-| Inter-site RTT | ACS (×8) | code (×4) | refresh (×17) |
+The RTT to use is the one to the **nearest off-site ack**: with `ANY 1` the
+fastest of the two other sites answers first.
+
+RTT estimates from fibre physics (light in fibre ≈ 5 µs/km one way; fibre
+paths are longer than straight lines). **All are estimates to be measured**,
+plus equipment delay; the 100GbE/400GbE figures are bandwidth and do not
+bound the RTT.
+
+| Pair | Straight line | Fibre path (assumed) | RTT estimate |
 |---|---|---|---|
-| 0.1 ms (same plateau, expected well under 1 ms; estimate) | 0.8 ms | 0.4 ms | 1.7 ms |
-| 0.6 ms (Saclay–Lognes, 60 km fibre path; estimate) | 4.8 ms | 2.4 ms | 10.2 ms |
-| 1.0 ms (Saclay–Lognes, 100 km fibre path; estimate) | 8 ms | 4 ms | 17 ms |
+| Saclay–Gennevilliers | ≈ 25 km | 40–60 km | ≈ 0.4–0.6 ms |
+| Saclay–Lognes | ≈ 40 km | 60–100 km | ≈ 0.6–1.0 ms |
+| Gennevilliers–Lognes | — | unknown | **unknown: to measure** |
 
-Saclay–Lognes estimate from fibre physics: light in fibre ≈ 5 µs/km one way;
-a 40 km straight line is probably a 60–100 km fibre path, so 0.3–0.5 ms one
-way, **0.6–1.0 ms RTT plus equipment delay**. This is an estimate, not a
-measurement. The 100GbE/400GbE figures are bandwidth and do not bound the RTT.
+Per-flow cost by where the primary is:
 
-**Measurement that settles it** (before choosing the third site): from each
-actual host to each other, (1) TCP round-trip time to the PostgreSQL port,
+| Primary at | Nearest off-site ack (estimate) | ACS (×8) | code (×4) | refresh (×17) |
+|---|---|---|---|---|
+| Saclay | Gennevilliers, 0.4–0.6 ms | 3.2–4.8 ms | 1.6–2.4 ms | 6.8–10.2 ms |
+| Gennevilliers | Saclay 0.4–0.6 ms, or Lognes if nearer (unknown) | ≤ 3.2–4.8 ms | ≤ 1.6–2.4 ms | ≤ 6.8–10.2 ms |
+| Lognes | Saclay 0.6–1.0 ms, or Gennevilliers if nearer (unknown) | ≤ 4.8–8 ms | ≤ 2.4–4 ms | ≤ 10.2–17 ms |
+
+A bridge node in another site than the primary also pays its own RTT to the
+primary per statement; keeping the primary where most traffic enters (weft
+priority, if it has one) or cutting statements (§9, PR 1) reduces that.
+
+**Measurement that settles it** (before go-live): between the actual hosts of
+all three pairs (Saclay–Gennevilliers, Saclay–Lognes, Gennevilliers–Lognes), (1) TCP round-trip time to the PostgreSQL port,
 p50/p99 over at least a week including busy hours, and (2) commit latency of
 a one-row INSERT with `synchronous_commit = on` against a standby in the
 other site, compared with the same INSERT with `synchronous_commit = local`.
@@ -385,8 +405,8 @@ does no database failover.
 
 Answered by the user (2026-12-04):
 
-1. Sites: at least 2, 3 possible → **3 data sites** (decision). All current
-   sites are on the Plateau de Saclay; Lognes may come later.
+1. Sites: **3 data sites** (decision): Plateau de Saclay, Gennevilliers and
+   Lognes (the last two are l'UNIF datacenters).
 2. Links: 100GbE between plateau sites, 400GbE to Lognes. **RTT: not
    measured** — kept as a parameter (§5.2 says which measurement settles it).
 3. PostgreSQL: does not exist yet for the bridge; it is to be instantiated.
@@ -399,8 +419,11 @@ Answered by the user (2026-12-04):
 
 Still open:
 
-- The measured RTT between the actual hosts (§5.2).
-- Which three sites, and whether the third is on the plateau or at Lognes.
+- The network path between the three datacenters: are Saclay, Gennevilliers
+  and Lognes directly interconnected, or does one pair transit through the
+  third (which would make that pair's RTT the sum of two)?
+- The measured RTTs of the three pairs (§5.2); Gennevilliers–Lognes has no
+  estimate at all.
 - RTO target (how long a site loss may interrupt logins).
 - Production config (`/etc/authn-bridge*`, `/var/lib/authn-bridge`) was not
   readable by the read-only account, so which features are enabled there
