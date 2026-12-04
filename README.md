@@ -1038,15 +1038,36 @@ client "my-app" {
 
 | | |
 |---|---|
-| **`id_token_hint`** | an ID token **this provider** signed (any published key, a retired one too), `typ` `JWT`, `iss` this issuer. An access token, a logout token, a forged or other-issuer token is refused with a page: no redirect, no logout. Expired is accepted when its `sid` names a session still held for that client (§2); an expired one whose session is gone proves nothing, and the person is asked |
+| **`id_token_hint`** | an ID token **this provider** signed (any published key, a retired one too), `typ` `JWT`, `iss` this issuer. An access token, a logout token, a forged or other-issuer token is refused with a page: no redirect, no logout. Expired is accepted when its `sid` names a session still held for that client (§2); one whose session is not held, fresh or expired, proves nothing about this browser, and the person is asked |
 | **`client_id`** | must be the hint's `aud` when both are given, and a client of this provider |
-| **`post_logout_redirect_uri`** | compared **as a string** (no normalisation) against the client's `post_logout_redirect_uris` (§3). Absolute, `https` (or `http` to a loopback address), no fragment, no userinfo. Anything else, or any URI without a client to check it against: a page, no redirect, and nothing is logged out. `state` is added to the redirect when given |
+| **`post_logout_redirect_uri`** | compared **as a string** (no normalisation) against the client's `post_logout_redirect_uris` (§3). Absolute, `https` (or `http` to a loopback address), no fragment, no userinfo. A URI that is not one of the client's, or any URI without a client to check it against: a page, no redirect, and nothing is logged out (a client with no URIs at all: see below). `state` is added to the redirect when given |
 | **no valid hint** | the person is **asked** (§5, §6: a link or an `<img>` must not log anybody out): a page with a form that only this browser can post (a `Strict`, path-scoped cookie, a CSRF token, a same-origin check). "Yes" ends this browser's `/account` page and redirects to the registered URI; without a hint there is no `sid`, so no token is revoked. "No" changes nothing |
 | **bounds** | the hint ≤ 8 KiB, the URI ≤ 2 KiB, the others ≤ 512 bytes, a form body ≤ 16 KiB; a parameter given twice, or with a control character, is refused |
 
 `post_logout_redirect_uris` belongs to clients of the configuration file; a
-client registered from the web portal has none (it cannot ask for a redirect
-after logout, and a logout for it shows a page).
+client registered from the web portal has none. Such a client's
+`post_logout_redirect_uri` is **ignored** (`mod_auth_openidc` always sends one):
+the person is asked, "yes" ends the session, and a "You are signed out." page
+is shown, never a redirect. A client that has URIs and is sent another one still
+gets the 400 page and nothing is logged out.
+
+**Who may end a session without a question.** Only a client that registered a
+`post_logout_redirect_uri` (it opted in), with an ID token whose `sid` names a
+session this provider holds *for that client*. Every other case asks (§2: the
+OP must ask when the ID token does not belong to the current session of the
+person at this browser), and the question's "yes" is what ends the session
+named by the hint, its record held or not, together with this browser's
+`/account` page. An ID token is a bearer: whoever it was shown to holds it
+(next to `id_token_claims`: for a client whose ID token *is* its credential, as
+with `opkssh`, every server it logs into does). A requester cannot be
+authenticated, so the registration is the only signal that a client wants
+logout to be immediate. A hint never ends another person's `/account` page.
+
+Without a `state` block a restart forgets the session records, so a logout by an
+expired hint, which Open OnDemand sends, shows the question instead of acting.
+A logout racing a token request (a refresh in flight) wins: the session's
+sid is remembered for an hour, and the request in flight is answered
+`invalid_grant`.
 
 ### Open OnDemand (Apache `mod_auth_openidc`)
 

@@ -217,10 +217,11 @@ func TestLogoutExpiredHint(t *testing.T) {
 	if res.StatusCode != http.StatusOK || !strings.Contains(body, `name="csrf"`) {
 		t.Errorf("unknown session: status %d, no confirmation:\n%s", res.StatusCode, body)
 	}
-	// A fresh one for a session no longer known is idempotent: nothing to end, redirect.
-	res, _ = lf.logoutGet(noFollow(), url.Values{"id_token_hint": {lf.idt}, "post_logout_redirect_uri": {"https://ood.example.org/"}})
-	if res.StatusCode != http.StatusFound {
-		t.Errorf("repeated logout: status %d", res.StatusCode)
+	// A fresh one for a session no longer known asks too (section 2): the token
+	// does not belong to a session of this browser's person.
+	res, body = lf.logoutGet(noFollow(), url.Values{"id_token_hint": {lf.idt}, "post_logout_redirect_uri": {"https://ood.example.org/"}})
+	if res.StatusCode != http.StatusOK || !strings.Contains(body, `name="csrf"`) {
+		t.Errorf("repeated logout: status %d, no confirmation", res.StatusCode)
 	}
 }
 
@@ -229,22 +230,21 @@ func TestLogoutRefusals(t *testing.T) {
 	tamper := lf.idt[:len(lf.idt)-3] + "AAA"
 	accessAsID := lf.tok.AccessToken
 	cases := map[string]url.Values{
-		"forged signature":      {"id_token_hint": {tamper}},
-		"an access token":       {"id_token_hint": {accessAsID}},
-		"not a JWT":             {"id_token_hint": {"garbage"}},
-		"other issuer":          {"id_token_hint": {lf.hintWith(func(c map[string]any) { c["iss"] = "https://evil.example" })}},
-		"no exp":                {"id_token_hint": {lf.hintWith(func(c map[string]any) { delete(c, "exp") })}},
-		"client_id mismatch":    {"id_token_hint": {lf.idt}, "client_id": {"other"}},
-		"unknown client_id":     {"client_id": {"nobody"}},
-		"unregistered URI":      {"id_token_hint": {lf.idt}, "post_logout_redirect_uri": {"https://evil.example/"}},
-		"prefix of a URI":       {"id_token_hint": {lf.idt}, "post_logout_redirect_uri": {"https://ood.example.org/x"}},
-		"case differs":          {"id_token_hint": {lf.idt}, "post_logout_redirect_uri": {"https://OOD.example.org/"}},
-		"redirect, no client":   {"post_logout_redirect_uri": {"https://ood.example.org/"}},
-		"state too long":        {"id_token_hint": {lf.idt}, "state": {strings.Repeat("a", maxLogoutArg+1)}},
-		"control character":     {"id_token_hint": {lf.idt}, "state": {"a\nb"}},
-		"repeated hint":         {"id_token_hint": {lf.idt, lf.idt}},
-		"hint too long":         {"id_token_hint": {strings.Repeat("a", maxLogoutHint+1)}},
-		"URI of another client": {"client_id": {"other"}, "post_logout_redirect_uri": {"https://ood.example.org/"}},
+		"forged signature":    {"id_token_hint": {tamper}},
+		"an access token":     {"id_token_hint": {accessAsID}},
+		"not a JWT":           {"id_token_hint": {"garbage"}},
+		"other issuer":        {"id_token_hint": {lf.hintWith(func(c map[string]any) { c["iss"] = "https://evil.example" })}},
+		"no exp":              {"id_token_hint": {lf.hintWith(func(c map[string]any) { delete(c, "exp") })}},
+		"client_id mismatch":  {"id_token_hint": {lf.idt}, "client_id": {"other"}},
+		"unknown client_id":   {"client_id": {"nobody"}},
+		"unregistered URI":    {"id_token_hint": {lf.idt}, "post_logout_redirect_uri": {"https://evil.example/"}},
+		"prefix of a URI":     {"id_token_hint": {lf.idt}, "post_logout_redirect_uri": {"https://ood.example.org/x"}},
+		"case differs":        {"id_token_hint": {lf.idt}, "post_logout_redirect_uri": {"https://OOD.example.org/"}},
+		"redirect, no client": {"post_logout_redirect_uri": {"https://ood.example.org/"}},
+		"state too long":      {"id_token_hint": {lf.idt}, "state": {strings.Repeat("a", maxLogoutArg+1)}},
+		"control character":   {"id_token_hint": {lf.idt}, "state": {"a\nb"}},
+		"repeated hint":       {"id_token_hint": {lf.idt, lf.idt}},
+		"hint too long":       {"id_token_hint": {strings.Repeat("a", maxLogoutHint+1)}},
 	}
 	for name, q := range cases {
 		res, body := lf.logoutGet(noFollow(), q)

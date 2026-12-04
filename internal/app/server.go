@@ -87,10 +87,12 @@ type server struct {
 	// sessions are the application sessions, by sid (session.go), and logouts the
 	// confirmations waiting for their answer (logout.go).
 	sessions *ttl[sessionRec]
-	sessMu   sync.Mutex
-	logouts  *ttl[*pendingLogout]
-	rotated  *ttl[string]
-	families *ttl[[]string]
+	// endedSIDs are the sessions logout ended, for a while (session.go).
+	endedSIDs *ttl[struct{}]
+	sessMu    sync.Mutex
+	logouts   *ttl[*pendingLogout]
+	rotated   *ttl[string]
+	families  *ttl[[]string]
 
 	// localLimit counts the refused passkey ceremonies of the local login
 	// (local.go), passkeys is the credentials and invitations in the state
@@ -239,6 +241,7 @@ func newServer(cfg *config, log io.Writer) (*server, error) {
 	s.tries = &attempts{m: map[string][]time.Time{}, now: now}
 	s.refresh = newTTL[*refreshGrant](now)
 	s.sessions = newTTL[sessionRec](now).capped(maxSessions).evicting()
+	s.endedSIDs = newTTL[struct{}](now).capped(maxSessions).evicting()
 	s.logouts = newTTL[*pendingLogout](now).capped(maxPending).evicting()
 	s.rotated = newTTL[string](now)
 	s.families = newTTL[[]string](now)

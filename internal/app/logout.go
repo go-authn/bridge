@@ -39,6 +39,8 @@ const (
 // logoutParams are the parameters of a logout request, checked.
 type logoutParams struct {
 	hint, loginHint, clientID, redirect, state, locales string
+	// sid is not a parameter: it is the session a verified hint names, set by logout.
+	sid string
 }
 
 var errLogoutParams = errors.New("the logout request is malformed")
@@ -114,6 +116,9 @@ func (s *server) checkHint(raw string) (hintClaims, error) {
 // pendingLogout is a logout waiting for the person's answer.
 type pendingLogout struct {
 	clientID, redirect, state string
+	// sid is the session a verified hint named, if one did: what "yes" ends, its
+	// record held or not.
+	sid string
 }
 
 // logout is the end_session_endpoint.
@@ -167,40 +172,60 @@ func (s *server) logout(w http.ResponseWriter, r *http.Request) {
 	}
 	// Section 3: a redirect only to a URI the client registered, compared as a
 	// string. Anything else ends the request: no redirect, and no logout either.
-	if p.redirect != "" && (client == nil || !postLogoutAllowed(client, p.redirect)) {
-		s.logf("logout: %q is not a registered post_logout_redirect_uri", p.redirect)
-		s.page(w, http.StatusBadRequest, "The logout request is not valid.")
-		return
+	if p.redirect != "" {
+		switch {
+		case client == nil:
+			s.logf("logout: %q is a redirect for no client", p.redirect)
+			s.page(w, http.StatusBadRequest, "The logout request is not valid.")
+			return
+		case len(client.PostLogoutRedirectURIs) == 0:
+			// A client that registered none (a portal client) still gets sent
+			// post_logout_redirect_uri by mod_auth_openidc, always. Refusing would
+			// leave the session alive; so the URI is ignored: the session ends
+			// (after the question), and the person gets a page, never a redirect.
+			s.logf("logout: client %q has no post_logout_redirect_uri: %q ignored", client.ID, p.redirect)
+			p.redirect, p.state = "", ""
+		case !postLogoutAllowed(client, p.redirect):
+			s.logf("logout: %q is not a registered post_logout_redirect_uri", p.redirect)
+			s.page(w, http.StatusBadRequest, "The logout request is not valid.")
+			return
+		}
 	}
 
-	// A hint that checks out and names a session this provider knows is the
-	// client's own request: act now. An expired one for a session that is no longer
-	// known proves a login happened once, not that this person asked: ask.
-	sid := ""
-	if hinted && hint.sid != "" {
+	// A hint that checks out, names a session this provider holds, and comes from a
+	// client that opted in (it registered a post_logout_redirect_uri) is that
+	// client's own request: act now. Anything else asks (section 2): a hint whose
+	// session is not held proves a login happened once, not that this browser's
+	// person asked; and an ID token is a bearer that every server it was shown to
+	// holds, so for a client that did not opt in it is no authority to end the
+	// session unasked.
+	if hinted && hint.sid != "" && client != nil && len(client.PostLogoutRedirectURIs) > 0 {
 		if rec, ok := s.sessions.get(hint.sid); ok {
 			if _, there := rec.Subs[hint.aud]; there {
-				sid = hint.sid
+				s.signOut(w, r, hint.sid, false)
+				s.finishLogout(w, r, p.redirect, p.state)
+				return
 			}
 		}
 	}
-	if hinted && (sid != "" || !hint.expired) {
-		s.signOut(w, r, sid)
-		s.finishLogout(w, r, p.redirect, p.state)
-		return
+	if hinted {
+		p.sid = hint.sid
 	}
 	s.askLogout(w, r, client, p)
 }
 
 // signOut ends the session sid and, when this browser's account page is open for
-// the same person, that too.
-func (s *server) signOut(w http.ResponseWriter, r *http.Request, sid string) {
+// the same person, that too. confirmed is the person's own answer in this
+// browser: then the account page goes whoever it is for. Without it only the
+// page of the person the ended session belonged to is closed -- never another
+// person's, which a hint from another browser must not reach.
+func (s *server) signOut(w http.ResponseWriter, r *http.Request, sid string, confirmed bool) {
 	rec, ok := s.endSession(sid)
 	if ok {
 		s.logf("logout: ended session of %s (%d clients)", orUnnamed(rec.Username), len(rec.Subs))
 		s.counters.inc("bridge_logouts_total", "ended")
 	}
-	if k, sess, there := s.session(r); there && (!ok || (sess.who.idp == rec.IdP && sess.who.subject == rec.Subject && sess.who.username == rec.Username)) {
+	if k, sess, there := s.session(r); there && (confirmed || (ok && sess.who.idp == rec.IdP && sess.who.subject == rec.Subject && sess.who.username == rec.Username)) {
 		s.accountSessions.take(k)
 		http.SetCookie(w, s.accountCookie("", -1))
 	}
@@ -230,7 +255,7 @@ func (s *server) finishLogout(w http.ResponseWriter, r *http.Request, redirect, 
 // askLogout is the confirmation of section 5.
 func (s *server) askLogout(w http.ResponseWriter, r *http.Request, client *clientBlock, p logoutParams) {
 	handle := token()
-	pl := &pendingLogout{redirect: p.redirect, state: p.state}
+	pl := &pendingLogout{redirect: p.redirect, state: p.state, sid: p.sid}
 	name := ""
 	if client != nil {
 		pl.clientID = client.ID
@@ -322,7 +347,8 @@ func (s *server) logoutAnswer(w http.ResponseWriter, r *http.Request) {
 			redirect = ""
 		}
 	}
-	// No hint means no sid: what ends here is this browser's own account page.
-	s.signOut(w, r, "")
+	// The hint's sid, record held or not: its tokens end with it. Without a hint
+	// what ends here is this browser's own account page.
+	s.signOut(w, r, pl.sid, true)
 	s.finishLogout(w, r, redirect, pl.state)
 }

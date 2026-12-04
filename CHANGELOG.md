@@ -25,8 +25,12 @@ v0.23.6 are described in their [GitHub releases](https://github.com/go-authn/bri
   login began; logout with a valid `id_token_hint` (an expired one is accepted
   while its session is held) ends that session, its refresh and access tokens
   and the person's `/account` page, then redirects to a registered URI with the
-  `state`. Without a valid hint the person is asked first (CSRF-protected, never
-  an open redirect). New in `state`: the `session` registry. README: logout and
+  `state`, when the client registered one (otherwise a page). The person is
+  asked first (CSRF-protected, never an open redirect) without a valid hint,
+  with a hint for a session that is not held, or for a client that registered no
+  URI; "yes" revokes the hint's session even when its record was evicted. A
+  logout wins against a token request in flight. New in `state`: the `session`
+  registry. README: logout and
   an Open OnDemand (`mod_auth_openidc`) section.
 - **MINOR break:** a configured `client` whose ID starts with `bc-` (any case)
   is refused: the prefix is reserved for the clients the provider will generate

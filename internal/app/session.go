@@ -3,6 +3,7 @@
 package app
 
 import (
+	"errors"
 	"maps"
 	"slices"
 	"time"
@@ -28,7 +29,13 @@ const (
 	minSessionLife = 24 * time.Hour
 	// maxSessionClients bounds the clients one session names.
 	maxSessionClients = 64
+	// endedSessionLife is how long an ended sid is refused: it only has to outlast
+	// a token request already in flight when the logout ran.
+	endedSessionLife = time.Hour
 )
+
+// errSessionEnded is what a token request in an ended session is answered with.
+var errSessionEnded = errors.New("the session was ended")
 
 // sessionRec is one session.
 type sessionRec struct {
@@ -58,6 +65,9 @@ func (s *server) noteSession(client *clientBlock, who *person, sub string) {
 	}
 	s.sessMu.Lock()
 	defer s.sessMu.Unlock()
+	if s.sessionEnded(who.sid) {
+		return // logout won: the record must not come back
+	}
 	life := max(client.refreshTTL, minSessionLife)
 	expires := s.now().Add(life)
 	rec, ok := s.sessions.get(who.sid)
@@ -79,6 +89,15 @@ func (s *server) noteSession(client *clientBlock, who *person, sub string) {
 	s.sessions.put(who.sid, rec, expires)
 }
 
+// sessionEnded says whether logout ended sid.
+func (s *server) sessionEnded(sid string) bool {
+	if sid == "" {
+		return false
+	}
+	_, ended := s.endedSIDs.get(sid)
+	return ended
+}
+
 // sessionExpiry is when the record under sid expires.
 func (s *server) sessionExpiry(sid string) (time.Time, bool) {
 	s.sessions.mu.Lock()
@@ -98,9 +117,15 @@ func (s *server) endSession(sid string) (sessionRec, bool) {
 	if sid == "" {
 		return sessionRec{}, false
 	}
+	// ⛔ The end is recorded FIRST, under the lock noteSession takes, and only then
+	// is anything revoked: a rotation or code exchange in flight holds its token
+	// outside every store, so revokeSID cannot see it; it looks the sid up here
+	// after it has stored what it made (sessionEnded), and takes that back.
 	s.sessMu.Lock()
+	s.endedSIDs.put(sid, struct{}{}, s.now().Add(endedSessionLife))
 	rec, ok := s.sessions.take(sid)
 	s.sessMu.Unlock()
+	// Whether or not the record was held: the tokens carry the sid on their own.
 	s.revokeSID(sid)
 	return rec, ok
 }

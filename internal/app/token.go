@@ -238,6 +238,15 @@ func (s *server) exchangeCode(w http.ResponseWriter, r *http.Request, client *cl
 		tokenError(w, http.StatusUnauthorized, "invalid_client", "client authentication failed")
 		return
 	}
+	// A logout between issue and newRefresh could not see the new family.
+	if s.sessionEnded(g.who.sid) {
+		if family != "" {
+			s.revokeFamily(family)
+		}
+		s.issued.take(jti)
+		tokenError(w, http.StatusBadRequest, "invalid_grant", "the session was ended")
+		return
+	}
 	s.counters.inc("bridge_tokens_issued_total", "authorization_code")
 	s.logf("token: authorization_code issued to %s for %s", client.ID, orUnnamed(g.who.username))
 	if rt != "" {
@@ -258,6 +267,9 @@ func (s *server) issue(client *clientBlock, who *person, scopes []string, nonce 
 	}
 	if why := s.refused(who); why != "" {
 		return nil, "", fmt.Errorf("%w: %s (%s via %s)", errDisabled, why, orUnnamed(who.username), who.idp)
+	}
+	if s.sessionEnded(who.sid) {
+		return nil, "", fmt.Errorf("%w: %w", errDisabled, errSessionEnded)
 	}
 	// ⛔ Every token passes here -- code, refresh, device -- so the kind of
 	// account is held at each, and a grant bought before the restriction was
@@ -315,6 +327,11 @@ func (s *server) issue(client *clientBlock, who *person, scopes []string, nonce 
 	if why := s.refused(who); why != "" {
 		s.issued.take(jti)
 		return nil, "", fmt.Errorf("%w: %s (%s via %s)", errDisabled, why, orUnnamed(who.username), who.idp)
+	}
+	// The same for a logout: it records the sid before it revokes (endSession).
+	if s.sessionEnded(who.sid) {
+		s.issued.take(jti)
+		return nil, "", fmt.Errorf("%w: %w", errDisabled, errSessionEnded)
 	}
 	// The same for the client: a disable or delete of a stored client between
 	// the lookup and the put. A token held to its client (userinfo) would also
