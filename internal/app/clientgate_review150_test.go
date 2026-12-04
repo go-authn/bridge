@@ -389,8 +389,29 @@ func TestTouchPasskeyReportsItsErrors(t *testing.T) {
 	if err := e.s.passkeys.b.db.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if still, err := e.s.passkeys.touchPasskey(rec); err == nil || still {
+	// The store's own error is what comes back, not a later one.
+	if still, err := e.s.passkeys.touchPasskey(rec); err == nil || still || !strings.Contains(err.Error(), "closed") {
 		t.Errorf("a store that fails: %v %v", still, err)
+	}
+}
+
+// A store that fails at the WRITE is that error, not "the row kept changing".
+func TestTouchPasskeyReportsAWriteThatFails(t *testing.T) {
+	e := newGateEnv(t)
+	rec, _, err := e.s.passkeys.passkey(passkeyKey(e.alice.ID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Reads work, every write of a passkey row aborts.
+	if _, err := e.s.passkeys.b.db.Exec(`CREATE TRIGGER nowrite BEFORE UPDATE ON bridge_state BEGIN SELECT RAISE(ABORT, 'write refused'); END`); err != nil {
+		t.Skipf("no trigger on this store: %v", err)
+	}
+	tries := 0
+	touchBetween = func() { tries++ }
+	defer func() { touchBetween = nil }()
+	still, err := e.s.passkeys.touchPasskey(rec)
+	if err == nil || still || errors.Is(err, errTouchContended) || !strings.Contains(err.Error(), "write refused") || tries != 1 {
+		t.Errorf("a write that fails: %v %v after %d tries", still, err, tries)
 	}
 }
 

@@ -334,20 +334,29 @@ func (s *passkeyStore) touchPasskey(r *passkeyRecord) (bool, error) {
 		if touchBetween != nil {
 			touchBetween()
 		}
-		res, err := s.b.db.Exec(`UPDATE bridge_state SET v = `+s.b.arg(1)+` WHERE kind = `+s.b.arg(2)+
-			` AND k = `+s.b.arg(3)+` AND v = `+s.b.arg(4), string(raw), kindPasskey, r.key(), old)
-		if err == nil {
-			var n int64
-			n, err = res.RowsAffected()
-			if err != nil || n > 0 {
-				return n > 0, err
-			}
-			// Not written: the row moved (or went) since the read; look again.
-			continue
+		n, err := s.touchWrite(string(raw), r.key(), old)
+		if err != nil {
+			return false, err
 		}
-		return false, err
+		if n > 0 {
+			return true, nil
+		}
+		// Not written: the row moved (or went) since the read; look again.
 	}
 	return false, errTouchContended
+}
+
+// touchWrite replaces the row of key by raw only if it still holds old, and
+// says how many rows it changed.
+func (s *passkeyStore) touchWrite(raw, key, old string) (int64, error) {
+	res, err := s.b.db.Exec(`UPDATE bridge_state SET v = `+s.b.arg(1)+` WHERE kind = `+s.b.arg(2)+
+		` AND k = `+s.b.arg(3)+` AND v = `+s.b.arg(4), raw, kindPasskey, key, old)
+	if err == nil {
+		var n int64
+		n, err = res.RowsAffected()
+		return n, err
+	}
+	return 0, err
 }
 
 // removePasskey deletes the credential of login whose row key starts with
