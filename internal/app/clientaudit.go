@@ -200,7 +200,7 @@ func (a *clientAudit) take(admin string) (bool, error) {
 		return false, err
 	}
 	n = append(n, a.now().Unix())
-	raw, err := json.Marshal(n)
+	raw, err := marshalRow(n)
 	if err != nil {
 		return false, err
 	}
@@ -208,13 +208,13 @@ func (a *clientAudit) take(admin string) (bool, error) {
 }
 
 // seen is the last audit sequence number the administrator was shown.
-func (a *clientAudit) seen(admin string) uint64 {
+func (a *clientAudit) seen(admin string) (uint64, error) {
 	rows, _, err := a.p.load(clientAuditSeenKind, a.now())
 	if err != nil {
-		return 0
+		return 0, err
 	}
 	n, _ := strconv.ParseUint(string(rows[hashedAdmin(admin)]), 10, 64)
-	return n
+	return n, nil
 }
 
 func (a *clientAudit) markSeen(admin string, seq uint64) error {
@@ -228,7 +228,10 @@ func (a *clientAudit) unseen(admin string) (n int, last uint64, err error) {
 	if err != nil {
 		return 0, 0, err
 	}
-	seen := a.seen(admin)
+	seen, err := a.seen(admin)
+	if err != nil {
+		return 0, 0, err
+	}
 	for _, e := range es {
 		if e.Seq > last {
 			last = e.Seq
