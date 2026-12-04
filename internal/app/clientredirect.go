@@ -123,17 +123,25 @@ func checkRedirectURI(raw, issuerHost string) (redirectURI, error) {
 }
 
 // checkConfigRedirectScheme is the scheme rule of the configuration file: the
-// scheme is exactly "https", or "http" (whose host the caller then requires to
-// be loopback, RFC 8252 7.3). A redirect to "javascript:", "data:" or
-// "vbscript:" runs script in the browser that receives the code (RFC 6749
-// 3.1.2, RFC 9700 4.1), and url.Parse lower-cases the scheme, so "HTTPS://" is
-// refused on the raw text: one spelling per destination, as for the portal.
+// scheme is "https", "http" (whose host the caller then requires to be
+// loopback, RFC 8252 7.3), or a private-use scheme of a native app, which is a
+// reverse domain name in lower case, so it holds a dot (RFC 8252 7.1, 8.4).
+// "javascript:", "data:" and "vbscript:" have no dot and run script in the
+// browser that receives the code (RFC 6749 3.1.2, RFC 9700 4.1). url.Parse
+// lower-cases the scheme, so the spelling is checked on the raw text.
 func checkConfigRedirectScheme(raw string, u *url.URL) error {
-	if u.Scheme != "https" && u.Scheme != "http" {
-		return errors.New("the scheme is https, or http on a loopback host")
+	switch u.Scheme {
+	case "https", "http":
+		if !strings.HasPrefix(raw, u.Scheme+"://") {
+			return errors.New("the scheme is spelled in lower case, followed by //")
+		}
+		return nil
 	}
-	if !strings.HasPrefix(raw, u.Scheme+"://") {
-		return errors.New("the scheme is spelled in lower case, followed by //")
+	if !strings.Contains(u.Scheme, ".") {
+		return errors.New("the scheme is https, http on a loopback host, or a reverse-domain private-use scheme (RFC 8252 7.1)")
+	}
+	if !strings.HasPrefix(raw, u.Scheme+":") {
+		return errors.New("the scheme is spelled in lower case")
 	}
 	return nil
 }

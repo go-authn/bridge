@@ -670,7 +670,11 @@ uses such an ID; rename it.
 
 A registered redirect URI must be canonical: `https://host[:port]/path`. A
 loopback or `http` redirect (a native app, RFC 8252 7.3) is **configuration-only**:
-it can be set on a configured `client`, never on a registered one. No
+it can be set on a configured `client`, never on a registered one. A
+configured redirect URI has the scheme `https`, `http` on a loopback host, or a
+lower-case reverse-domain private-use scheme of a native app
+(`com.example.app:/cb`, RFC 8252 7.1); anything else (`javascript:`, `data:`,
+`HTTPS://`) stops the file from loading. For a registered one: no
 userinfo, fragment, wildcard, default port, trailing dot, dot segment, backslash,
 lower-case percent-encoding or IP-literal host; at most 10 per client, 512
 bytes each. The stored client row carries its own HMAC-SHA-256 (key derived with

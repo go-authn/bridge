@@ -140,6 +140,7 @@ func TestConfigRefusals(t *testing.T) {
 		"a javascript opaque":   {add(`client "x" { redirect_uris = ["javascript:alert(1)"] }`), "scheme"},
 		"a data redirect":       {add(`client "x" { redirect_uris = ["data:text/html,x"] }`), "scheme"},
 		"a vbscript redirect":   {add(`client "x" { redirect_uris = ["vbscript:msgbox(1)"] }`), "scheme"},
+		"an upper-case private": {add(`client "x" { redirect_uris = ["COM.example.app:/cb"] }`), "lower case"},
 		"an upper-case scheme":  {add(`client "x" { redirect_uris = ["HTTPS://a.example/cb"] }`), "lower case"},
 		"a scheme without //":   {add(`client "x" { redirect_uris = ["https:a.example/cb"] }`), "lower case"},
 		"a relative redirect":   {add(`client "x" { redirect_uris = ["/cb"] }`), "absolute"},

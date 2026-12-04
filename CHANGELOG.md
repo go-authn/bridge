@@ -6,10 +6,13 @@ v0.23.6 are described in their [GitHub releases](https://github.com/go-authn/bri
 ## Unreleased
 
 - Security: the configuration file refuses a `redirect_uris` entry whose scheme
-  is not `https` (or `http` on a loopback host, RFC 8252 7.3). `javascript:`,
-  `data:`, `vbscript:` and a non-canonical spelling such as `HTTPS://` were
-  accepted at load (RFC 6749 3.1.2, RFC 9700 4.1). A file that held one now
-  fails to load, with the client and the URI named.
+  is not `https`, `http` on a loopback host (RFC 8252 7.3) or a lower-case
+  reverse-domain private-use scheme (`com.example.app:/cb`, RFC 8252 7.1).
+  `javascript:`, `data:`, `vbscript:`, a dotless custom scheme and a
+  non-canonical spelling such as `HTTPS://` were accepted at load (RFC 6749
+  3.1.2, RFC 9700 4.1). A file that held one now fails to load, with the client
+  and the URI named. Not covered here (pre-existing, found by review): an empty
+  host or userinfo still loads.
 
 - Client registration, step 6 part (a): a read-only administrators' portal,
   `GET /account/clients` and `/account/clients/{id}` (configured and stored
