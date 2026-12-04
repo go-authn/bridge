@@ -129,15 +129,21 @@ func TestConfigRefusals(t *testing.T) {
 		"discovery and idps": {rep(`saml {`, `saml {
   discovery = "https://discovery.renater.fr/renater"
   idps = ["https://idp.example.org"]`), "discovery"},
-		"a username attribute": {add(`claims { username = "cn" }`), "username"},
-		"a groups attribute":   {add(`claims { groups = ["roles"] }`), "groups"},
-		"no clients":           {func(s string) string { return s[:strings.Index(s, "client")] }, "no client"},
-		"a client twice":       {add(`client "web" { redirect_uris = ["https://x.example/cb"] }`), "twice"},
-		"a short secret":       {rep(c.secret, short), "guess"},
-		"no redirect":          {add(`client "x" {}`), "no redirect_uris"},
-		"an http redirect":     {add(`client "x" { redirect_uris = ["http://app.example.org/cb"] }`), "cleartext"},
-		"a relative redirect":  {add(`client "x" { redirect_uris = ["/cb"] }`), "absolute"},
-		"a fragment":           {add(`client "x" { redirect_uris = ["https://a.example/cb#f"] }`), "fragment"},
+		"a username attribute":  {add(`claims { username = "cn" }`), "username"},
+		"a groups attribute":    {add(`claims { groups = ["roles"] }`), "groups"},
+		"no clients":            {func(s string) string { return s[:strings.Index(s, "client")] }, "no client"},
+		"a client twice":        {add(`client "web" { redirect_uris = ["https://x.example/cb"] }`), "twice"},
+		"a short secret":        {rep(c.secret, short), "guess"},
+		"no redirect":           {add(`client "x" {}`), "no redirect_uris"},
+		"an http redirect":      {add(`client "x" { redirect_uris = ["http://app.example.org/cb"] }`), "cleartext"},
+		"a javascript redirect": {add(`client "x" { redirect_uris = ["javascript://a.example/%0Aalert(1)"] }`), "scheme"},
+		"a javascript opaque":   {add(`client "x" { redirect_uris = ["javascript:alert(1)"] }`), "scheme"},
+		"a data redirect":       {add(`client "x" { redirect_uris = ["data:text/html,x"] }`), "scheme"},
+		"a vbscript redirect":   {add(`client "x" { redirect_uris = ["vbscript:msgbox(1)"] }`), "scheme"},
+		"an upper-case scheme":  {add(`client "x" { redirect_uris = ["HTTPS://a.example/cb"] }`), "lower case"},
+		"a scheme without //":   {add(`client "x" { redirect_uris = ["https:a.example/cb"] }`), "lower case"},
+		"a relative redirect":   {add(`client "x" { redirect_uris = ["/cb"] }`), "absolute"},
+		"a fragment":            {add(`client "x" { redirect_uris = ["https://a.example/cb#f"] }`), "fragment"},
 		"a refresh lifetime": {add(`client "x" {
   device = true
   refresh_lifetime = "long"

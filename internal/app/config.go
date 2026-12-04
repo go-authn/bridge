@@ -991,6 +991,9 @@ func (c *config) check() error {
 			if err != nil || !ru.IsAbs() || ru.Fragment != "" {
 				return fmt.Errorf("client %q: redirect URI %q is not an absolute URI without a fragment", cl.ID, r)
 			}
+			if err := checkConfigRedirectScheme(r, ru); err != nil {
+				return fmt.Errorf("client %q: redirect URI %q: %w", cl.ID, r, err)
+			}
 			if ru.Scheme == "http" && !loopbackHost(ru.Hostname()) {
 				return fmt.Errorf("client %q: redirect URI %q: a code sent over cleartext http is a code anybody on the path has", cl.ID, r)
 			}
