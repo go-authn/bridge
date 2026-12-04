@@ -21,6 +21,7 @@ package app
 // client" (acs.go, loginseal.go, authorize.go).
 
 import (
+	"crypto/sha256"
 	"encoding/base32"
 	"encoding/json"
 	"errors"
@@ -281,6 +282,23 @@ func (r *clientRegistry) exists(id string) bool {
 	return q
 }
 
+// errClientChanged is a change refused because the client is not the one the
+// administrator saw: deleted, or its row written since.
+var errClientChanged = errors.New("the client changed since the administrator confirmed")
+
+// fingerprint is a hash of the signed row of a client as the registry holds it
+// now: any write to the row, by anybody, changes it. ok is false for a client
+// that is not stored (unknown, a tombstone, quarantined).
+func (r *clientRegistry) fingerprint(id string) (fp [sha256.Size]byte, ok bool) {
+	sn := r.snap.Load()
+	rc, there := sn.clients[id]
+	raw, valid := sn.valid[id]
+	if !there || !valid || rc.status == clientDeleted {
+		return fp, false
+	}
+	return sha256.Sum256(raw), true
+}
+
 // clients lists the registry for the offline command: row, effective status.
 func (r *clientRegistry) list() []*regClient {
 	sn := r.snap.Load()
@@ -470,6 +488,15 @@ func (r *clientRegistry) create(in newClientIn) (*storedClient, string, error) {
 // change applies fn to a copy of a client's row and writes it. Tombstones are
 // final.
 func (r *clientRegistry) change(id, by string, fn func(c *storedClient, now time.Time) error) error {
+	return r.changeIf(id, by, nil, fn)
+}
+
+// changeIf is change that, given the fingerprint the administrator confirmed,
+// refuses (errClientChanged) unless the row is exactly that one: the check and
+// the write are one step under the registry's writer lock. A nil want checks
+// nothing. Every action of the gate that writes a client passes
+// gatedAction.ClientFP here.
+func (r *clientRegistry) changeIf(id, by string, want *[sha256.Size]byte, fn func(c *storedClient, now time.Time) error) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if err := r.writableLocked(); err != nil {
@@ -478,6 +505,11 @@ func (r *clientRegistry) change(id, by string, fn func(c *storedClient, now time
 	rc, ok := r.snap.Load().clients[id]
 	if !ok {
 		return errClientUnknown
+	}
+	if want != nil {
+		if got, ok := r.fingerprint(id); !ok || got != *want {
+			return errClientChanged
+		}
 	}
 	if rc.row.Status == clientDeleted {
 		return errors.New("the client is deleted: a tombstone is final")

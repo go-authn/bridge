@@ -294,6 +294,71 @@ func (s *passkeyStore) savePasskey(r *passkeyRecord) error {
 	return s.put(kindPasskey, r.key(), r, passkeyForever)
 }
 
+// touchMarshal encodes a row for touchPasskey; a variable so that a test can
+// make the encoding fail, which no record can do.
+var touchMarshal = json.Marshal
+
+// touchBetween is called by touchPasskey between its read and its write; nil
+// in production, a test writes the row there.
+var touchBetween func()
+
+const touchTries = 5
+
+var errTouchContended = errors.New("the passkey row kept changing")
+
+// touchPasskey stores the counter, the backup state and the last use of r on
+// the row of its key AS IT IS NOW, and says whether the row was there: unlike
+// savePasskey it never brings a removed key back, and it never overwrites a
+// field of the row (a removal requested meanwhile) with the copy r was read as.
+// The write is conditional on the bytes it read, and read again if they moved.
+func (s *passkeyStore) touchPasskey(r *passkeyRecord) (bool, error) {
+	for i := 0; i < touchTries; i++ {
+		var old string
+		err := s.b.db.QueryRow(`SELECT v FROM bridge_state WHERE kind = `+s.b.arg(1)+` AND k = `+s.b.arg(2),
+			kindPasskey, r.key()).Scan(&old)
+		if errors.Is(err, sql.ErrNoRows) {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		var cur passkeyRecord
+		if err := json.Unmarshal([]byte(old), &cur); err != nil {
+			return false, err
+		}
+		cur.SignCount, cur.BackupState, cur.LastUsed = r.SignCount, r.BackupState, r.LastUsed
+		raw, err := touchMarshal(&cur)
+		if err != nil {
+			return false, err
+		}
+		if touchBetween != nil {
+			touchBetween()
+		}
+		n, err := s.touchWrite(string(raw), r.key(), old)
+		if err != nil {
+			return false, err
+		}
+		if n > 0 {
+			return true, nil
+		}
+		// Not written: the row moved (or went) since the read; look again.
+	}
+	return false, errTouchContended
+}
+
+// touchWrite replaces the row of key by raw only if it still holds old, and
+// says how many rows it changed.
+func (s *passkeyStore) touchWrite(raw, key, old string) (int64, error) {
+	res, err := s.b.db.Exec(`UPDATE bridge_state SET v = `+s.b.arg(1)+` WHERE kind = `+s.b.arg(2)+
+		` AND k = `+s.b.arg(3)+` AND v = `+s.b.arg(4), raw, kindPasskey, key, old)
+	if err == nil {
+		var n int64
+		n, err = res.RowsAffected()
+		return n, err
+	}
+	return 0, err
+}
+
 // removePasskey deletes the credential of login whose row key starts with
 // prefix (at least eight characters, and unique among the login's).
 func (s *passkeyStore) removePasskey(login, prefix string) (*passkeyRecord, error) {
@@ -422,6 +487,9 @@ type ceremony struct {
 	// for the account page. A ceremony is taken only by what asked for it: a
 	// step-up assertion cannot end an OIDC login, nor the reverse.
 	purpose string
+	// act is what a purposeClientAction ceremony authorises: one action with
+	// its parameters (clientgate.go). Nil for every other kind.
+	act *pendingAction
 }
 
 func (s *server) startCeremony(c *ceremony) (string, error) {

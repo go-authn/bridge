@@ -29,7 +29,7 @@ func samplePages() map[string]map[string]any {
 		m := map[string]any{
 			"Signed": true, "CSRF": "sample-csrf", "Local": local, "Login": "amartin", "Name": "Alice Martin",
 			"Mail": "alice.martin@mesocentre.example", "Groups": []string{"calcul", "stockage"},
-			"Apps": apps, "Access": access, "AccessOn": true,
+			"Apps": apps, "Access": access, "AccessOn": true, "CanClients": local,
 		}
 		if local {
 			m["Keys"], m["Max"], m["Full"] = keys, maxPasskeys, false
@@ -58,6 +58,13 @@ func samplePages() map[string]map[string]any {
 				Known     bool
 			}{{"openid", "consent.scope.openid", true}, {"email", "consent.scope.email", true}},
 			"CSRF": "sample-csrf", "Action": "https://idp.example.org/consent"},
+		"clients": {"CSRF": "sample-csrf", "Degraded": "1 row(s) quarantined",
+			"Configured":  []clientView{{ID: "fileshare", Name: "Fileshare", Configured: true, Status: clientActive, WithinCeiling: true}},
+			"Stored":      []clientView{{ID: "bc-aaaaaaaaaaaaaaaaaaaaaaaaaa", Name: "Lab notebook", Source: "portal", Status: clientPending, CreatedBy: "amartin", Created: "2026-11-16 10:00 UTC", Review: "2027-11-16 10:00 UTC"}},
+			"Quarantined": []string{`"bc-bbbb": the MAC does not verify`}},
+		"clientdetail": {"CSRF": "sample-csrf", "C": clientView{ID: "bc-aaaaaaaaaaaaaaaaaaaaaaaaaa", Name: "Lab notebook", Source: "portal", Status: clientActive,
+			WithinCeiling: true, CreatedBy: "amartin", Created: "2026-11-16 10:00 UTC", Review: "2027-11-16 10:00 UTC", Auth: "none",
+			Redirects: []string{"https://notebook.example.org/cb"}, Scopes: []string{"openid", "email"}, Accounts: []string{"local"}}},
 		"accountopen":        {"Handle": "sample-handle"},
 		"account-signed":     signed(true),
 		"account-federated":  signed(false),

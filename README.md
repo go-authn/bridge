@@ -571,6 +571,41 @@ suffix (`.org`, `.github.io`) is refused. Only `openid`, `profile`, `email`,
 `eduperson` and `groups` can be listed: the scopes that open the bridge's own
 services (`ssh`, `nfs`, `kerberos`, `wireguard`, `ssf`) stay configuration-only.
 
+### The administrators' list and the per-action gate
+
+With a `client_registration` block, a state database and `local { admins }`, an
+administrator sees `/account/clients` (linked from the account page) and
+`/account/clients/<id>`: the clients of the configuration file (read only, "from
+the configuration") and the stored ones, with their name, ID, status, whether they
+are inside the ceiling, who created them, when they were last used and when they
+are due for review. A row the registry quarantined is named, quoted and bounded
+at the top of the list. The pages follow the invitation page's rules (a local
+administrator, a step-up at most 3 minutes old, a key proved by attestation to be
+of an `admin_aaguids` model) and show nothing that can change a client. Every
+name, URI and reason is bounded and HTML-escaped.
+
+Every later change to a stored client goes through one **gate**, so that a recent
+session is never enough: `POST /account/clients/action/begin` takes the action,
+the client and the parameters (bounded: 16 parameters, 32 KiB in all, UTF-8
+without NUL, only names the action declares) and answers with a WebAuthn request
+whose challenge is `SHA-256(nonce || digest)`, the digest being that of the
+canonical JSON of the administrator, action, client and parameters, with user
+verification required and only the administrator's own attested keys allowed.
+`POST /account/clients/action/finish` carries the assertion and **no
+parameter** (an extra field is refused): the server performs exactly what it kept
+at `begin`, once, for the session that asked, after checking again that the key
+is the administrator's own, attested, of an allowed model that is still trusted,
+and that the administrator is still one. A client of the configuration file is
+never changed from here. The client is judged again at `finish`: one deleted or
+written since `begin` is refused (409), and a key removed while it was being
+verified is neither written back nor accepted. An administrator may have 8
+actions waiting, in a table of their own that logins cannot push them out of.
+The audit says "authorised" before the action and the outcome after it. The
+listing also shows the policy warnings of the load and the degraded state of the
+registry. In this release no action is registered, so the gate
+cannot change anything yet; creation, rotation, disabling and approval arrive on
+top of it in the next ones.
+
 ### First use of a portal client
 
 A client registered from the web is typed in by an administrator, so the first

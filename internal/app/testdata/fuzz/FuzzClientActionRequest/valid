@@ -1,0 +1,2 @@
+go test fuzz v1
+[]byte("{\"csrf\":\"c\",\"action\":\"probe\",\"client\":\"bc-aaaaaaaaaaaaaaaaaaaaaaaaaa\",\"params\":{\"note\":\"hello\",\"why\":\"ok\"}}")

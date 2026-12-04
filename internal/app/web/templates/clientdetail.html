@@ -1,0 +1,16 @@
+{{define "clientdetail"}}{{template "head" .}}
+<section class="surface p-6 sm:p-8" aria-labelledby="t">
+<h1 id="t" class="text-2xl font-semibold tracking-tight">{{if .C.Name}}{{.C.Name}}{{else}}{{.C.ID}}{{end}}</h1>
+<div class="muted mt-1">{{t "cli.id"}} {{.C.ID}} · {{if .C.Configured}}{{t "cli.cfg"}}{{else}}{{t "cli.stored"}}{{end}} · {{if eq .C.Status "active"}}{{t "cli.st.active"}}{{else if eq .C.Status "pending"}}{{t "cli.st.pending"}}{{else}}{{t "cli.st.disabled"}}{{end}}{{if not .C.WithinCeiling}} · {{t "cli.out"}}{{end}}</div>
+<dl class="mt-6 space-y-4">
+<div><dt class="label">{{t "cli.auth"}}</dt><dd>{{if .C.Auth}}{{.C.Auth}}{{else}}—{{end}}</dd></div>
+<div><dt class="label">{{t "cli.redirects"}}</dt><dd>{{if .C.Redirects}}<ul>{{range .C.Redirects}}<li>{{.}}</li>{{end}}</ul>{{else}}—{{end}}</dd></div>
+<div><dt class="label">{{t "cli.scopes"}}</dt><dd>{{if .C.Scopes}}{{range $i, $s := .C.Scopes}}{{if $i}} {{end}}{{$s}}{{end}}{{else}}—{{end}}</dd></div>
+<div><dt class="label">{{t "cli.accounts"}}</dt><dd>{{if .C.Accounts}}{{range $i, $s := .C.Accounts}}{{if $i}} {{end}}{{$s}}{{end}}{{else}}—{{end}}</dd></div>
+{{if not .C.Configured}}<div><dt class="label">{{t "cli.created"}}</dt><dd>{{.C.Created}} · {{t "cli.by"}} {{.C.CreatedBy}}</dd></div>
+<div><dt class="label">{{t "keys.lastused"}}</dt><dd>{{if .C.LastUsed}}{{.C.LastUsed}}{{else}}{{t "keys.never"}}{{end}}</dd></div>
+<div><dt class="label">{{t "cli.review"}}</dt><dd>{{if .C.Review}}{{.C.Review}}{{else}}—{{end}}</dd></div>{{end}}
+</dl>
+</section>
+<p class="mt-2"><a href="../clients" class="btn-outline">{{t "cli.back"}}</a></p>
+{{template "foot" .}}{{end}}

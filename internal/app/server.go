@@ -34,6 +34,13 @@ type server struct {
 	// clients are the clients registered from the portal (clientregistry.go):
 	// nil without a state block.
 	clients *clientRegistry
+	// clientActs are the actions the portal can perform once an administrator
+	// has asserted a key for them (clientgate.go). Empty in this slice: the
+	// routes that change a client arrive in the next ones.
+	clientActs map[string]*clientActionSpec
+	// gateFault lets a test fail, or act between two steps of, the gate at a
+	// named point (clientgate.go). Nil in production.
+	gateFault func(point string) error
 	// ssfStreams and ssfEvents are the SSF transmitter's streams and its
 	// undelivered events, by stream/jti (ssf.go).
 	ssfStreams *ttl[storedStream]
@@ -87,6 +94,12 @@ type server struct {
 	localLimit *localThrottle
 	passkeys   *passkeyStore
 	ceremonies *ttl[*ceremony]
+	// actions holds the pending administrators' actions (clientgate.go), apart
+	// from ceremonies: what anybody may start without a session must not push
+	// an administrator's action out, nor the reverse. actionMu makes the count
+	// per administrator and the put one step.
+	actions  *ttl[*ceremony]
+	actionMu sync.Mutex
 	// attest proves the model of an administrator's passkey (attest.go). Nil
 	// unless the local block has admins.
 	attest *attestVerifier
@@ -230,6 +243,7 @@ func newServer(cfg *config, log io.Writer) (*server, error) {
 		s.passkeys = &passkeyStore{b: cfg.State, now: now, onRemoved: s.removalDone}
 		s.notifySlots = make(chan struct{}, 8)
 		s.ceremonies = newTTL[*ceremony](now).capped(maxPending).evicting()
+		s.actions = newTTL[*ceremony](now).capped(maxPendingActions)
 		cfg.Local.store.logf = s.logf
 		if len(cfg.Local.adminSet) > 0 {
 			s.attest = newAttestVerifier(cfg.Local.MDSDir, now, s.logf)
