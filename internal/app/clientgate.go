@@ -439,6 +439,9 @@ func (s *server) clientActionFinish(w http.ResponseWriter, r *http.Request) {
 	// lost key off) is never written back, and does not authorise the action.
 	rec.SignCount, rec.BackupState, rec.LastUsed = res.SignCount, res.BackupState, s.now()
 	still, err := s.passkeys.touchPasskey(rec)
+	if err == nil {
+		err = s.fault("touch")
+	}
 	if err != nil {
 		s.logf("local: storing the counter of a passkey of %s: %v", rec.Login, err)
 		http.Error(w, "the passkey could not be checked", http.StatusInternalServerError)

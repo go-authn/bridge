@@ -5,6 +5,7 @@
 package app
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -95,6 +96,52 @@ func TestAFullActionTableRefusesABeginWithoutEvicting(t *testing.T) {
 	}
 	if n := e.s.actions.count(); n != maxPendingActions {
 		t.Errorf("the table holds %d, want %d", n, maxPendingActions)
+	}
+}
+
+// The checks that the JSON decoder and the other layers would otherwise hide are
+// asserted on the function itself, with the message each one gives.
+func TestTheRequestChecksEachRefuseOnTheirOwn(t *testing.T) {
+	e := newGateEnv(t)
+	spec := &clientActionSpec{Params: map[string]int{"Bad-Name": 16, "ok": 16}}
+	for _, c := range []struct {
+		name   string
+		params map[string]string
+		want   string
+	}{
+		{"a declared name outside the grammar", map[string]string{"Bad-Name": "x"}, "a parameter this action does not take"},
+		{"a value that is not UTF-8", map[string]string{"ok": "a\xffb"}, "a parameter is not valid UTF-8"},
+		{"a good one", map[string]string{"ok": "fine"}, ""},
+	} {
+		if got := checkActionParams(spec, c.params); got != c.want {
+			t.Errorf("%s: %q, want %q", c.name, got, c.want)
+		}
+	}
+	if _, aerr := e.s.checkClientAction(&clientActionRequest{Action: "probe", Client: strings.Repeat("a", clientIDMax+1)}); aerr == nil || aerr.msg != "the client ID is too long" {
+		t.Errorf("an ID past the bound: %v", aerr)
+	}
+	if _, aerr := e.s.checkClientAction(&clientActionRequest{Action: "probe", Client: "bc-aaaaaaaaaaaaaaaaaaaaaaaaaa"}); aerr == nil || aerr.status != http.StatusNotFound {
+		t.Errorf("a client that is not there: %v", aerr)
+	}
+}
+
+// A passkey that cannot be written is a 500 and runs nothing.
+func TestAPasskeyThatCannotBeStoredRunsNothing(t *testing.T) {
+	e := newGateEnv(t)
+	st, h, ch := e.begin(e.sess, e.probeReq("go"))
+	if st != http.StatusOK {
+		t.Fatalf("begin: %d %s", st, h)
+	}
+	e.s.gateFault = func(p string) error {
+		if p == "touch" {
+			return errors.New("disk full")
+		}
+		return nil
+	}
+	st, body := e.finish(e.sess, e.alice, "alice", h, ch, webauthntest.Options{}, nil)
+	e.s.gateFault = nil
+	if st != http.StatusInternalServerError || e.ranCount() != 0 {
+		t.Errorf("a passkey that cannot be stored: %d %s, ran %d", st, body, e.ranCount())
 	}
 }
 

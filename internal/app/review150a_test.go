@@ -58,6 +58,10 @@ func TestReview150AKeyRemovedDuringFinishIsNotWrittenBack(t *testing.T) {
 	}
 	st, _ = e.finish(e.sess, e.alice, "alice", h, ch, webauthntest.Options{}, nil)
 	e.s.gateFault = nil
+	// refused by the check of the write itself (401), not by a later layer.
+	if st != http.StatusUnauthorized {
+		t.Errorf("a key removed mid-verification: status %d, want 401 from touchPasskey", st)
+	}
 	if _, found, err := e.s.passkeys.passkey(key); err != nil || found {
 		t.Errorf("a removed key is back in the store after finish (found %v, err %v)", found, err)
 	}
