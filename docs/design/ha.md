@@ -361,6 +361,28 @@ interface.
 - etcd stays a supported backend until the embedded one passes the same
   partition tests (kill a site, partition a site, two-site loss).
 - The quorum is unchanged: 3 Raft voters, one per site, 2 of 3 needed.
+  At most one leader per term because each voter votes once per term and a
+  winner needs a majority [O1 §5.2]; a voter refuses a candidate whose log
+  is less up-to-date (last term, then length) [O1 §5.4.1], which is what
+  makes an elected leader hold every committed entry [O1 §5.4.3].
+- Safety needs `broadcastTime ≪ electionTimeout ≪ MTBF` [O1 §5.6]; for a
+  WAN the dissertation measured 300–600 ms timeouts (10–20× the one-way
+  latency) [O2 §9.4, p.136]. Our timeouts follow from the inter-site RTT,
+  to be measured (§8).
+- Adding or replacing a site's voter is a membership change: joint
+  consensus `C_old,new`, new servers join as non-voting members first, a
+  leader not in `C_new` steps down once `C_new` is committed [O1 §6]
+  (the dissertation's chapter 4 covers the same; only §4.2.3 was read in it).
+- Options to enable: **PreVote** — a candidate increments its term only if a
+  majority would grant its vote, so a rejoining partitioned site does not
+  depose the leader [O2 §9.6, pp.136–137; first sketched §4.2.3, p.40];
+  and the leader step-down that etcd calls **CheckQuorum** — "a leader in
+  Raft steps down if an election timeout elapses without a successful round
+  of heartbeats to a majority of its cluster" [O2 §6.2, p.69] (the word
+  CheckQuorum does not appear in the pages read; it is etcd's name).
+- Reads served by the leader need a heartbeat round with a majority; a lease
+  instead "would rely on timing for safety (it assumes bounded clock skew)"
+  [O1 §8].
 
 ### 5.5 Consensus inside PostgreSQL (extension)
 
@@ -376,7 +398,7 @@ a separate operator? Every statement below cites a page that was opened
 |---|---|---|---|
 | Postgres Pro **BiHA** [B1, B2] | ships only with Postgres Pro Standard/Enterprise; licence terms not read | vendor-documented feature, Enterprise 16–18 [B1] | elections "based on the Raft consensus algorithm", the candidate must "have the greatest LSN" [B1]; demoted leader rejoins by `pg_rewind`, automatic only with `biha.autorewind` and a successful `--dry-run` [B2 §27.3.7]; a hung biha worker is SIGKILLed "and all backends are restarted" [B2 §27.3.9]; fencing left to a `LEADER_CHANGE_STARTED` callback: "You can use this callback to fence the old leader" [B2 §27.3.12] |
 | **pg_replica** (hyperiondb) [R1, R2, R3] | AGPL-3.0 [R3] | 69 commits, 14 stars; "Status: in production, used for hsearch"; 3-node Docker suite, stateright model check, "Jepsen-style chaos test" [R1, R3]; Rust/pgrx, openraft on "a small embedded tokio runtime" [R2] | "does not start/stop the Postgres process" — systemd/Docker does; "OS supervisor restarts Postgres → bgworker rejoins"; "a down node doesn't need to vote"; demoted primary `pg_rewind`, else `pg_basebackup` re-clone; fencing = Raft term as token + self-demotion on quorum loss [R2]; quorum-sync ties `synchronous_standby_names` to membership, "writes stall if too few sync standbys are up" [R2] |
-| **pgraft** (pgElephant) [P1, P2, P3] | MIT [P1] | 40 commits, 24 stars, one author, commits Oct 2025–Sep 2026 [P1, P3]; "CI builds and smoke-tests every push"; failover "1 – 3 s" claimed without published test results [P1] | C background worker "ticks every 100 ms" into a Go etcd-io/raft engine [P1, P2]; how the Go runtime is loaded, whether it promotes/demotes PostgreSQL, and synchronous replication: **not stated** [P2, P4] |
+| **pgraft** (pgElephant) [P1, P2, P3] | MIT [P1] | 40 commits, 24 stars, one author, commits Oct 2025–Sep 2026 [P1, P3]; "CI builds and smoke-tests every push"; failover "1 – 3 s" claimed without published test results [P1] | C background worker "ticks every 100 ms" into a Go etcd-io/raft engine [P1, P2]. Source at `bc816af` [P5]: Go built as a separate `-buildmode=c-shared` library (`Makefile:77`), `dlopen`ed by the worker **after the fork** (`src/pgraft.c:309-319` → `src/pgraft_go.c:190`), not in `_PG_init` (`src/pgraft.c:158-191`); worker restarted after a crash (`BGW_DEFAULT_RESTART_INTERVAL`, `src/pgraft.c:209`); `PreVote: true`, CheckQuorum not set (`src/pgraft_go.go:1201`); **no promote or demote of PostgreSQL** in the files read — it elects a Raft leader only. `synchronous_standby_names`: not referenced in the files read. |
 | **pg_auto_failover** (contrast) [A1] | not read | not assessed | the extension is only the **monitor** ("implemented as a PostgreSQL extension"), a single authoritative node, no consensus; the per-node **keeper** is a separate process that runs PostgreSQL "as a sub-process" [A1]; with no healthy standby it sets `synchronous_standby_names = ''` and disables failover [A1] |
 
 **PostgreSQL's background-worker contract** [G1, G2]
@@ -402,29 +424,62 @@ a separate operator? Every statement below cites a page that was opened
   (slides 70–77), and "Some duct tape might be required" (slide 82) [F1].
 - mkabilov/bgworker ("Experiments with PostgreSQL background worker written
   in golang") is archived since 2025-02-21, 8 commits [F2].
-- pgraft embeds Go etcd-io/raft [P1] but its loading mechanism is not
-  documented in the pages read [P2, P4].
+- pgraft applies exactly that workaround, and its source shows it [P5]:
+  - `Makefile:77` builds `pgraft_go.so` with `go build -buildmode=c-shared`;
+    the extension's own `.so` does not link Go.
+  - `_PG_init` (`src/pgraft.c:158-191`) only sets hooks and GUCs and
+    registers the worker; the comment at `src/pgraft.c:219-226` reads
+    "Register worker during preload but start it later to avoid
+    multithreading issues".
+  - `pgraft_main` (`src/pgraft.c:255`) waits 3 s (`:292`, plus 5 s in
+    recovery, `:295-301`), then calls `pgraft_go_load_library()`
+    (`:309-319`), which does `dlopen(..., RTLD_LAZY | RTLD_GLOBAL)`
+    (`src/pgraft_go.c:190`): the Go runtime starts in the worker, after the
+    postmaster forked it, so the fork-with-threads problem of [F1] does not
+    arise for the postmaster.
+  - Crash: `bgw_restart_time = BGW_DEFAULT_RESTART_INTERVAL`
+    (`src/pgraft.c:209`); an explicit shutdown exits 0 so it is not restarted
+    (`src/pgraft.c:692-698`). Raft state is in `raft.NewMemoryStorage()`
+    (`src/pgraft_go.go:275`) plus files written with fsync and rename
+    (`src/pgraft_go.go:395-426, 513`); default directory
+    `/tmp/pgraft/<name>` (`src/pgraft_sql.c:217`).
+  - Second load path: the SQL function `pgraft_init()`
+    (`src/pgraft_sql.c:279-294`) calls `pgraft_init_from_gucs()`, which
+    `dlopen`s Go and starts a Raft node (`src/pgraft_sql.c:243-259`) in the
+    **calling backend** when that process has not loaded it; the guard
+    `pgraft_go_is_initialized()` is per process (`src/pgraft_go.c:528-535`).
+    Inference, not tested: calling it from a session puts a second Go
+    runtime and Raft node in a client backend.
+  - Demotion: no `promote`, `demote`, `pg_promote` or `standby.signal` in
+    `pgraft.c`, `pgraft_go.c`, `pgraft_go.go`, `pgraft_apply.c`,
+    `pgraft_sql.c`, `pgraft_core.c`, `pgraft_state.c` or
+    `docs/concepts/split-brain.md`; the worker only waits on
+    `RecoveryInProgress()` (`src/pgraft.c:295`). Not read: `pgraft_kv*.c`,
+    `pgraft_guc.c`, `pgraft_json.c`, `pgraft_log.c`, `pgraft_util.c`,
+    `pgraft_go_callbacks.c`, `scripts/pgraft_cluster.py`.
 
 **Against our needs**
 
 | Need | In-process extension | Out-of-process Go operator (§5.4) |
 |---|---|---|
 | Voter survives PostgreSQL restart and demote | No: the worker lives and dies with the postmaster [G1] and is restarted on every crash-reinitialisation [G1, G2]; pg_replica accepts this ("a down node doesn't need to vote") [R2]. Inference: while a site's PostgreSQL is stopped for `pg_rewind` or a `pg_basebackup` re-clone [B2, R2], that site has no vote, so one site re-cloning plus one site lost is no quorum. | Yes by construction: the operator process outlives PostgreSQL stops (inference; to verify in item 11's partition tests). |
-| Fencing through an infrastructure API | BiHA delegates it to a callback [B2 §27.3.12]; pg_replica fences by term and self-demotion only [R2]; pgraft: not stated. Inference: an infrastructure credential would then live in the PostgreSQL server's address space. | weft fences through an API today (`VMFencer`, §A) with the credential in the operator. |
-| Go code reuse | Only through a C shim plus a Go runtime started after the fork; documented as fragile [F1]; no maintained framework found [F2]. | Native: weft is Go; `go.etcd.io/raft` or raftkit links directly. |
+| Fencing through an infrastructure API | BiHA delegates it to a callback [B2 §27.3.12]; pg_replica fences by term and self-demotion only [R2]; pgraft: none found in the source read [P5]. Inference: an infrastructure credential would then live in the PostgreSQL server's address space. | weft fences through an API today (`VMFencer`, §A) with the credential in the operator. |
+| Go code reuse | Workable: a C shim plus a c-shared Go library `dlopen`ed in the worker after the fork [F1], done by pgraft [P5]. Cost: a C/cgo boundary to own, and Go's runtime in a process that shares PostgreSQL's shared memory; no maintained framework found [F2]. | Native: weft is Go; `go.etcd.io/raft` or raftkit links directly. |
 | Memory safety | A worker has "unrestricted access to data" [G1]; a crash reinitialises the whole server [G1, G2] (inference: a Raft or cgo bug becomes a database outage). pg_replica itself lists a glibc mismatch causing "silent corruption" among its gotchas [R3]. | A crash of the operator does not touch PostgreSQL's memory (inference: separate process). |
 | RPO 0 | Achievable: BiHA quorum `ANY` [B2 §27.3.10], pg_replica quorum-sync [R2]. Not a differentiator. | Achievable once weft v0.6.0 lands (§5.3). Not a differentiator. |
 
 **Verdict: the out-of-process Go operator with embedded Raft is kept**, on
-three documented grounds: the background worker's lifetime is the
-postmaster's [G1, G2], Go in a backend needs a post-fork loader and is
-documented as fragile [F1], and a fault in a worker is a fault in the
-database server [G1, G2]. Fencing and RPO 0 do not discriminate.
+two documented grounds: the background worker's lifetime is the
+postmaster's [G1, G2], and a fault in a worker is a fault in the database
+server [G1, G2]. The fork problem is **not** a ground: pgraft's source shows
+a post-fork `dlopen` that avoids it [P5]. Nor does pgraft supply what we
+need from an operator: it elects a Raft leader but promotes, demotes and
+fences nothing in the files read [P5]. Fencing and RPO 0 do not discriminate.
 
 What the sources did not settle, and what would:
-- How pgraft actually loads Go and survives fork and crash-restart: read
-  its source at a tag; then a prototype that kills the worker and the
-  postmaster in a loop and counts lost votes.
+- How pgraft behaves under crash-restart: a prototype that kills the worker
+  and the postmaster in a loop and counts lost votes and term changes
+  (source read only, nothing run).
 - Whether a rewind or re-clone outage is long enough to matter: measure
   `pg_rewind` and `pg_basebackup` times on a bridge-sized database across
   the 400Gb links (§8) during item 11's partition tests.
@@ -672,12 +727,27 @@ test (drop its `HA_DESIGN_EXPECT_FAIL` gate) and stays correct on SQLite.
 ## 11. Appendix: consensus bibliography (opened 2026-12-04)
 
 Consensus algorithm
-- D. Ongaro, J. Ousterhout, *In Search of an Understandable Consensus
-  Algorithm (Extended Version)*, USENIX ATC 2014 — linked from
-  https://raft.github.io/ as `raft.pdf` (the PDF itself was not opened).
-- D. Ongaro, *Consensus: Bridging Theory and Practice*, PhD dissertation,
-  Stanford, 2014, chapter 4 *Cluster membership changes* —
-  https://github.com/ongardie/dissertation (README read; chapter list from it).
+- [O1] D. Ongaro, J. Ousterhout, *In Search of an Understandable Consensus
+  Algorithm (Extended Version)*, USENIX ATC 2014,
+  https://raft.github.io/raft.pdf (PDF opened 2026-12-04). Sections read:
+  §5.2 Leader election (Election Safety, randomized 150–300 ms timeouts);
+  §5.4.1 Election restriction; §5.4.2 committing entries from previous
+  terms; §5.4.3 Safety argument (Leader Completeness, by contradiction);
+  §5.6 Timing and availability; §6 Cluster membership changes (joint
+  consensus, non-voting new members, leader step-down, removed servers
+  ignoring RequestVote within the minimum election timeout); §8 Client
+  interaction (read-only requests, lease relies on bounded clock skew).
+- [O2] D. Ongaro, *Consensus: Bridging Theory and Practice*, PhD
+  dissertation, Stanford, 2014, https://github.com/ongardie/dissertation
+  (`online.pdf` opened 2026-12-04; book page numbers). Read: table of
+  contents; §4.2.3 (pp.40–41: disruptive servers, Pre-Vote first sketched
+  and found insufficient against them);
+  §6.2 *Routing requests to the leader* (pp.68–69: leader step-down without
+  a majority heartbeat round, the mechanism etcd names CheckQuorum);
+  end of §9.4, §9.5, §9.6 (pp.136–137: WAN timeouts, Pre-Vote algorithm and
+  recommendation). Not read: the rest of chapter 4 (§4.2.2, §4.3 joint
+  consensus; the paper's §6 was read instead), §3.10 leadership transfer,
+  §6.4 read-only queries.
 
 Independent testing
 - Jepsen, *etcd 3.4.3* (K. Kingsbury, 2020-01-30),
@@ -718,6 +788,11 @@ Patroni
 - [P2] https://pgelephant.github.io/pgraft
 - [P3] https://github.com/pgelephant/pgraft/commits/main
 - [P4] https://pgelephant.github.io/pgraft/concepts/architecture/
+- [P5] pgraft source at commit `bc816afee21018a6836356fcc8d2cbf44753be54`
+  (main head on 2026-12-04, read through the GitHub contents API):
+  `Makefile`, `src/pgraft.c`, `src/pgraft_go.c`, `src/pgraft_go.go`,
+  `src/pgraft_apply.c`, `src/pgraft_sql.c`, `src/pgraft_core.c`,
+  `src/pgraft_state.c`, `docs/concepts/split-brain.md`.
 - [A1] pg_auto_failover *Architecture*,
   https://pg-auto-failover.readthedocs.io/en/main/architecture.html
 - [G1] PostgreSQL, *Background Worker Processes*,
