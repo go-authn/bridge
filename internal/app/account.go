@@ -100,6 +100,10 @@ func (s *server) accountRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/account/access/revoke", s.limited(s.accountAccessRevoke))
 	mux.HandleFunc("/account/signout", s.limited(s.accountSignOut))
 	mux.HandleFunc("/account/invite", s.limited(s.accountInvite))
+	mux.HandleFunc("/account/clients", s.limited(s.accountClients))
+	mux.HandleFunc("/account/clients/", s.limited(s.accountClientDetail))
+	mux.HandleFunc("/account/clients/action/begin", s.limited(s.clientActionBegin))
+	mux.HandleFunc("/account/clients/action/finish", s.limited(s.clientActionFinish))
 }
 
 func (s *server) accountMoved(w http.ResponseWriter, r *http.Request) {
@@ -244,6 +248,7 @@ func (s *server) accountPage(w http.ResponseWriter, r *http.Request) {
 		// Deferred says the page's remove buttons for another key ask for a
 		// delayed removal (the confirmation question tells the person so).
 		view["CanInvite"] = s.canInvite(who)
+		view["CanClients"] = s.clientPortalOn() && s.isAdmin(who)
 		view["Deferred"], view["Delay"] = s.cfg.Local.removalDelay > 0, delayText(s.cfg.Local.removalDelay)
 		view["Keys"], view["Max"], view["Full"] = keys, maxPasskeys, len(keys) >= maxPasskeys
 		// The e-mail notice (#122): say so when nobody can be told, and when the

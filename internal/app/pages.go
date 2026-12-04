@@ -154,18 +154,20 @@ func icon(name, class string) (template.HTML, error) {
 
 // pageTitles are the <title>s, and which pages are the wide ones.
 var pageTitles = map[string]string{
-	"message":     "msg.title",
-	"home":        "home.title",
-	"choose":      "choose.ttl",
-	"method":      "method.title",
-	"locallogin":  "login.title",
-	"account":     "acct.title",
-	"accountopen": "acct.title",
-	"localenroll": "enroll.title",
-	"invite":      "inv.title",
-	"device":      "device.title",
-	"confirm":     "confirm.ttl",
-	"consent":     "consent.ttl",
+	"message":      "msg.title",
+	"home":         "home.title",
+	"choose":       "choose.ttl",
+	"method":       "method.title",
+	"locallogin":   "login.title",
+	"account":      "acct.title",
+	"accountopen":  "acct.title",
+	"localenroll":  "enroll.title",
+	"invite":       "inv.title",
+	"clients":      "cli.title",
+	"clientdetail": "cli.title",
+	"device":       "device.title",
+	"confirm":      "confirm.ttl",
+	"consent":      "consent.ttl",
 }
 
 // show executes a page, in the request's language, with what every page has:
@@ -197,7 +199,7 @@ func (s *server) show(w http.ResponseWriter, name string, data map[string]any) {
 	// The approval page is drawn by a POST (the sign-in's answer) and answers by
 	// POST: the switch would return to it with a GET, and lose the sign-in.
 	data["Switch"] = name != "localenroll" && name != "accountopen" && name != "consent"
-	if name == "account" && data["Signed"] == true {
+	if (name == "account" && data["Signed"] == true) || name == "clients" || name == "clientdetail" {
 		data["Wide"] = true
 	}
 	tmplByLang[lang].ExecuteTemplate(w, name, data)

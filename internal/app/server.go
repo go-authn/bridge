@@ -34,6 +34,10 @@ type server struct {
 	// clients are the clients registered from the portal (clientregistry.go):
 	// nil without a state block.
 	clients *clientRegistry
+	// clientActs are the actions the portal can perform once an administrator
+	// has asserted a key for them (clientgate.go). Empty in this slice: the
+	// routes that change a client arrive in the next ones.
+	clientActs map[string]*clientActionSpec
 	// ssfStreams and ssfEvents are the SSF transmitter's streams and its
 	// undelivered events, by stream/jti (ssf.go).
 	ssfStreams *ttl[storedStream]

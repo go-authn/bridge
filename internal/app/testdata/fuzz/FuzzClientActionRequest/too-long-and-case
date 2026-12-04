@@ -1,0 +1,2 @@
+go test fuzz v1
+[]byte("{\"action\":\"probe\",\"params\":{\"note\":\"01234567890123456\",\"Why\":\"x\",\"1\":\"y\"}}")

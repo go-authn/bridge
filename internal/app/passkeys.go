@@ -422,6 +422,9 @@ type ceremony struct {
 	// for the account page. A ceremony is taken only by what asked for it: a
 	// step-up assertion cannot end an OIDC login, nor the reverse.
 	purpose string
+	// act is what a purposeClientAction ceremony authorises: one action with
+	// its parameters (clientgate.go). Nil for every other kind.
+	act *pendingAction
 }
 
 func (s *server) startCeremony(c *ceremony) (string, error) {
