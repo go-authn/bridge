@@ -47,18 +47,13 @@ func TestAnAuditStoreThatCannotBeReadSaysSoEverywhere(t *testing.T) {
 }
 
 // poison makes the read of one kind fail while writes and the other kinds go
-// on working: an expired row of that kind, and a trigger that refuses its
-// deletion, which every read of the kind begins with.
+// on working.
 func (e *gateEnv) poison(kind string) {
 	e.t.Helper()
-	db := e.reg.p.b.db
-	for _, q := range []string{
-		`INSERT INTO bridge_state (kind, k, v, expires) VALUES ('` + kind + `', 'poison', 'x', 1)`,
-		`CREATE TRIGGER poison BEFORE DELETE ON bridge_state WHEN OLD.kind = '` + kind + `' BEGIN SELECT RAISE(ABORT, 'poison'); END`,
-	} {
-		if _, err := db.Exec(q); err != nil {
-			e.t.Fatal(err)
-		}
+	// A row whose expiry is not a number cannot be scanned: the SELECT of its
+	// kind fails, and the other kinds read on (SQLite keeps the text as given).
+	if _, err := e.reg.p.b.db.Exec(`INSERT INTO bridge_state (kind, k, v, expires) VALUES ('` + kind + `', 'poison', 'x', 'never')`); err != nil {
+		e.t.Fatal("the state table takes no text expiry: ", err)
 	}
 }
 
