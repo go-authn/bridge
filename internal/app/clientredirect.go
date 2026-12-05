@@ -130,9 +130,12 @@ func checkRedirectURI(raw, issuerHost string) (redirectURI, error) {
 // browser that receives the code (RFC 6749 3.1.2, RFC 9700 4.1). url.Parse
 // lower-cases the scheme, so the spelling is checked on the raw text.
 func checkConfigRedirectScheme(raw string, u *url.URL) error {
+	if u.User != nil {
+		return errors.New("a redirect URI carries no user information (RFC 3986 3.2.1): a code is sent to the host, and the text before the @ is only there to make another host look like this one")
+	}
 	if u.Scheme != "https" && u.Scheme != "http" {
-		if !strings.Contains(u.Scheme, ".") {
-			return errors.New("the scheme is https, http on a loopback host, or a reverse-domain private-use scheme (RFC 8252 7.1)")
+		if !reverseDomainScheme(u.Scheme) {
+			return errors.New("the scheme is https, http on a loopback host, or a private-use scheme that is a reverse domain name, such as com.example.app (RFC 8252 7.1, 8.4)")
 		}
 		if !strings.HasPrefix(raw, u.Scheme+":") {
 			return errors.New("the scheme is spelled in lower case")
@@ -142,7 +145,35 @@ func checkConfigRedirectScheme(raw string, u *url.URL) error {
 	if !strings.HasPrefix(raw, u.Scheme+"://") {
 		return errors.New("the scheme is spelled in lower case, followed by //")
 	}
+	if u.Hostname() == "" {
+		return errors.New("a web redirect names a host: a code has to go somewhere")
+	}
 	return nil
+}
+
+// reverseDomainScheme says whether a scheme, already lower-cased by url.Parse,
+// is a domain name written in reverse (RFC 8252 7.1): two or more labels
+// separated by single dots, each a letter-digit-hyphen label that neither
+// starts nor ends with a hyphen (RFC 1123 2.1). RFC 8252 8.4 asks for a period
+// at a minimum; "a." and "a..b" hold one and are no domain name. A "+", which
+// RFC 3986 3.1 lets a scheme hold, is not in a domain name either.
+func reverseDomainScheme(s string) bool {
+	labels := strings.Split(s, ".")
+	if len(labels) < 2 {
+		return false
+	}
+	for _, l := range labels {
+		if l == "" || l[0] == '-' || l[len(l)-1] == '-' {
+			return false
+		}
+		for i := 0; i < len(l); i++ {
+			c := l[i]
+			if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-') {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // checkRedirectPort refuses an empty port ("h:/cb"), a default one, one with a

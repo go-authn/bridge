@@ -5,6 +5,22 @@ v0.23.6 are described in their [GitHub releases](https://github.com/go-authn/bri
 
 ## Unreleased
 
+- Security (breaking, MINOR): four gaps left by the redirect-scheme rule below.
+  (1) The configuration file refuses an `https` or `http` redirect URI with an
+  empty host (`https:///cb`) and any redirect URI with user information
+  (`https://app.example.org@evil.example/cb`, RFC 3986 3.2.1). (2) A private-use
+  scheme must be a reverse domain name: two or more labels, each of letters,
+  digits and hyphens, none empty, none starting or ending with a hyphen. `a.:x`,
+  `a..b:x`, `.a:x` and a scheme with a `+` were accepted (RFC 8252 7.1, 8.4).
+  (3) The client fingerprint that asks a person for consent again now holds the
+  scheme of each private-use redirect URI, which has no host: changing
+  `com.example.app:` to another scheme asks again. The fingerprint of a client
+  with web redirects only is unchanged, so an upgrade asks nobody again. (4)
+  `/authorize` no longer matches `HTTP://127.0.0.1:port/cb` against a registered
+  `http://127.0.0.1/cb`: the scheme is compared as sent, like the rest of the
+  URI (RFC 8252 8.4). A file that held one of (1) or (2) now fails to load, with
+  the client and the URI named.
+
 - Security: the configuration file refuses a `redirect_uris` entry whose scheme
   is not `https`, `http` on a loopback host (RFC 8252 7.3) or a lower-case
   reverse-domain private-use scheme (`com.example.app:/cb`, RFC 8252 7.1).

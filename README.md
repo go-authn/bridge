@@ -673,8 +673,12 @@ loopback or `http` redirect (a native app, RFC 8252 7.3) is **configuration-only
 it can be set on a configured `client`, never on a registered one. A
 configured redirect URI has the scheme `https`, `http` on a loopback host, or a
 lower-case reverse-domain private-use scheme of a native app
-(`com.example.app:/cb`, RFC 8252 7.1); anything else (`javascript:`, `data:`,
-`HTTPS://`) stops the file from loading. For a registered one: no
+(`com.example.app:/cb`, RFC 8252 7.1: labels of letters, digits and hyphens,
+none empty); anything else (`javascript:`, `data:`, `HTTPS://`, `a..b:x`) stops
+the file from loading, and so does an `https` or `http` URI with no host or with
+user information. `/authorize` compares a loopback redirect as sent, so
+`HTTP://127.0.0.1/cb` does not match `http://127.0.0.1/cb`. The consent
+fingerprint of a client covers the scheme of its private-use URIs. For a registered one: no
 userinfo, fragment, wildcard, default port, trailing dot, dot segment, backslash,
 lower-case percent-encoding or IP-literal host; at most 10 per client, 512
 bytes each. The stored client row carries its own HMAC-SHA-256 (key derived with
