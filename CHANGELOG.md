@@ -28,6 +28,19 @@ v0.23.6 are described in their [GitHub releases](https://github.com/go-authn/bri
   pending actions have their own table (8 per administrator), the audit
   records the outcome after the action, and the listing shows the load
   warnings.
+- RP-Initiated Logout 1.0: `end_session_endpoint` (`/logout`, GET and POST) in
+  discovery, and the per-client `post_logout_redirect_uris` (up to 10, exact
+  match). ID tokens carry a `sid` claim naming the application session the
+  login began; logout with a valid `id_token_hint` (an expired one is accepted
+  while its session is held) ends that session, its refresh and access tokens
+  and the person's `/account` page, then redirects to a registered URI with the
+  `state`, when the client registered one (otherwise a page). The person is
+  asked first (CSRF-protected, never an open redirect) without a valid hint,
+  with a hint for a session that is not held, or for a client that registered no
+  URI; "yes" revokes the hint's session even when its record was evicted. A
+  logout wins against a token request in flight. New in `state`: the `session`
+  registry. README: logout and
+  an Open OnDemand (`mod_auth_openidc`) section.
 - **MINOR break:** a configured `client` whose ID starts with `bc-` (any case)
   is refused: the prefix is reserved for the clients the provider will generate
   (design go-authn/bridge#142). Rename such a client.

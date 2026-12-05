@@ -166,6 +166,14 @@ func (s *server) rotate(w http.ResponseWriter, r *http.Request, client *clientBl
 		tokenError(w, http.StatusUnauthorized, "invalid_client", "client authentication failed")
 		return
 	}
+	// A logout between the take above and the put could not see this family.
+	if s.sessionEnded(g.who.sid) {
+		s.refresh.take(hashToken(next))
+		s.issued.take(jti)
+		s.revokeFamily(g.family)
+		tokenError(w, http.StatusBadRequest, "invalid_grant", "the session was ended")
+		return
+	}
 	resp["refresh_token"] = next
 	s.counters.inc("bridge_tokens_issued_total", "refresh_token")
 	s.logf("token: refresh_token issued to %s for %s", client.ID, orUnnamed(g.who.username))

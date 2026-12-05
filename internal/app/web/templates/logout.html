@@ -1,0 +1,12 @@
+{{define "logout"}}{{template "head" .}}
+<section class="surface p-6 sm:p-8" aria-labelledby="t">
+<span class="mb-4 inline-flex size-11 items-center justify-center rounded-xl bg-amber-100 text-amber-800 dark:bg-amber-400/15 dark:text-amber-200">{{icon "log-out" "size-6"}}</span>
+<h1 id="t" class="text-2xl font-semibold tracking-tight">{{tf "logout.title" .Client}}</h1>
+<p class="mt-4">{{t "logout.body"}}</p>
+<form method="post" action="{{.Action}}" class="mt-6 flex flex-col gap-3 sm:flex-row-reverse">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<button name="logout" value="yes" class="btn-primary flex-1">{{icon "log-out" "size-4"}}<span>{{t "logout.yes"}}</span></button>
+<button name="logout" value="no" class="btn-outline flex-1">{{t "logout.no"}}</button>
+</form>
+</section>
+{{template "foot" .}}{{end}}

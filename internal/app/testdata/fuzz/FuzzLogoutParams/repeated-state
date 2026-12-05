@@ -1,0 +1,2 @@
+go test fuzz v1
+string("state=a&state=b&post_logout_redirect_uri=https%3A%2F%2Food.example.org%2F")
