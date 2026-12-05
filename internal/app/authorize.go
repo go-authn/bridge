@@ -208,7 +208,11 @@ func redirectAllowed(c *clientBlock, got string) bool {
 		return true
 	}
 	g, err := url.Parse(got)
-	if err != nil || g.Scheme != "http" || !loopbackHost(g.Hostname()) || !loopbackPortOK(g) {
+	// url.Parse lower-cases the scheme, and a registered URI is compared as
+	// sent (RFC 8252 8.4: an exact match except for the port), so "HTTP://" is
+	// another spelling that was never registered. The configuration file
+	// refuses it, too (checkConfigRedirectScheme).
+	if err != nil || !strings.HasPrefix(got, "http://") || g.Scheme != "http" || !loopbackHost(g.Hostname()) || !loopbackPortOK(g) {
 		return false
 	}
 	// No fragment of any spelling (RFC 6749 3.1.2), and no bare "?": the

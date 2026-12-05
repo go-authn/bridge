@@ -21,6 +21,25 @@ func TestConfigRedirectScheme(t *testing.T) {
 		"https:a.example/cb":          false,
 		"COM.example.app:/cb":         false,
 		"myapp:/cb":                   false,
+		// Item 2: a period is not yet a reverse domain name (RFC 8252 7.1, 8.4).
+		"a.:x":                false,
+		"a..b:x":              false,
+		"a.b.:/cb":            false,
+		"com.-x.app:/cb":      false,
+		"com.x-.app:/cb":      false,
+		"com.example+x.a:/cb": false,
+		"a.b:x":               true,
+		"com.example-1.app:/": true,
+		// Item 1: a web redirect names a host and no user.
+		"https:///cb":                             false,
+		"https://:8443/cb":                        false,
+		"https://@app.example.org/cb":             false,
+		"https://u@app.example.org/cb":            false,
+		"https://u:p@app.example.org/cb":          false,
+		"https://app.example.org@evil.example/cb": false,
+		"http://u@127.0.0.1:8080/cb":              false,
+		"http:///cb":                              false,
+		"com.example.app://u@h/cb":                false,
 	} {
 		u, err := url.Parse(raw)
 		if err != nil {

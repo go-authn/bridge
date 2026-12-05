@@ -143,6 +143,12 @@ func TestConfigRefusals(t *testing.T) {
 		"an upper-case private": {add(`client "x" { redirect_uris = ["COM.example.app:/cb"] }`), "lower case"},
 		"an upper-case scheme":  {add(`client "x" { redirect_uris = ["HTTPS://a.example/cb"] }`), "lower case"},
 		"a scheme without //":   {add(`client "x" { redirect_uris = ["https:a.example/cb"] }`), "lower case"},
+		"an empty host":         {add(`client "x" { redirect_uris = ["https:///cb"] }`), "names a host"},
+		"a port and no host":    {add(`client "x" { redirect_uris = ["https://:8443/cb"] }`), "names a host"},
+		"user information":      {add(`client "x" { redirect_uris = ["https://a.example@evil.example/cb"] }`), "user information"},
+		"an empty user":         {add(`client "x" { redirect_uris = ["https://@a.example/cb"] }`), "user information"},
+		"a trailing dot scheme": {add(`client "x" { redirect_uris = ["a.:x"] }`), "reverse domain"},
+		"an empty label":        {add(`client "x" { redirect_uris = ["a..b:x"] }`), "reverse domain"},
 		"a relative redirect":   {add(`client "x" { redirect_uris = ["/cb"] }`), "absolute"},
 		"a fragment":            {add(`client "x" { redirect_uris = ["https://a.example/cb#f"] }`), "fragment"},
 		"a refresh lifetime": {add(`client "x" {
