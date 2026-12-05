@@ -30,7 +30,7 @@ consensus voter (etcd first, then Raft embedded in the weft operator, §5.4),
 one PostgreSQL node and stateless bridge nodes; every commit is
 acknowledged by `ANY 1` of the two other sites. Losing any one site, a
 plateau-wide event included, fails over automatically with RPO 0 (user
-requirement) once weft-ha-postgresql v0.6.0 lands (§5.3); losing two sites
+requirement) with weft-ha-postgresql v0.6.1, delivered (§5.3); losing two sites
 stops writes until an operator acts.
 See §5.1 for the topology, §5.2 for the latency it costs, §9 for the PR plan.
 
@@ -197,8 +197,8 @@ PostgreSQL + operator, no etcd.
 - **Losing any one site — including a plateau-wide event — is an automatic
   failover with RPO 0**: the two survivors hold the consensus quorum, and at least
   one of them holds every committed write — **provided weft promotes the
-  survivor that holds them**, which v0.5.0 does not guarantee and v0.6.0
-  (pending) will (§5.3).
+  survivor that holds them**, which v0.5.0 does not guarantee and v0.6.1
+  does (§5.3).
 - Losing two sites at once: no quorum, and the survivor cannot read the
   other sync members' LSNs, so nothing is promoted and writes stop — by
   design, for RPO 0 (§5.3); recovery is manual.
@@ -274,7 +274,8 @@ The difference is the per-commit price; multiply by the counts above.
 
 ### 5.3 Does weft-ha-postgresql promote the standby with the newest data?
 
-Read at tag v0.5.0 (`d0224dc`), through the GitHub contents API.
+The defect list below was read at tag v0.5.0 (`d0224dc`), through the GitHub
+contents API; the v0.6.1 delivery follows it.
 
 What it does:
 - On a leaderless tick, a replica campaigns only if `isMostAdvanced`
@@ -319,30 +320,72 @@ What it does not do:
    `synchronous_mode_strict` does.
 
 The openweft session (owner of weft-ha-postgresql) confirmed the four
-defects above (2026-12-04) and added these (its reading, not re-verified
-here):
+defects above (2026-12-04) and added two (its reading): `Members()` is
+lease-bound, so a DOWN peer vanishes from the list instead of showing as LSN
+0; the dead old primary was never fenced; member names were joined unquoted.
 
-- Item 3 is worse than written: `Members()` is lease-bound, so a DOWN peer
-  does not show as LSN 0, it **vanishes** from the list. A dead standby that
-  held the last commits is not even a candidate.
-5. **The dead old primary is never fenced**: fencing covers only LIVE
-   members, so the old leader whose lease expired is skipped.
-6. Member names are joined into `synchronous_standby_names` unquoted; they
-   will be quoted.
+#### What v0.6.1 delivers (all defects above are closed)
 
-Its fix, modelled on Patroni's `/sync` key (Patroni `docs/replication_modes.rst`):
-- a durable, non-lease DCS key `{leader, sync members, pending}`;
-- only a member of that key may promote, and only after it has read the LSN
-  of every other key member — a down key member blocks failover — and is the
-  most advanced;
-- the old leader is fenced;
-- an empty sync set means strict `ANY 1`: commits block instead of going
-  asynchronous;
-- asynchronous fallback only by an explicit `AllowAsyncFallback`, logged at
-  ERROR.
+The fix was modelled on Patroni's `/sync` key (Patroni
+`docs/replication_modes.rst`) and landed as the RPO-0 series, each PR merged
+after two opus reviews. **This design requires v0.6.1**
+(`fcd1c478281f8c99ff17e910289f2816e0252674`), not v0.6.0
+(`6454b6bc0dbf1a1c24f2b6bb0fa64b9baf6c6035`): v0.6.0's default etcd session
+TTL of 15 s fails the agent's own start-up check (TTL must be strictly more
+than 3 x the 5 s reconcile interval), so an agent started with default
+timing flags refuses to start.
 
-It lands as two PRs, then **v0.6.0 (pending; PR numbers not known yet)**.
-This design requires v0.6.0: v0.5.0 cannot promise RPO 0 across a site loss.
+| PR | Merge SHA | What it delivers |
+| --- | --- | --- |
+| #13 | `dc73a45` | flush LSN instead of replay LSN; strict (blocking) placeholder; quoted member names |
+| #14 | `9db57b2` | durable sync key K in the DCS (non-lease): leader, members, pending shrink |
+| #16 | `0efcbd8` | a shrink waits until `pg_stat_replication` shows the removed standby `async` |
+| #17 | `f270902` | the leader enforces server-wide `synchronous_commit = on` (`remote_apply` accepted) with `ALTER SYSTEM`; per-role or per-database overrides are logged at ERROR and exported as the gauge `weft_ha_postgresql_sync_commit_overrides`, not refused |
+| #18 | `6454b6b` | the old leader is fenced first and alone; fresh LSN announcements are then required from every member of K; comparison on (timeline, LSN); K admits only members streaming from this primary; timeline 0 is refused |
+| #19 | `fcd1c47` | etcd session TTL default 20 s (was 15 s) |
+
+The rule, as the operator applies it:
+
+- The operator writes only `ANY 1 (...)` over the members of K.
+- Promotion requires hearing from **every** member of K and takes the highest
+  (timeline, LSN); a down member of K blocks failover. Same-datacenter
+  standbys are never candidates.
+- The shrink takes 3 ticks. A member leaves K only once a remaining member
+  has announced an LSN >= L, where L is the primary's LSN recorded after the
+  new standby list is in force. A primary change voids a pending shrink.
+- An empty set is strict (commits block); asynchronous fallback exists only
+  by the explicit opt-in `--allow-async-fallback`.
+- Failover floor: with the 20 s default TTL, automatic failover cannot start
+  sooner than **20 s** after the leader's last renewal (it was 15 s with the
+  v0.6.0 default). This feeds the RTO question of §8.
+
+#### The RPO-0 contract and its limit (user decision, 2026-12-05, H9 option a)
+
+**RPO 0 covers commits made at `synchronous_commit` = `on` or
+`remote_apply`.** PostgreSQL documents why nothing stronger is possible
+(§19.5.1: the parameter "can be changed at any time; the behavior for any one
+transaction is determined by the setting in effect when it commits"; §26.2.8:
+it "can be set by individual users ... dynamically by applications"). No
+server setting can stop a session from lowering it for its own transaction
+(`SET LOCAL synchronous_commit TO OFF`), so weft logs and counts role or
+database overrides (#17) but cannot refuse a session-level one. weft's check
+reads `pg_file_settings`, not its own session, and is a policy check: it does
+not prove that a given commit waited.
+
+Consequences for the bridge (plan item 13):
+- the bridge must **never lower** `synchronous_commit`, per session or per
+  transaction;
+- on every new connection it checks `SHOW synchronous_commit` is `on` or
+  `remote_apply`, and refuses the connection otherwise;
+- whether the bridge will be PostgreSQL's **only** client is undecided (§8):
+  any other client that lowers the setting for its own commits is outside the
+  RPO-0 contract.
+
+Other stated limit (weft README): a backend cancelled while it waits for a
+standby can leave its unreplicated commit visible locally.
+
+Still pending: the embedded-Raft phase (§5.4, item 11; weft PR #15) got a
+DEFECT review and is being revised.
 
 Consequence, by design: **losing two sites blocks automatic failover**. The
 one survivor cannot read the LSN of the two other key members, so it must
@@ -352,7 +395,7 @@ already imposes; recovery from a two-site loss is manual.
 
 ### 5.4 Consensus store: embedded Raft instead of etcd (user decision)
 
-User decision (2026-12-04 19:21): after weft-ha-postgresql v0.6.0, replace
+User decision (2026-12-04 19:21): after weft-ha-postgresql v0.6.1, replace
 etcd with Raft **embedded in the weft operator**, behind its `internal/dcs`
 interface.
 - Library: `go.etcd.io/raft`, or `go-raftkit/raftkit` once its state has
@@ -466,7 +509,7 @@ a separate operator? Every statement below cites a page that was opened
 | Fencing through an infrastructure API | BiHA delegates it to a callback [B2 §27.3.12]; pg_replica fences by term and self-demotion only [R2]; pgraft: none found in the source read [P5]. Inference: an infrastructure credential would then live in the PostgreSQL server's address space. | weft fences through an API today (`VMFencer`, §A) with the credential in the operator. |
 | Go code reuse | Workable: a C shim plus a c-shared Go library `dlopen`ed in the worker after the fork [F1], done by pgraft [P5]. Cost: a C/cgo boundary to own, and Go's runtime in a process that shares PostgreSQL's shared memory; no maintained framework found [F2]. | Native: weft is Go; `go.etcd.io/raft` or raftkit links directly. |
 | Memory safety | A worker has "unrestricted access to data" [G1]; a crash reinitialises the whole server [G1, G2] (inference: a Raft or cgo bug becomes a database outage). pg_replica itself lists a glibc mismatch causing "silent corruption" among its gotchas [R3]. | A crash of the operator does not touch PostgreSQL's memory (inference: separate process). |
-| RPO 0 | Achievable: BiHA quorum `ANY` [B2 §27.3.10], pg_replica quorum-sync [R2]. Not a differentiator. | Achievable once weft v0.6.0 lands (§5.3). Not a differentiator. |
+| RPO 0 | Achievable: BiHA quorum `ANY` [B2 §27.3.10], pg_replica quorum-sync [R2]. Not a differentiator. | Achievable with weft v0.6.1, delivered (§5.3), within the contract of §5.3. Not a differentiator. |
 
 **Verdict: the out-of-process Go operator with embedded Raft is kept**, on
 two documented grounds: the background worker's lifetime is the
@@ -714,7 +757,7 @@ Answered by the user (2026-12-04):
    registry's own rules are still to be confirmed by an operator.
 6. turnd, Forgejo, ccdps: §7.
 7. DNS available (baseline); anycast maybe (optional improvement).
-8. Topology per site (decision, 19:21): after weft-ha-postgresql v0.6.0,
+8. Topology per site (decision, 19:21): after weft-ha-postgresql v0.6.1,
    PostgreSQL + the weft operator with embedded Raft, no etcd; etcd stays
    until the embedded backend passes the same partition tests (§5.4).
 9. A two-site loss stops automatic failover by design (RPO 0), as the
@@ -725,6 +768,10 @@ Still open:
 - The measured RTTs of the three pairs (§5.2); Gennevilliers–Lognes has no
   estimate at all.
 - RTO target (how long a site loss may interrupt logins).
+- **Is the bridge PostgreSQL's only client?** If other clients (Forgejo's
+  local PostgreSQL is a separate instance, §7) connect to the HA cluster, any
+  of them can lower `synchronous_commit` for its own commits, outside the
+  RPO-0 contract (§5.3). Undecided by the user.
 - Production config (`/etc/authn-bridge*`, `/var/lib/authn-bridge`) was not
   readable by the read-only account, so which features are enabled there
   (`client_registration`, certificates, local accounts) is unverified.
@@ -757,17 +804,15 @@ test (drop its `HA_DESIGN_EXPECT_FAIL` gate) and stays correct on SQLite.
    across nodes through the DB; refuse to serve on mismatch.
 8. **Throttles**: DB-backed counters, or N× documented and accepted.
 9. **Docs**: `docs/install.md` HA section, README, landing page and docs site.
-10. **weft-ha-postgresql: promote only the most advanced sync standby**
-    (openweft, its own repository and session; §5.3): two PRs, then
-    **v0.6.0 (pending; PR numbers not known yet)** — a durable non-lease
-    `/sync`-style key `{leader, sync members, pending}`; only a key member
-    promotes, after reading every other key member's LSN and being the most
-    advanced; the old leader fenced; empty set = strict `ANY 1`; async only
-    by explicit `AllowAsyncFallback` (ERROR log); quoted member names;
-    receive/flush rather than replay positions; chaos test (kill a site,
-    partition a site, slow a standby's replay, lose two sites) asserting no
-    acknowledged commit is lost and no promotion after a two-site loss.
-11. **weft-ha-postgresql: embedded Raft DCS** (openweft, after v0.6.0;
+10. **DONE (weft-ha-postgresql v0.6.1, `fcd1c47`): promote only the most
+    advanced sync standby** (openweft; §5.3): PRs #13 #14 #16 #17 #18 #19.
+    Durable sync key, flush LSN, (timeline, LSN) comparison, old leader
+    fenced first, strict empty set, server-wide `synchronous_commit`
+    enforcement, TTL 20 s. The chaos test (kill a site, partition a site,
+    slow a standby's replay, lose two sites) is not part of this claim: not
+    verified here.
+11. **weft-ha-postgresql: embedded Raft DCS** (openweft, after v0.6.1; pending:
+    weft PR #15 got a DEFECT review and is being revised;
     §5.4): a Raft backend inside the operator behind `internal/dcs`
     (`go.etcd.io/raft`, or `go-raftkit/raftkit` after its state is
     assessed); the same partition tests as the etcd backend; etcd stays an
@@ -777,6 +822,16 @@ test (drop its `HA_DESIGN_EXPECT_FAIL` gate) and stays correct on SQLite.
     site until item 11 passes its partition tests; DNS records with
     health-driven withdrawal, RTT and commit-latency measurement of §5.2
     before go-live; then turnd per site and Forgejo active/passive (§7).
+13. **RPO-0 contract on the bridge side** (go-authn/bridge, depends on item
+    1): (a) on every PostgreSQL connection, `SHOW synchronous_commit` must be
+    `on` or `remote_apply`, else the connection is refused; (b) a test
+    asserting the bridge never lowers `synchronous_commit` (no `SET`, `SET
+    LOCAL` or `set_config` of it anywhere in the driver); (c) `endedSIDs` (the
+    sessions ended by RP-Initiated Logout, per-process memory since #151,
+    merged as `d7bba80` in v0.48.0) moves to shared state in PostgreSQL, so
+    a logout on one site is enforced on all of them (finding of the security
+    review of #151); the multi-site test logs out on node A and expects node
+    B to refuse the session.
 
 ## 10. Bibliography (opened)
 
@@ -796,6 +851,13 @@ test (drop its `HA_DESIGN_EXPECT_FAIL` gate) and stays correct on SQLite.
 - openweft/weft-ha-postgresql README at v0.5.0; source at v0.5.0:
   `internal/reconcile/reconcile.go`, `internal/reconcile/most_advanced_test.go`,
   `internal/postgres/postgres.go`.
+- openweft/weft-ha-postgresql at v0.6.1 (`fcd1c47`): README and CHANGELOG
+  (read through raw.githubusercontent.com; note that the CHANGELOG as read
+  lists the TTL change under "Unreleased" and has no v0.6.1 heading). The
+  docs page of that tag was not opened.
+- PostgreSQL 17 documentation, §19.5.1 (`synchronous_commit`: values,
+  per-transaction behaviour) and §26.2.8 (`ANY`/`FIRST`, per-user and
+  per-transaction durability levels), re-read 2026-12-05.
 - mholt/caddy-l4 pull request #423 and `compare/v0.1.3...f1465b9`.
 - DataDog/pg-proxy README.
 
