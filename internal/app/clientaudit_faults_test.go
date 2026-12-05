@@ -46,6 +46,41 @@ func TestAnAuditStoreThatCannotBeReadSaysSoEverywhere(t *testing.T) {
 	}
 }
 
+// poison makes the read of one kind fail while writes and the other kinds go
+// on working: an expired row of that kind, and a trigger that refuses its
+// deletion, which every read of the kind begins with.
+func (e *gateEnv) poison(kind string) {
+	e.t.Helper()
+	db := e.reg.p.b.db
+	for _, q := range []string{
+		`INSERT INTO bridge_state (kind, k, v, expires) VALUES ('` + kind + `', 'poison', 'x', 1)`,
+		`CREATE TRIGGER poison BEFORE DELETE ON bridge_state WHEN OLD.kind = '` + kind + `' BEGIN SELECT RAISE(ABORT, 'poison'); END`,
+	} {
+		if _, err := db.Exec(q); err != nil {
+			e.t.Fatal(err)
+		}
+	}
+}
+
+func TestAnUnreadableChainIsNeitherExtendedNorCounted(t *testing.T) {
+	e := newGateEnv(t)
+	e.poison(clientAuditKind)
+	if err := e.reg.audit.append(&auditRow{Admin: "alice"}); err == nil {
+		t.Error("append went on over a chain it could not read")
+	}
+	if _, _, err := e.reg.audit.unseen("alice"); err == nil {
+		t.Error("unseen went on over a chain it could not read")
+	}
+}
+
+func TestAnUnreadableSeenMarkIsNotReadAsNothingSeen(t *testing.T) {
+	e := newGateEnv(t)
+	e.poison(clientAuditSeenKind)
+	if _, _, err := e.reg.audit.unseen("alice"); err == nil {
+		t.Error("unseen read an unreadable mark as zero")
+	}
+}
+
 func TestAnAuditRowThatCannotBeSignedOrAMarkThatCannotBeEncodedIsRefused(t *testing.T) {
 	e := newGateEnv(t)
 	old := marshalRow
