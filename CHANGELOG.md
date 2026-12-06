@@ -5,6 +5,19 @@ v0.23.6 are described in their [GitHub releases](https://github.com/go-authn/bri
 
 ## Unreleased
 
+- Security (breaking, MINOR): a `private_key_jwt` client assertion is accepted
+  only when `aud` is the issuer identifier as its sole value (a string, or an
+  array of one). It was accepted when `aud` merely CONTAINED the token endpoint
+  or the issuer, so a client that also used a hostile authorization server could
+  sign `aud = [hostile AS, bridge]` and the hostile server could replay the
+  assertion to `/token` within its lifetime. draft-ietf-oauth-rfc7523bis 4: the
+  server MUST reject a JWT that does not hold its issuer as its sole audience,
+  and the token endpoint URL MUST NOT be an audience (the class of
+  CVE-2025-27370 and CVE-2025-27371). Migration: a client that sent
+  `aud = <issuer>/token` must send `aud = <issuer>` (the `issuer` of
+  `/.well-known/openid-configuration`, compared as written); a client that sent a
+  list must send one value.
+
 - Security (breaking, MINOR): four gaps left by the redirect-scheme rule below.
   (1) The configuration file refuses an `https` or `http` redirect URI with an
   empty host (`https:///cb`) and any redirect URI with user information

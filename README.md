@@ -1746,8 +1746,9 @@ client "winpc-17" {
   cannot be authenticated with an empty secret.
 - The assertion (`client_assertion_type =
   urn:ietf:params:oauth:client-assertion-type:jwt-bearer`) has `iss` = `sub` =
-  the client ID, `aud` = the token endpoint (`<issuer>/token`) or the issuer,
-  `exp` at most five minutes ahead (a minute of clock skew is allowed, and
+  the client ID, `aud` = the issuer **alone** (a string, or an array of one;
+  draft-ietf-oauth-rfc7523bis 4: the token endpoint URL is refused, and so is
+  any list that holds other values beside the issuer), `exp` at most five minutes ahead (a minute of clock skew is allowed, and
   `exp - iat` is bounded too), and a `jti`. A `jti` is accepted once, until the
   assertion would have expired; the cache holds 20000 and a full one refuses
   rather than forgets. `alg: none`, HMAC and every algorithm other than the
