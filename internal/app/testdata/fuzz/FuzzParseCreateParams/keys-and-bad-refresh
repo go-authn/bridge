@@ -1,0 +1,8 @@
+go test fuzz v1
+string("x")
+string("private_key_jwt")
+string("https://a/b\n\n  https://c/d")
+string("openid,profile")
+string("local federated")
+string("{\"keys\":[]}")
+string("-1s")
