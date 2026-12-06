@@ -366,8 +366,9 @@ weft PR #21; the tag and the merge commit were both read on 2026-12-06)
 delivers the weft side of go-supervise/supervisor's requirement D-W1, except
 W1b case 2 and W1e (lineage tokens), which are planned for v0.8.0. See
 go-supervise/supervisor#10, §12, which also lists the limits of what v0.7.0
-covers: two cases are tested only on crafted files, and some refusal mutants
-are caught only by a panic. Among these checks are the `pg_control` and
+covers: two cases are tested only on crafted files, and all 12 refusal
+mutants are caught by a panic, never by an assertion (corrected v0.7.0
+release notes, release 470856158, read on 2026-12-06). Among these checks are the `pg_control` and
 WAL-geometry checks. The supervisor design of go-supervise/supervisor#10
 depends on them. §5.6 above still leaves the choice of the site supervisor
 open. The RPO-0 rule above rests on v0.6.1; it was not re-checked against
