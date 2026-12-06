@@ -5,6 +5,18 @@ v0.23.6 are described in their [GitHub releases](https://github.com/go-authn/bri
 
 ## Unreleased
 
+- Client registration, step 6d: second-administrator approval of stored
+  clients. A create or enable outside the ceiling becomes pending (403 when the
+  bridge has a single administrator); another administrator approves or rejects
+  it through the per-action WebAuthn gate; self-approval is refused; a request
+  left 7 days is ended by a sweep; a pending client is never served. Audit rows
+  for request, approve, reject and expire; pages in seven languages. Where the
+  design is silent the stricter option was taken: reject also needs a different
+  administrator; an expired request that once served is disabled, not deleted;
+  a pending client cannot be rotated and an enable into pending skips rotation;
+  expiry counts from the last update; "different credential" is checked against
+  the creation credential only, otherwise a different account is required.
+
 - Client registration, step 6c: the portal can create, rotate, disable, enable
   and delete a stored client (`/account/clients/new`, and forms on
   `/account/clients/<id>`), each through the per-action WebAuthn gate, the audit,

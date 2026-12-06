@@ -616,15 +616,17 @@ page's CSRF token.
   `client_secret_post`, `private_key_jwt` or `none`), redirect URIs (https only,
   canonical, one per line), scopes, the kinds of account and, for
   `private_key_jwt`, the public keys. A request to create a client outside the
-  `client_registration` ceiling (redirect hosts, scopes, accounts) is **refused**
-  (403); nothing is made pending, since second-administrator approval is not built
-  yet. A name that a configured client or a reserved name already uses is refused.
+  `client_registration` ceiling (redirect hosts, scopes, accounts) becomes
+  **pending** when the bridge has two or more administrators (the answer says
+  so); with a single administrator it is **refused** (403). A pending client is
+  never usable at `/authorize` or `/token`. A name that a configured client or a reserved name already uses is refused.
 - **rotate**: a new secret for a client that has one, with an overlap of 0, 1 hour,
   24 hours or 7 days (the old secret answers until then). With "revoke" the
   overlap is 0 and the client's refresh families, tokens, codes and device grants
   end.
 - **disable** and **delete** end the client's refresh families, tokens, codes and
-  device grants. **enable** refuses a client that is now outside the ceiling, and
+  device grants. **enable** of a client that is now outside the ceiling makes it
+  pending (403 for a single administrator) and skips any rotation; otherwise it
   offers a rotation (RFC 6749 section 2.3.1 asks the client to keep its secret
   private; a secret that was kept while the client was off is the one to renew).
 
@@ -632,8 +634,14 @@ A secret is shown once, in the answer to the last step, from the page and into
 the page's text only; it is in no log, audit record, notice or URL. Every action
 is audited (hash chain), mailed to the other administrators, counted in the 20 an
 hour, and written only if the client is the one that was shown (a client changed
-meanwhile gives 409). A refused action changes nothing. Editing a client and the
-second administrator's approval of one outside the ceiling are not offered yet.
+meanwhile gives 409). A refused action changes nothing. Editing a client is not offered yet.
+
+- **approve** and **reject** (on the page of a pending client): only an
+  administrator other than the requester, through their own WebAuthn gate; the
+  requester gets 403 for both. A request nobody ends within 7 days is ended by
+  a sweep (audit actor `(sweep)`, counter `bridge_client_requests_expired_total`):
+  a request created pending is deleted, one that once served is disabled. Request,
+  approve, reject and expire are audited.
 
 ### First use of a portal client
 
