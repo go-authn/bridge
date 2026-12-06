@@ -371,7 +371,10 @@ mutants are killed, but no test is guaranteed to catch any of them by an
 assertion. In the measured test orders they are caught by a panic, with one
 exception: walscan.go:590 under `-shuffle 42` (corrected v0.7.0 release
 notes, release 470856158, and the weft PR #24 review at `88271a5`, both read
-on 2026-12-06). Among these checks are the `pg_control` and
+on 2026-12-06). A third limit costs liveness only: a packager-suffixed
+`pg_controldata --version` and a first read of `pg_control` torn in its
+version field refuse the member instead of retrying. A bad CRC is still
+retried. Among these checks are the `pg_control` and
 WAL-geometry checks. The supervisor design of go-supervise/supervisor#10
 depends on them. §5.6 above still leaves the choice of the site supervisor
 open. The RPO-0 rule above rests on v0.6.1; it was not re-checked against
