@@ -365,10 +365,14 @@ v0.7.0 (`7746596bd0b22df768f85e005a509d19f74150d1`, the merge commit of
 weft PR #21; the tag and the merge commit were both read on 2026-12-06)
 delivers the weft side of go-supervise/supervisor's requirement D-W1, except
 W1b case 2 and W1e (lineage tokens), which are planned for v0.8.0. See
-go-supervise/supervisor#10, §12. These are the `pg_control` and WAL-geometry
-checks that the per-site supervisor of §5.6 relies on. The RPO-0 rule above
-rests on v0.6.1; it was not re-checked against v0.7.0. A deployment that
-uses go-supervise as the site supervisor needs at least v0.7.0.
+go-supervise/supervisor#10, §12, which also lists the limits of what v0.7.0
+covers: two cases are tested only on crafted files, and some refusal mutants
+are caught only by a panic. Among these checks are the `pg_control` and
+WAL-geometry checks. The supervisor design of go-supervise/supervisor#10
+depends on them. §5.6 above still leaves the choice of the site supervisor
+open. The RPO-0 rule above rests on v0.6.1; it was not re-checked against
+v0.7.0. A deployment that uses go-supervise as the site supervisor needs at
+least v0.7.0, which is a necessary condition, not a sufficient one.
 
 #### The RPO-0 contract and its limit (user decision, 2026-12-05, H9 option a)
 
