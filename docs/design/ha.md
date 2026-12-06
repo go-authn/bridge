@@ -367,8 +367,11 @@ delivers the weft side of go-supervise/supervisor's requirement D-W1, except
 W1b case 2 and W1e (lineage tokens), which are planned for v0.8.0. See
 go-supervise/supervisor#10, §12, which also lists the limits of what v0.7.0
 covers: two cases are tested only on crafted files, and all 12 refusal
-mutants are caught by a panic, never by an assertion (corrected v0.7.0
-release notes, release 470856158, read on 2026-12-06). Among these checks are the `pg_control` and
+mutants are killed, but no test is guaranteed to catch any of them by an
+assertion. In the measured test orders they are caught by a panic, with one
+exception: walscan.go:590 under `-shuffle 42` (corrected v0.7.0 release
+notes, release 470856158, and the weft PR #24 review at `88271a5`, both read
+on 2026-12-06). Among these checks are the `pg_control` and
 WAL-geometry checks. The supervisor design of go-supervise/supervisor#10
 depends on them. §5.6 above still leaves the choice of the site supervisor
 open. The RPO-0 rule above rests on v0.6.1; it was not re-checked against
