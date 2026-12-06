@@ -5,12 +5,19 @@ v0.23.6 are described in their [GitHub releases](https://github.com/go-authn/bri
 
 ## Unreleased
 
+- `/device_authorization` refuses a parameter sent more than once
+  (`invalid_request`, RFC 6749 3.2), before it looks at the client, as `/token`
+  does. A `private_key_jwt` assertion whose `aud` is missing or empty is now
+  logged as such, not as `aud []`, and a null `aud` as claims that do not
+  decode. The citation for the sole-audience rule
+  is RFC 10070, the published form of the draft.
+
 - Security (breaking, MINOR): a `private_key_jwt` client assertion is accepted
   only when `aud` is the issuer identifier as its sole value (a string, or an
   array of one). It was accepted when `aud` merely CONTAINED the token endpoint
   or the issuer, so a client that also used a hostile authorization server could
   sign `aud = [hostile AS, bridge]` and the hostile server could replay the
-  assertion to `/token` within its lifetime. draft-ietf-oauth-rfc7523bis 4: the
+  assertion to `/token` within its lifetime. RFC 10070 4: the
   server MUST reject a JWT that does not hold its issuer as its sole audience,
   and the token endpoint URL MUST NOT be an audience (the class of
   CVE-2025-27370 and CVE-2025-27371). Migration: a client that sent

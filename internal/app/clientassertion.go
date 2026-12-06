@@ -136,7 +136,8 @@ func (s *server) authenticateAssertion(r *http.Request) (*clientBlock, bool) {
 	// nothing read here is believed until the signature holds.
 	var peek jwt.Claims
 	if err := tok.UnsafeClaimsWithoutVerification(&peek); err != nil {
-		return fail("%v", err)
+		// An "aud": null lands here: go-jose reads only a string or an array.
+		return fail("the claims do not decode (a null or non-string aud among the causes): %v", err)
 	}
 	client, ok := s.clientByID(peek.Subject)
 	if !ok || client.keys == nil {
@@ -169,12 +170,17 @@ func (s *server) authenticateAssertion(r *http.Request) (*clientBlock, bool) {
 	if claims.Issuer != client.ID || claims.Subject != client.ID {
 		return fail("iss and sub must both be the client ID")
 	}
-	// draft-ietf-oauth-rfc7523bis §4: the issuer identifier is the SOLE audience
+	// A missing or empty aud decodes to an empty list: say so, rather than
+	// print "[]" as if a value had been read.
+	if len(claims.Audience) == 0 {
+		return fail("aud is missing or empty; it must be the issuer %q alone (RFC 10070 4)", s.cfg.Issuer)
+	}
+	// RFC 10070 §4: the issuer identifier is the SOLE audience
 	// value, and the token endpoint URL must not be one (a list that holds the
 	// issuer among others lets a hostile server replay what a client signed
 	// for it; CVE-2025-27370, CVE-2025-27371).
 	if len(claims.Audience) != 1 || claims.Audience[0] != s.cfg.Issuer {
-		return fail("aud %v must be the issuer %q alone (draft-ietf-oauth-rfc7523bis 4: the token endpoint is not an audience, and no other value may accompany the issuer)", []string(claims.Audience), s.cfg.Issuer)
+		return fail("aud %v must be the issuer %q alone (RFC 10070 4:the token endpoint is not an audience, and no other value may accompany the issuer)", []string(claims.Audience), s.cfg.Issuer)
 	}
 	if claims.Expiry == nil {
 		return fail("no exp")
