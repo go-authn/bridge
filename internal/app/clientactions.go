@@ -1,0 +1,383 @@
+// SPDX-License-Identifier: BSD-3-Clause
+
+package app
+
+import (
+	"errors"
+	"fmt"
+	"net/http"
+	"slices"
+	"strings"
+	"time"
+	"unicode/utf8"
+)
+
+// The actions of the client portal (design 6.1, 6.6): create, rotate, disable,
+// enable and delete. Each is a clientActionSpec that the per-action gate
+// (clientgate.go) runs ONCE, after a WebAuthn assertion over the digest of
+// exactly these parameters. The gate has already refused a stranger, counted the
+// change against the hourly limit and checked that the client is still the row
+// the administrator saw (ClientFP); what is left here is the action itself, and
+// each one writes through changeIf with that same fingerprint, so that the check
+// and the write are one step under the registry's lock.
+//
+// Edit is not here: design 6.1 has no edit route. Approve is not here either:
+// a client outside the ceiling is refused at its creation instead of being made
+// pending (see the CHANGELOG).
+
+// createParams are the parameters of "create" and their longest values, in bytes.
+// The gate refuses any other name and any longer value before an assertion is
+// asked for.
+var createParams = map[string]int{
+	"name":             maxClientNameBytes,
+	"auth":             32,
+	"redirect_uris":    maxRedirectURIs * (maxRedirectURILen + 2),
+	"scopes":           512,
+	"accounts":         64,
+	"jwks":             maxClientJWKSLen,
+	"refresh_lifetime": 16,
+}
+
+// rotateOverlaps are the overlaps design 6.6 allows, by the value the form posts.
+var rotateOverlaps = map[string]time.Duration{
+	"0":   0,
+	"1h":  time.Hour,
+	"24h": 24 * time.Hour,
+	"7d":  7 * 24 * time.Hour,
+}
+
+// defaultClientActions is the actions the portal offers.
+func defaultClientActions() map[string]*clientActionSpec {
+	return map[string]*clientActionSpec{
+		"create":  {Params: createParams, Run: runCreateClient},
+		"rotate":  {Client: true, Params: map[string]int{"overlap": 8, "revoke": 2}, Run: runRotateClient},
+		"disable": {Client: true, Run: runDisableClient},
+		"enable":  {Client: true, Params: map[string]int{"rotate": 2}, Run: runEnableClient},
+		"delete":  {Client: true, Run: runDeleteClient},
+	}
+}
+
+// parseCreateParams reads the parameters of "create" into what the registry
+// takes. It decides nothing about the ceiling, the name or the redirect URIs;
+// those are checked by the callers that know the configuration. Every value is
+// bounded already by the gate, and again here, since the fuzz target calls this
+// on its own.
+func parseCreateParams(p map[string]string) (newClientIn, error) {
+	var in newClientIn
+	for k, max := range createParams {
+		if len(p[k]) > max || !utf8.ValidString(p[k]) || strings.ContainsRune(p[k], 0) {
+			return in, fmt.Errorf("%s: too long, or not text", k)
+		}
+	}
+	for k := range p {
+		if _, ok := createParams[k]; !ok {
+			return in, fmt.Errorf("%s: not a parameter of create", k)
+		}
+	}
+	in.Name = p["name"]
+	if in.Name == "" {
+		return in, errors.New("name: required")
+	}
+	// No default: the form always sends one, and a request that omits it is not
+	// the form's.
+	in.Auth = p["auth"]
+	if !slices.Contains(storedAuths, in.Auth) {
+		return in, errors.New("auth: client_secret_basic, client_secret_post, private_key_jwt or none")
+	}
+	for _, line := range strings.Split(p["redirect_uris"], "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		if len(in.RedirectURIs) >= maxRedirectURIs {
+			return in, fmt.Errorf("redirect_uris: at most %d", maxRedirectURIs)
+		}
+		in.RedirectURIs = append(in.RedirectURIs, line)
+	}
+	if len(in.RedirectURIs) == 0 {
+		return in, errors.New("redirect_uris: at least one")
+	}
+	in.Scopes = strings.Fields(strings.ReplaceAll(p["scopes"], ",", " "))
+	if len(in.Scopes) == 0 {
+		in.Scopes = []string{"openid"}
+	}
+	in.Accounts = strings.Fields(strings.ReplaceAll(p["accounts"], ",", " "))
+	if len(in.Accounts) == 0 {
+		return in, errors.New("accounts: local, federated or both")
+	}
+	switch {
+	case in.Auth == "private_key_jwt" && p["jwks"] == "":
+		return in, errors.New("jwks: private_key_jwt needs the public keys")
+	case in.Auth != "private_key_jwt" && p["jwks"] != "":
+		return in, errors.New("jwks: only private_key_jwt takes keys")
+	}
+	in.JWKS = []byte(p["jwks"])
+	if in.Auth != "private_key_jwt" {
+		in.JWKS = nil
+	}
+	if rl := p["refresh_lifetime"]; rl != "" {
+		d, err := time.ParseDuration(rl)
+		if err != nil || d <= 0 || d > maxStoredRefresh {
+			return in, errors.New("refresh_lifetime: a duration up to 720h")
+		}
+		in.RefreshLifetime = rl
+	}
+	return in, nil
+}
+
+// registryFailure maps a registry refusal to the status that says it.
+func registryFailure(err error) *actionError {
+	switch {
+	case errors.Is(err, errClientChanged):
+		return &actionError{http.StatusConflict, "the client changed since you started; look again"}
+	case errors.Is(err, errClientUnknown):
+		return &actionError{http.StatusNotFound, "no such client"}
+	case errors.Is(err, errRegistryReadOnly):
+		return &actionError{http.StatusServiceUnavailable, "this process does not hold the registry"}
+	}
+	return &actionError{http.StatusUnprocessableEntity, err.Error()}
+}
+
+// configuredClientNames are the display names of the clients in the file, which
+// no stored client may take (the stored ones are checked under the registry's
+// lock, by create).
+func (s *server) configuredClientNames() []string {
+	var out []string
+	for _, c := range s.cfg.Clients {
+		out = append(out, c.ID)
+		if c.Name != "" {
+			out = append(out, c.Name)
+		}
+	}
+	return out
+}
+
+func runCreateClient(s *server, in *gatedAction) (any, *actionError) {
+	r := s.clients
+	if r == nil || r.ceiling == nil {
+		return nil, &actionError{http.StatusServiceUnavailable, "client registration is not configured"}
+	}
+	c, err := parseCreateParams(in.Params)
+	if err != nil {
+		return nil, &actionError{http.StatusBadRequest, err.Error()}
+	}
+	reserved := append(slices.Clone(r.ceiling.ReservedNames), r.issuerHost)
+	if c.Name, err = checkClientName(c.Name, reserved, s.configuredClientNames()); err != nil {
+		return nil, &actionError{http.StatusUnprocessableEntity, err.Error()}
+	}
+	if err := checkScopeList(c.Scopes); err != nil {
+		return nil, &actionError{http.StatusUnprocessableEntity, "scopes: " + err.Error()}
+	}
+	for _, sc := range c.Scopes {
+		if !slices.Contains(registrableScopes, sc) {
+			return nil, &actionError{http.StatusUnprocessableEntity, fmt.Sprintf("scopes: %q cannot be registered from the web", sc)}
+		}
+	}
+	if err := (&clientBlock{Accounts: c.Accounts}).checkAccounts(true); err != nil {
+		return nil, &actionError{http.StatusUnprocessableEntity, err.Error()}
+	}
+	rs, err := checkRedirectURIs(c.RedirectURIs, r.issuerHost)
+	if err != nil {
+		return nil, &actionError{http.StatusUnprocessableEntity, err.Error()}
+	}
+	// Stricter than design 6.3: a client outside the ceiling is refused, not made
+	// pending, until the second-administrator approval is built.
+	if !r.ceiling.withinCeiling(rs, c.Scopes, c.Accounts) {
+		return nil, &actionError{http.StatusForbidden, "outside the ceiling of the configuration file (redirect hosts, scopes, accounts)"}
+	}
+	c.CreatedBy, c.Status, c.ApprovedBy = in.Admin, clientActive, in.Admin
+	row, secret, err := r.create(c)
+	if err != nil {
+		return nil, registryFailure(err)
+	}
+	in.Client = row.ID
+	out := map[string]string{"id": row.ID, "name": row.Name}
+	if secret != "" {
+		out["secret"] = secret
+	}
+	return out, nil
+}
+
+// rotate gives c a new secret. During the overlap the old one still answers; with
+// none it stops at once. The new secret is returned to be shown once.
+func (s *server) rotateSecret(c *storedClient, now time.Time, overlap time.Duration) (string, error) {
+	if c.Auth != "client_secret_basic" && c.Auth != "client_secret_post" {
+		return "", errors.New("only a client with a secret has one to rotate; replacing keys is not offered yet")
+	}
+	secret, err := newClientSecret()
+	if err != nil {
+		return "", err
+	}
+	if overlap > 0 {
+		c.SecretHashPrev, c.SecretPrevUntil = c.SecretHash, now.Add(overlap).Unix()
+	} else {
+		c.SecretHashPrev, c.SecretPrevUntil = "", 0
+	}
+	c.SecretAlg, c.SecretHash = secretAlgV1, hashClientSecret(s.clients.sk, c.ID, secret)
+	return secret, nil
+}
+
+func runRotateClient(s *server, in *gatedAction) (any, *actionError) {
+	overlap, ok := rotateOverlaps[cmp0(in.Params["overlap"], "0")]
+	if !ok {
+		return nil, &actionError{http.StatusBadRequest, "overlap: 0, 1h, 24h or 7d"}
+	}
+	revoke := false
+	switch in.Params["revoke"] {
+	case "", "0":
+	case "1":
+		// Rotate and revoke is for a suspected leak: no overlap, and the grants go.
+		revoke, overlap = true, 0
+	default:
+		return nil, &actionError{http.StatusBadRequest, "revoke: 0 or 1"}
+	}
+	var secret string
+	err := s.clients.changeIf(in.Client, in.Admin, in.ClientFP, func(c *storedClient, now time.Time) (err error) {
+		if c.Status != clientActive && c.Status != clientDisabled {
+			return errors.New("only an active or disabled client can be rotated")
+		}
+		secret, err = s.rotateSecret(c, now, overlap)
+		return err
+	})
+	if err != nil {
+		return nil, registryFailure(err)
+	}
+	out := map[string]any{"id": in.Client, "secret": secret, "overlap": cmp0(in.Params["overlap"], "0")}
+	if revoke {
+		out["overlap"] = "0"
+		out["revoked"] = s.revokeClient(in.Client).view()
+	}
+	return out, nil
+}
+
+func cmp0(v, def string) string {
+	if v == "" {
+		return def
+	}
+	return v
+}
+
+func runDisableClient(s *server, in *gatedAction) (any, *actionError) {
+	err := s.clients.changeIf(in.Client, in.Admin, in.ClientFP, func(c *storedClient, _ time.Time) error {
+		if c.Status != clientActive && c.Status != clientPending {
+			return errors.New("only an active or pending client can be disabled")
+		}
+		// The previous secret goes with it: it was kept for a rollover that is over.
+		c.Status, c.SecretHashPrev, c.SecretPrevUntil = clientDisabled, "", 0
+		return nil
+	})
+	if err != nil {
+		return nil, registryFailure(err)
+	}
+	return map[string]any{"id": in.Client, "status": clientDisabled, "revoked": s.revokeClient(in.Client).view()}, nil
+}
+
+func runEnableClient(s *server, in *gatedAction) (any, *actionError) {
+	rot := false
+	switch in.Params["rotate"] {
+	case "", "0":
+	case "1":
+		rot = true
+	default:
+		return nil, &actionError{http.StatusBadRequest, "rotate: 0 or 1"}
+	}
+	var secret string
+	err := s.clients.changeIf(in.Client, in.Admin, in.ClientFP, func(c *storedClient, now time.Time) (err error) {
+		if c.Status != clientDisabled {
+			return errors.New("only a disabled client can be enabled")
+		}
+		// The ceiling may have been tightened since: a client that no longer fits
+		// is not enabled (stricter than making it pending).
+		rs, err := checkRedirectURIs(c.RedirectURIs, s.clients.issuerHost)
+		if err != nil {
+			return err
+		}
+		if !s.clients.ceiling.withinCeiling(rs, c.Scopes, c.Accounts) {
+			return errors.New("the client is outside the ceiling of the configuration file now")
+		}
+		c.Status = clientActive
+		if rot {
+			secret, err = s.rotateSecret(c, now, 0)
+		}
+		return err
+	})
+	if err != nil {
+		return nil, registryFailure(err)
+	}
+	out := map[string]any{"id": in.Client, "status": clientActive}
+	if secret != "" {
+		out["secret"] = secret
+	}
+	return out, nil
+}
+
+func runDeleteClient(s *server, in *gatedAction) (any, *actionError) {
+	if err := s.clients.removeIf(in.Client, in.Admin, in.ClientFP); err != nil {
+		return nil, registryFailure(err)
+	}
+	return map[string]any{"id": in.Client, "status": clientDeleted, "revoked": s.revokeClient(in.Client).view()}, nil
+}
+
+// view is what the answer of an action says about what was ended.
+func (r revoked) view() map[string]int {
+	return map[string]int{"families": r.families, "tokens": r.tokens, "logins": r.logins}
+}
+
+// revokeClient ends what a client holds at this provider: its refresh families
+// and the access tokens of them, the tokens issued to it, and the codes and
+// device grants not yet exchanged. It is what disable and delete do after the
+// write (design 6.6); a client that is not active is refused at exchange anyway
+// (errClientGone), so this is the tidy-up and the end of the tokens' use at
+// /userinfo. It returns what it ended.
+func (s *server) revokeClient(id string) revoked {
+	var r revoked
+	var families, rts []string
+	s.refresh.each(func(rt string, g *refreshGrant) {
+		if g.client != nil && g.client.ID == id {
+			families = append(families, g.family)
+			rts = append(rts, rt)
+		}
+	})
+	for _, rt := range rts {
+		s.refresh.take(rt)
+	}
+	seen := map[string]bool{}
+	for _, f := range families {
+		if !seen[f] {
+			seen[f] = true
+			r.tokens += s.revokeFamily(f)
+			r.families++
+		}
+	}
+	var jtis []string
+	s.issued.each(func(jti string, it issuedToken) {
+		if it.client == id {
+			jtis = append(jtis, jti)
+		}
+	})
+	for _, j := range jtis {
+		if _, ok := s.issued.take(j); ok {
+			r.tokens++
+		}
+	}
+	var codes, devices []string
+	s.codes.each(func(c string, g *grant) {
+		if g.client != nil && g.client.ID == id {
+			codes = append(codes, c)
+		}
+	})
+	s.devices.each(func(dc string, g *deviceGrant) {
+		if g.client != nil && g.client.ID == id {
+			devices = append(devices, dc)
+		}
+	})
+	for _, c := range codes {
+		s.codes.take(c)
+		r.logins++
+	}
+	for _, dc := range devices {
+		s.devices.take(dc)
+		r.logins++
+	}
+	return r
+}

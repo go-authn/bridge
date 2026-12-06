@@ -12,6 +12,33 @@
 <div><dt class="label">{{t "cli.review"}}</dt><dd>{{if .C.Review}}{{.C.Review}}{{else}}—{{end}}</dd></div>{{end}}
 </dl>
 </section>
+{{if not .C.Configured}}<div id="cg" data-csrf="{{.CSRF}}" data-waiting="{{t "cg.waiting"}}" data-cancelled="{{t "cg.cancelled"}}" data-failed="{{t "cg.failed"}}" data-unsupported="{{t "cg.unsupported"}}" data-done="{{t "cg.done"}}">
+<section id="cg-secret-box" class="surface p-6 sm:p-8" hidden aria-labelledby="h-secret">
+<h2 id="h-secret" class="text-lg font-semibold">{{t "cg.secret.h"}}</h2>
+<p class="mt-2">{{t "cli.id"}} <code id="cg-secret-id"></code></p>
+<p class="mt-2"><code id="cg-secret" class="break-all"></code></p>
+<p class="mt-2 font-semibold">{{t "cg.secret.p"}}</p>
+</section>
+<section class="surface p-5 sm:p-6" aria-labelledby="h-act">
+<h2 id="h-act" class="text-lg font-semibold">{{t "cg.actions"}}</h2>
+{{if or (eq .C.Auth "client_secret_basic") (eq .C.Auth "client_secret_post")}}<form data-gate data-action="rotate" data-client="{{.C.ID}}" class="mt-4 space-y-2">
+<div><label class="label" for="f-ov">{{t "cg.overlap"}}</label> <select id="f-ov" name="overlap" class="input"><option value="0">{{t "cg.ov.0"}}</option><option value="1h">{{t "cg.ov.1h"}}</option><option value="24h">{{t "cg.ov.24h"}}</option><option value="7d">{{t "cg.ov.7d"}}</option></select></div>
+<div><label><input type="checkbox" name="revoke" value="1"> {{t "cg.revoke"}}</label></div>
+<p><button type="submit" class="btn">{{t "cg.rotate"}}</button></p>
+</form>{{end}}
+{{if eq .C.Status "disabled"}}<form data-gate data-action="enable" data-client="{{.C.ID}}" class="mt-4 space-y-2">
+{{if or (eq .C.Auth "client_secret_basic") (eq .C.Auth "client_secret_post")}}<div><label><input type="checkbox" name="rotate" value="1" checked> {{t "cg.enable.rotate"}}</label></div>{{end}}
+<p><button type="submit" class="btn">{{t "cg.enable"}}</button></p>
+</form>{{else}}<form data-gate data-action="disable" data-client="{{.C.ID}}" data-confirm="{{t "cg.confirm.disable"}}" class="mt-4">
+<p><button type="submit" class="btn-outline">{{t "cg.disable"}}</button></p>
+</form>{{end}}
+<form data-gate data-action="delete" data-client="{{.C.ID}}" data-after="../clients" data-confirm="{{t "cg.confirm.delete"}}" class="mt-4">
+<p><button type="submit" class="btn-outline">{{t "cg.delete"}}</button></p>
+</form>
+<p id="cg-status" role="status" aria-live="polite" class="muted mt-3 min-h-[1.25rem]"></p>
+</section>
+</div>
+<script src="gate.js"></script>{{end}}
 {{if .History}}<section class="surface p-5 sm:p-6" aria-labelledby="h-hist" id="client-history">
 <h2 id="h-hist" class="text-lg font-semibold">{{t "cli.history"}}</h2>
 {{if .ChainBroken}}<p class="mt-3" role="alert">{{t "cli.chainbroken"}}</p>{{end}}
