@@ -359,6 +359,17 @@ The rule, as the operator applies it:
   sooner than **20 s** after the leader's last renewal (it was 15 s with the
   v0.6.0 default). This feeds the RTO question of §8.
 
+#### v0.7.0 (2026-12-06): the supervisor's WAL checks
+
+v0.7.0 (`7746596bd0b22df768f85e005a509d19f74150d1`, the merge commit of
+weft PR #21; the tag and the merge commit were both read on 2026-12-06)
+delivers the weft side of go-supervise/supervisor's requirement D-W1, except
+W1b case 2 and W1e (lineage tokens), which are planned for v0.8.0. See
+go-supervise/supervisor#10, §12. These are the `pg_control` and WAL-geometry
+checks that the per-site supervisor of §5.6 relies on. The RPO-0 rule above
+rests on v0.6.1; it was not re-checked against v0.7.0. A deployment that
+uses go-supervise as the site supervisor needs at least v0.7.0.
+
 #### The RPO-0 contract and its limit (user decision, 2026-12-05, H9 option a)
 
 **RPO 0 covers commits made at `synchronous_commit` = `on` or
@@ -855,6 +866,9 @@ test (drop its `HA_DESIGN_EXPECT_FAIL` gate) and stays correct on SQLite.
   (read through raw.githubusercontent.com; note that the CHANGELOG as read
   lists the TTL change under "Unreleased" and has no v0.6.1 heading). The
   docs page of that tag was not opened.
+- openweft/weft-ha-postgresql v0.7.0: the tag and the merge commit of PR #21
+  (`7746596`), read with the REST API on 2026-12-06; the scope and the limits
+  of v0.7.0 are taken from go-supervise/supervisor#10 §12, at head `baaf6c4`.
 - PostgreSQL 17 documentation, §19.5.1 (`synchronous_commit`: values,
   per-transaction behaviour) and §26.2.8 (`ANY`/`FIRST`, per-user and
   per-transaction durability levels), re-read 2026-12-05.
