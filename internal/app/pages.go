@@ -165,6 +165,7 @@ var pageTitles = map[string]string{
 	"invite":       "inv.title",
 	"clients":      "cli.title",
 	"clientdetail": "cli.title",
+	"clientnew":    "cg.new",
 	"device":       "device.title",
 	"confirm":      "confirm.ttl",
 	"consent":      "consent.ttl",
@@ -199,7 +200,7 @@ func (s *server) show(w http.ResponseWriter, name string, data map[string]any) {
 	// The approval page is drawn by a POST (the sign-in's answer) and answers by
 	// POST: the switch would return to it with a GET, and lose the sign-in.
 	data["Switch"] = name != "localenroll" && name != "accountopen" && name != "consent"
-	if (name == "account" && data["Signed"] == true) || name == "clients" || name == "clientdetail" {
+	if (name == "account" && data["Signed"] == true) || name == "clients" || name == "clientdetail" || name == "clientnew" {
 		data["Wide"] = true
 	}
 	tmplByLang[lang].ExecuteTemplate(w, name, data)

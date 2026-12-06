@@ -102,6 +102,8 @@ func (s *server) accountRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/account/invite", s.limited(s.accountInvite))
 	mux.HandleFunc("/account/clients", s.limited(s.accountClients))
 	mux.HandleFunc("/account/clients/", s.limited(s.accountClientDetail))
+	mux.HandleFunc("/account/clients/new", s.limited(s.accountClientNew))
+	mux.HandleFunc("/account/clients/gate.js", s.clientScript)
 	mux.HandleFunc("/account/clients/action/begin", s.limited(s.clientActionBegin))
 	mux.HandleFunc("/account/clients/action/finish", s.limited(s.clientActionFinish))
 }
