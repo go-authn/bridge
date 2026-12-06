@@ -1,0 +1,8 @@
+go test fuzz v1
+string("Notebook")
+string("client_secret_basic")
+string("https://app.example.org/cb")
+string("openid")
+string("local")
+string("")
+string("")
