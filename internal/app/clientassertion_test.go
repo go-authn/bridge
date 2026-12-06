@@ -86,7 +86,7 @@ client "winpc" {
 func (f *fixture) claims(client string, edit func(map[string]any)) map[string]any {
 	now := time.Now()
 	c := map[string]any{
-		"iss": client, "sub": client, "aud": f.s.cfg.Issuer + "/token",
+		"iss": client, "sub": client, "aud": f.s.cfg.Issuer,
 		"iat": now.Unix(), "exp": now.Add(2 * time.Minute).Unix(), "jti": token(),
 	}
 	if edit != nil {
@@ -122,10 +122,11 @@ func TestPrivateKeyJWTValid(t *testing.T) {
 		"EdDSA": assertion(t, jose.EdDSA, k.ed, "ed", f.claims("winpc", nil)),
 		// No kid: every registered key is tried.
 		"ES256 without kid": assertion(t, jose.ES256, k.es, "", f.claims("winpc", nil)),
-		// The issuer URL is an audience too (RFC 7523 3 ¶3 allows either).
+		// The issuer is the sole audience (draft-ietf-oauth-rfc7523bis 4), as
+		// a string or as a one-member array.
 		"aud issuer": assertion(t, jose.ES256, k.es, "es", f.claims("winpc", func(c map[string]any) { c["aud"] = f.s.cfg.Issuer })),
-		"aud list": assertion(t, jose.ES256, k.es, "es", f.claims("winpc", func(c map[string]any) {
-			c["aud"] = []string{"somebody-else", f.s.cfg.Issuer + "/token"}
+		"aud issuer array": assertion(t, jose.ES256, k.es, "es", f.claims("winpc", func(c map[string]any) {
+			c["aud"] = []string{f.s.cfg.Issuer}
 		})),
 	} {
 		status, body := f.postToken(t, assertionForm(a))
@@ -179,7 +180,15 @@ func TestPrivateKeyJWTRefusals(t *testing.T) {
 			c["iat"] = now.Add(-time.Hour).Unix()
 			c["exp"] = now.Add(time.Minute).Unix()
 		}),
-		"wrong aud":                good(func(c map[string]any) { c["aud"] = "https://elsewhere.example/token" }),
+		"wrong aud": good(func(c map[string]any) { c["aud"] = "https://elsewhere.example/token" }),
+		// draft-ietf-oauth-rfc7523bis 4: the issuer alone; the token endpoint
+		// is no audience, and company is refused.
+		"aud token endpoint":       good(func(c map[string]any) { c["aud"] = f.s.cfg.Issuer + "/token" }),
+		"aud token endpoint array": good(func(c map[string]any) { c["aud"] = []string{f.s.cfg.Issuer + "/token"} }),
+		"aud issuer among others":  good(func(c map[string]any) { c["aud"] = []string{"somebody-else", f.s.cfg.Issuer} }),
+		"aud issuer and endpoint":  good(func(c map[string]any) { c["aud"] = []string{f.s.cfg.Issuer, f.s.cfg.Issuer + "/token"} }),
+		"aud issuer twice":         good(func(c map[string]any) { c["aud"] = []string{f.s.cfg.Issuer, f.s.cfg.Issuer} }),
+		"aud empty list":           good(func(c map[string]any) { c["aud"] = []string{} }),
 		"no aud":                   good(func(c map[string]any) { delete(c, "aud") }),
 		"no exp":                   good(func(c map[string]any) { delete(c, "exp") }),
 		"no jti":                   good(func(c map[string]any) { delete(c, "jti") }),

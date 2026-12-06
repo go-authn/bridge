@@ -169,9 +169,12 @@ func (s *server) authenticateAssertion(r *http.Request) (*clientBlock, bool) {
 	if claims.Issuer != client.ID || claims.Subject != client.ID {
 		return fail("iss and sub must both be the client ID")
 	}
-	endpoint := s.cfg.Issuer + "/token"
-	if !claims.Audience.Contains(endpoint) && !claims.Audience.Contains(s.cfg.Issuer) {
-		return fail("aud %v is neither the token endpoint nor the issuer", []string(claims.Audience))
+	// draft-ietf-oauth-rfc7523bis §4: the issuer identifier is the SOLE audience
+	// value, and the token endpoint URL must not be one (a list that holds the
+	// issuer among others lets a hostile server replay what a client signed
+	// for it; CVE-2025-27370, CVE-2025-27371).
+	if len(claims.Audience) != 1 || claims.Audience[0] != s.cfg.Issuer {
+		return fail("aud %v must be the issuer %q alone (draft-ietf-oauth-rfc7523bis 4: the token endpoint is not an audience, and no other value may accompany the issuer)", []string(claims.Audience), s.cfg.Issuer)
 	}
 	if claims.Expiry == nil {
 		return fail("no exp")
