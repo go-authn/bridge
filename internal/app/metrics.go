@@ -57,13 +57,14 @@ func (c *counters) get(metric string) map[string]uint64 {
 // counterHelp is every counter this provider keeps: its help text and the
 // name of its one label ("" for none).
 var counterHelp = map[string][2]string{
-	"bridge_logins_total":                 {"Federated logins that reached the ACS, by outcome.", "result"},
-	"bridge_tokens_issued_total":          {"Token responses, by grant type.", "grant"},
-	"bridge_ssh_certificates_total":       {"SSH certificates signed.", ""},
-	"bridge_x509_certificates_total":      {"X.509 client certificates issued, for NFS.", ""},
-	"bridge_client_notify_failures_total": {"Client changes whose notice to the other administrators did not go out.", ""},
-	"bridge_client_audit_failures_total":  {"Client changes whose audit record could not be stored.", ""},
-	"bridge_state_rows_rejected_total":    {"State rows the database refuses for good, given up (not persisted), by kind of operation.", "kind"},
+	"bridge_logins_total":                  {"Federated logins that reached the ACS, by outcome.", "result"},
+	"bridge_tokens_issued_total":           {"Token responses, by grant type.", "grant"},
+	"bridge_ssh_certificates_total":        {"SSH certificates signed.", ""},
+	"bridge_x509_certificates_total":       {"X.509 client certificates issued, for NFS.", ""},
+	"bridge_client_notify_failures_total":  {"Client changes whose notice to the other administrators did not go out.", ""},
+	"bridge_client_audit_failures_total":   {"Client changes whose audit record could not be stored.", ""},
+	"bridge_client_requests_expired_total": {"Pending client requests that waited seven days for a second administrator and ended.", ""},
+	"bridge_state_rows_rejected_total":     {"State rows the database refuses for good, given up (not persisted), by kind of operation.", "kind"},
 }
 
 // errNotReady is /readyz's answer while no metadata is vouched for.

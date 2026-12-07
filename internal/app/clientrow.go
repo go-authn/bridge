@@ -123,6 +123,11 @@ type storedClient struct {
 	Subject         string   `json:"subject,omitempty"`
 	RefreshLifetime string   `json:"refresh_lifetime,omitempty"`
 
+	// Revived is set when a row that already existed went back to pending (an
+	// enable that left the ceiling, a rollback); ending its request disables it
+	// instead of tombstoning it.
+	Revived bool `json:"revived,omitempty"`
+
 	WithinCeiling bool    `json:"within_ceiling"`
 	ApprovedBy    *string `json:"approved_by"`
 	CreatedBy     string  `json:"created_by"`
@@ -643,7 +648,15 @@ func loadStoredClients(in *clientLoad) *clientLoadResult {
 			// The one policy rule that is refused at load: the ceiling.
 			if c.Status == clientActive || c.Status == clientDisabled {
 				if !lc.withinCeiling(in) {
-					lc.Outside, lc.Effective = true, clientPending
+					// A client a second administrator approved while it was outside
+					// the ceiling (design 6.3) stays as approved: its row says it was
+					// outside then (WithinCeiling false) and names the approver. A row
+					// recorded inside the ceiling that is outside now has not been
+					// seen by a second pair of eyes (design 5.2).
+					approved := !c.WithinCeiling && c.ApprovedBy != nil && *c.ApprovedBy != "" && c.Status == clientActive
+					if !approved {
+						lc.Outside, lc.Effective = true, clientPending
+					}
 				}
 			}
 		}

@@ -147,8 +147,6 @@ func TestARefusedActionChangesNothing(t *testing.T) {
 		params map[string]string
 		want   int
 	}{
-		{"a redirect host outside the ceiling", "create", "", with(goodCreate(), "redirect_uris", "https://evil.example.net/cb"), http.StatusForbidden},
-		{"a scope outside the ceiling", "create", "", with(goodCreate(), "scopes", "openid groups"), http.StatusForbidden},
 		{"a plain http redirect", "create", "", with(goodCreate(), "redirect_uris", "http://app.example.org/cb"), http.StatusUnprocessableEntity},
 		{"a fragment in a redirect", "create", "", with(goodCreate(), "redirect_uris", "https://app.example.org/cb#x"), http.StatusUnprocessableEntity},
 		{"a reserved name", "create", "", with(goodCreate(), "name", "Fileshare"), http.StatusUnprocessableEntity},
@@ -184,11 +182,23 @@ func TestARefusedActionChangesNothing(t *testing.T) {
 	}
 }
 
-func TestACreateOutsideTheCeilingIsRefusedNotPending(t *testing.T) {
+// With a single administrator nobody can approve a request outside the
+// ceiling (design 6.1): it is refused, as before, and nothing is stored.
+func TestACreateOutsideTheCeilingByASingleAdminIsRefused(t *testing.T) {
 	e := newActionsEnv(t)
-	st, body, begun := e.act("create", "", with(goodCreate(), "redirect_uris", "https://evil.example.net/cb"))
-	if st != http.StatusForbidden || !begun || !strings.Contains(body, "ceiling") {
-		t.Fatalf("%d %s", st, body)
+	e.s.cfg.Local.adminSet = map[string]bool{"alice": true}
+	for _, p := range []map[string]string{
+		with(goodCreate(), "redirect_uris", "https://evil.example.net/cb"),
+		with(goodCreate(), "scopes", "openid groups"),
+	} {
+		before := e.state()
+		st, body, begun := e.act("create", "", p)
+		if st != http.StatusForbidden || !begun || !strings.Contains(body, "second administrator") {
+			t.Fatalf("%d %s", st, body)
+		}
+		if after := e.state(); after != before {
+			t.Errorf("%+v -> %+v", before, after)
+		}
 	}
 }
 
@@ -316,10 +326,11 @@ func TestDisableAndDeleteEndWhatTheClientHolds(t *testing.T) {
 	}
 }
 
-func TestEnableOfAClientOutsideTheCeilingIsRefused(t *testing.T) {
+func TestEnableOfAClientOutsideTheCeilingByASingleAdminIsRefused(t *testing.T) {
 	e := newActionsEnv(t)
 	id, _ := e.must("create", "", goodCreate())["id"].(string)
 	e.must("disable", id, nil)
+	e.s.cfg.Local.adminSet = map[string]bool{"alice": true}
 	// The ceiling is tightened while it is disabled.
 	e.reg.ceiling.Accounts = []string{accountsFederated}
 	before := e.state()

@@ -27,6 +27,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -423,6 +424,9 @@ type newClientIn struct {
 	// is active (design 6.3).
 	Status     string
 	ApprovedBy string
+	// Credential and AAGUID are the key the creator confirmed with; a pending
+	// client records them so that the approval can be refused to the same key.
+	Credential, AAGUID string
 }
 
 // create registers a client. The name check and the write are ONE step: two
@@ -459,6 +463,12 @@ func (r *clientRegistry) create(in newClientIn) (*storedClient, string, error) {
 	if in.Status == clientActive {
 		by := in.ApprovedBy
 		c.ApprovedBy = &by
+	}
+	if in.Credential != "" {
+		c.CreatedWith = &struct {
+			Credential string `json:"credential"`
+			AAGUID     string `json:"aaguid"`
+		}{in.Credential, in.AAGUID}
 	}
 	var secret string
 	if in.Auth == "client_secret_basic" || in.Auth == "client_secret_post" {
@@ -549,9 +559,119 @@ func (r *clientRegistry) setStatusIf(id, by, status string, want *[sha256.Size]b
 // administrator must approve it again.
 func (r *clientRegistry) requarantine(id, by string) error {
 	return r.change(id, by, func(c *storedClient, _ time.Time) error {
-		c.Status, c.ApprovedBy = clientPending, nil
+		c.Status, c.ApprovedBy, c.Revived = clientPending, nil, true
 		return nil
 	})
+}
+
+// pendingLifetime is how long a request waits for a second administrator
+// (design 6.3); an hourly sweep ends the ones older.
+const pendingLifetime = 7 * 24 * time.Hour
+
+var (
+	errSelfApproval     = errors.New("a request cannot be approved or rejected by the administrator who made it, nor with the key it was made with")
+	errNeedsSecondAdmin = errors.New("outside the ceiling of the configuration file (redirect hosts, scopes, accounts) a client needs a second administrator to approve it, and this provider has only one: widen the ceiling or appoint a second administrator")
+	errNotPending       = errors.New("only a pending client can be approved or rejected")
+)
+
+// checkOtherThanRequester is errSelfApproval when by, or the key it confirmed
+// with, is the requester's. The requester is the last to have changed the row
+// (the creator, the enabler, or the one who accepted a rollback); the row
+// records the key only for a creation.
+func checkOtherThanRequester(c *storedClient, by, credential string) error {
+	if by == c.UpdatedBy {
+		return errSelfApproval
+	}
+	if credential != "" && c.CreatedWith != nil && c.CreatedWith.Credential == credential {
+		return errSelfApproval
+	}
+	return nil
+}
+
+// approveIf makes a pending client active: the second pair of eyes (design 6.3).
+// The ceiling is looked at again, so the row records whether the client is
+// inside it now, and the loader keeps an approved outside client active.
+func (r *clientRegistry) approveIf(id, by, credential string, want *[sha256.Size]byte) error {
+	return r.changeIf(id, by, want, func(c *storedClient, _ time.Time) error {
+		if c.Status != clientPending {
+			return errNotPending
+		}
+		if err := checkOtherThanRequester(c, by, credential); err != nil {
+			return err
+		}
+		rs, err := checkRedirectURIs(c.RedirectURIs, r.issuerHost)
+		if err != nil {
+			return err
+		}
+		c.WithinCeiling = r.ceiling.withinCeiling(rs, c.Scopes, c.Accounts)
+		ap := by
+		c.Status, c.ApprovedBy = clientActive, &ap
+		return nil
+	})
+}
+
+// endPending ends a pending request. A row created pending (never Revived) is a tombstone; one that once worked (a rollback accepted, an
+// enable that left the ceiling) goes back to disabled, so that ending a request
+// never destroys a client that was serving. With other set, the administrator
+// must not be the requester. It reports whether the row became a tombstone.
+func (r *clientRegistry) endPending(id, by, credential string, want *[sha256.Size]byte, other bool) (tombstone bool, err error) {
+	err = r.changeIf(id, by, want, func(c *storedClient, now time.Time) error {
+		if c.Status != clientPending {
+			return errNotPending
+		}
+		if other {
+			if err := checkOtherThanRequester(c, by, credential); err != nil {
+				return err
+			}
+		}
+		if !c.Revived {
+			tombstoneRow(c, by, now)
+			tombstone = true
+			return nil
+		}
+		c.Status, c.ApprovedBy, c.Revived = clientDisabled, nil, false
+		c.SecretHashPrev, c.SecretPrevUntil = "", 0
+		return nil
+	})
+	return tombstone, err
+}
+
+// tombstoneRow empties c into a tombstone.
+func tombstoneRow(c *storedClient, by string, now time.Time) {
+	c.Status, c.ApprovedBy = clientDeleted, nil
+	c.SecretAlg, c.SecretHash, c.SecretHashPrev, c.SecretPrevUntil = "", "", "", 0
+	c.JWKS, c.RedirectURIs = nil, nil
+	c.DeletedBy, c.DeletedAt = by, now.Unix()
+}
+
+// expiredRequest is a pending client the sweep ended.
+type expiredRequest struct {
+	ID        string
+	Tombstone bool
+}
+
+// sweepActor is who the audit names for what the sweep does.
+const sweepActor = "(sweep)"
+
+// expirePending ends the requests that waited longer than pendingLifetime, by
+// the registry's clock. A process that does not hold the registry does nothing.
+func (r *clientRegistry) expirePending() []expiredRequest {
+	now := r.now()
+	var due []string
+	for id, rc := range r.snap.Load().clients {
+		if rc.row != nil && rc.row.Status == clientPending && now.Sub(time.Unix(rc.row.UpdatedAt, 0)) >= pendingLifetime {
+			due = append(due, id)
+		}
+	}
+	slices.Sort(due)
+	var out []expiredRequest
+	for _, id := range due {
+		tomb, err := r.endPending(id, sweepActor, "", nil, false)
+		if err == nil {
+			out = append(out, expiredRequest{id, tomb})
+		}
+	}
+	return out
 }
 
 // remove turns a client into a tombstone, which holds no secret, key or URI: an
@@ -595,7 +715,7 @@ func (r *clientRegistry) acceptRollback(by string) error {
 			continue
 		}
 		c := *rc.row
-		c.Status, c.ApprovedBy, c.UpdatedBy, c.UpdatedAt = clientPending, nil, by, now.Unix()
+		c.Status, c.ApprovedBy, c.UpdatedBy, c.UpdatedAt, c.Revived = clientPending, nil, by, now.Unix(), true
 		puts[id] = &c
 	}
 	// The generation moves past what the database and the file held, and the
