@@ -572,3 +572,48 @@ func TestDisabledListLookups(t *testing.T) {
 		t.Error("anyPerson: an entry is in force")
 	}
 }
+
+// A write the database refuses is an error and changes nothing; a login the
+// record already holds is not written at all.
+func TestIdentityWritesThatFail(t *testing.T) {
+	f, _ := stateFixture(t)
+	r := f.s.identities
+	a := &person{subject: "s1", ids: []string{"e1"}, idp: "i"}
+	if err := r.observe(a); err != nil {
+		t.Fatal(err)
+	}
+	writes := 0
+	f.s.state.fail = func(kind, k string) error { writes++; return nil }
+	if err := r.observe(a); err != nil {
+		t.Errorf("a login the record holds: %v", err)
+	}
+	if writes != 0 {
+		t.Errorf("a login the record holds was written %d times", writes)
+	}
+	if err := r.observe(&person{subject: "s1", ids: []string{"e2"}, idp: "i"}); err != nil || writes != 1 {
+		t.Errorf("a new identifier of a person: %v, %d writes", err, writes)
+	}
+	// The table at its bound refuses a new row, and the login is not indexed.
+	r.rows.max = len(r.rows.m)
+	b := &person{subject: "s2", idp: "i"}
+	if err := r.observe(b); !errors.Is(err, errFull) {
+		t.Errorf("a row the table refuses: %v", err)
+	}
+	if r.known(b) {
+		t.Error("a refused row was indexed")
+	}
+}
+
+// What is live under an identifier the record has never seen leaves the entry
+// guarding every institution: nothing says where that identifier belongs.
+func TestAnEntryWithAnUnrecordedLiveIdentifierGuardsEveryIdP(t *testing.T) {
+	f, _, _ := disableFixture(t, false)
+	if err := f.s.identities.observe(&person{subject: "s1", username: "carol", idp: idpEntity}); err != nil {
+		t.Fatal(err)
+	}
+	f.s.issued.put("jti-x", issuedToken{subject: "s-unrecorded", username: "carol", idp: idpEntity}, f.s.now().Add(time.Hour))
+	ids, idps := f.s.entrySubjects("carol")
+	if len(ids) != 2 || idps != nil {
+		t.Errorf("entrySubjects: %q, %q; want both identifiers and no IdPs", ids, idps)
+	}
+}

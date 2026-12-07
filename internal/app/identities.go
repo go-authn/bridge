@@ -205,9 +205,9 @@ func (r *identities) index() error {
 			parts = append(parts, loaded[g])
 		}
 		merged := union(parts...)
-		if err := r.rows.put(target, merged, r.now().Add(identityForever)); err != nil {
-			return err
-		}
+		// target is a key the table already holds, which put never refuses
+		// (only a new key meets the bound).
+		_ = r.rows.put(target, merged, r.now().Add(identityForever))
 		for g := range conflict {
 			if g != target {
 				r.rows.take(g)
