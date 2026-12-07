@@ -202,10 +202,11 @@ func (s *server) accountClients(w http.ResponseWriter, r *http.Request) {
 // sessionOf is the login of the administrator whose session carries r.
 func (s *server) sessionOf(r *http.Request) (string, *accountSession, bool) {
 	_, sess, found := s.session(r)
-	if !found {
-		return "", nil, false
+	who := ""
+	if sess != nil {
+		who = sess.who.username
 	}
-	return sess.who.username, sess, true
+	return who, sess, found
 }
 
 // auditView is one line of a client's history on its page.
