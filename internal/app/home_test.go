@@ -30,7 +30,7 @@ func homeGet(h http.Handler, method, target string, hdr ...string) *httptest.Res
 func TestHomePage(t *testing.T) {
 	f := localFixture(t, `
 home {
-  title = "Mésocentre de Saclay"
+  title = "Example computing centre"
   link "Fileshare" { url = "https://files.mesocentre.example/?a=1&b=2" }
   link "<b>Calcul</b>" { url = "https://calcul.mesocentre.example/" }
 }
@@ -48,7 +48,7 @@ home {
 				t.Errorf("%s: the home page lacks %q (%s)", l.Code, want, key)
 			}
 		}
-		if !strings.Contains(body, `href="/account"`) || !strings.Contains(body, "Mésocentre de Saclay") {
+		if !strings.Contains(body, `href="/account"`) || !strings.Contains(body, "Example computing centre") {
 			t.Errorf("%s: no account button, or no title", l.Code)
 		}
 		// The federation and the combo are there; the page is the design's.
@@ -107,7 +107,7 @@ home {
 // configured title (in every language), or "this site", never the software.
 // The brand is set too, so the header and footer do not name it either.
 func TestHomePageNeverNamesTheSoftware(t *testing.T) {
-	titled := localFixture(t, "home {\n title = \"Mésocentre de Saclay\"\n}\nbranding {\n name = \"Mésocentre\"\n}\n")
+	titled := localFixture(t, "home {\n title = \"Example computing centre\"\n}\nbranding {\n name = \"Mésocentre\"\n}\n")
 	plain := localFixture(t, "")
 	for _, l := range languages {
 		c := "Cookie"
@@ -117,7 +117,7 @@ func TestHomePageNeverNamesTheSoftware(t *testing.T) {
 			t.Errorf("%s: a titled home page names the software:\n%s", l.Code, body)
 		}
 		sentence, _ := lookup(l.Code, "home.p")
-		if want := strings.Replace(sentence, "%s", "Mésocentre de Saclay", 1); !strings.Contains(body, want) {
+		if want := strings.Replace(sentence, "%s", "Example computing centre", 1); !strings.Contains(body, want) {
 			t.Errorf("%s: the sentence does not name the title: %q", l.Code, want)
 		}
 		// With no title: "this site", and the main text still never names the
