@@ -212,6 +212,18 @@ func TestDeviceRefusals(t *testing.T) {
 	if r.StatusCode != http.StatusUnauthorized {
 		t.Errorf("an unknown client: %d", r.StatusCode)
 	}
+	// A repeated parameter is refused before the client is looked at, as at
+	// /token (RFC 6749 3.2).
+	r, _ = http.PostForm(f.s.cfg.Issuer+"/device_authorization", url.Values{"client_id": {"rclone"}, "scope": {"a", "b"}})
+	if r.StatusCode != http.StatusBadRequest {
+		t.Errorf("a repeated parameter: %d", r.StatusCode)
+	}
+	var repeated struct {
+		Error string `json:"error"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&repeated); err != nil || repeated.Error != "invalid_request" {
+		t.Errorf("a repeated parameter: error %q (%v), want invalid_request", repeated.Error, err)
+	}
 
 	b := newBrowser(t)
 	// The empty page, then a wrong code.

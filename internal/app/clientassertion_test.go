@@ -122,7 +122,7 @@ func TestPrivateKeyJWTValid(t *testing.T) {
 		"EdDSA": assertion(t, jose.EdDSA, k.ed, "ed", f.claims("winpc", nil)),
 		// No kid: every registered key is tried.
 		"ES256 without kid": assertion(t, jose.ES256, k.es, "", f.claims("winpc", nil)),
-		// The issuer is the sole audience (draft-ietf-oauth-rfc7523bis 4), as
+		// The issuer is the sole audience (RFC 10070 4), as
 		// a string or as a one-member array.
 		"aud issuer": assertion(t, jose.ES256, k.es, "es", f.claims("winpc", func(c map[string]any) { c["aud"] = f.s.cfg.Issuer })),
 		"aud issuer array": assertion(t, jose.ES256, k.es, "es", f.claims("winpc", func(c map[string]any) {
@@ -181,7 +181,7 @@ func TestPrivateKeyJWTRefusals(t *testing.T) {
 			c["exp"] = now.Add(time.Minute).Unix()
 		}),
 		"wrong aud": good(func(c map[string]any) { c["aud"] = "https://elsewhere.example/token" }),
-		// draft-ietf-oauth-rfc7523bis 4: the issuer alone; the token endpoint
+		// RFC 10070 4: the issuer alone; the token endpoint
 		// is no audience, and company is refused.
 		"aud token endpoint":       good(func(c map[string]any) { c["aud"] = f.s.cfg.Issuer + "/token" }),
 		"aud token endpoint array": good(func(c map[string]any) { c["aud"] = []string{f.s.cfg.Issuer + "/token"} }),
@@ -189,6 +189,7 @@ func TestPrivateKeyJWTRefusals(t *testing.T) {
 		"aud issuer and endpoint":  good(func(c map[string]any) { c["aud"] = []string{f.s.cfg.Issuer, f.s.cfg.Issuer + "/token"} }),
 		"aud issuer twice":         good(func(c map[string]any) { c["aud"] = []string{f.s.cfg.Issuer, f.s.cfg.Issuer} }),
 		"aud empty list":           good(func(c map[string]any) { c["aud"] = []string{} }),
+		"aud null":                 good(func(c map[string]any) { c["aud"] = nil }),
 		"no aud":                   good(func(c map[string]any) { delete(c, "aud") }),
 		"no exp":                   good(func(c map[string]any) { delete(c, "exp") }),
 		"no jti":                   good(func(c map[string]any) { delete(c, "jti") }),
@@ -260,6 +261,30 @@ func TestPrivateKeyJWTRefusals(t *testing.T) {
 	v.Set("refresh_token", "x")
 	if status, _ := f.postToken(t, v); status == http.StatusOK {
 		t.Errorf("a refresh with an assertion: %d", status)
+	}
+
+	// An aud that is absent or empty is logged as that, not as a value read;
+	// a null one says the claims do not decode; a wrong one names what it holds.
+	for name, tc := range map[string]struct {
+		edit func(map[string]any)
+		want string
+	}{
+		"no aud":    {func(c map[string]any) { delete(c, "aud") }, "aud is missing or empty"},
+		"aud empty": {func(c map[string]any) { c["aud"] = []string{} }, "aud is missing or empty"},
+		"aud null":  {func(c map[string]any) { c["aud"] = nil }, "null or non-string aud"},
+	} {
+		if status, _ := f.postToken(t, assertionForm(good(tc.edit))); status != http.StatusUnauthorized {
+			t.Errorf("%s: %d", name, status)
+		}
+		if got := f.log.last(); !strings.Contains(got, tc.want) {
+			t.Errorf("%s logged %q, want %q", name, got, tc.want)
+		}
+	}
+	if status, _ := f.postToken(t, assertionForm(good(func(c map[string]any) { c["aud"] = "https://elsewhere.example/token" }))); status != http.StatusUnauthorized {
+		t.Errorf("a wrong aud: %d", status)
+	}
+	if got := f.log.last(); strings.Contains(got, "missing or empty") || !strings.Contains(got, "elsewhere.example") {
+		t.Errorf("a wrong aud logged %q", got)
 	}
 }
 

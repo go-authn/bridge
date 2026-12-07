@@ -185,6 +185,7 @@ type fixture struct {
 	sp       *party  // this provider's SAML key
 	metadata *httptest.Server
 	srv      *httptest.Server
+	log      *testLog // what the server logged
 	s        *server
 	cfgFile  string
 	redirect string // the test client's redirect URI
@@ -305,7 +306,8 @@ client "cli" {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { c.close() })
-	f.s, err = newServer(c, &testLog{t})
+	f.log = &testLog{t: t}
+	f.s, err = newServer(c, f.log)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -316,11 +318,31 @@ client "cli" {
 	return f
 }
 
-type testLog struct{ t *testing.T }
+// testLog forwards the server's log to the test, and keeps it, so that a test
+// can assert the reason a request was refused for.
+type testLog struct {
+	t     *testing.T
+	mu    sync.Mutex
+	lines []string
+}
 
 func (l *testLog) Write(p []byte) (int, error) {
-	l.t.Log(strings.TrimSpace(string(p)))
+	line := strings.TrimSpace(string(p))
+	l.mu.Lock()
+	l.lines = append(l.lines, line)
+	l.mu.Unlock()
+	l.t.Log(line)
 	return len(p), nil
+}
+
+// last is the most recent line logged, "" if none.
+func (l *testLog) last() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if len(l.lines) == 0 {
+		return ""
+	}
+	return l.lines[len(l.lines)-1]
 }
 
 func (f *fixture) federationMetadata() string {
