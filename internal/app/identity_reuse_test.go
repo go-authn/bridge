@@ -12,8 +12,11 @@ package app
 // released one is refused while anybody is disabled.
 
 import (
+	"fmt"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	adminv1 "github.com/go-authn/bridge/proto/bridge/admin/v1"
 	"github.com/go-authn/saml/samltest"
@@ -187,6 +190,112 @@ func TestUnlinkableIdentifierIsNotRefused(t *testing.T) {
 	}
 	if got := outcome(t, f, alice); got != outRefused {
 		t.Errorf("by name: %s", got)
+	}
+}
+
+// The confirmation for the account page is a login too: a disabled person, by
+// any of their identifiers, does not get a handle, and somebody else does.
+func TestAccountConfirmationRefusesADisabledPerson(t *testing.T) {
+	f := newFixture(t, localClients+fmt.Sprintf("disabled_file = %q\n", filepath.ToSlash(filepath.Join(t.TempDir(), "disabled.json"))))
+	confirm := func(o assertionOpts) (int, bool) {
+		t.Helper()
+		_, res := f.federatedConfirm(o)
+		body := readBody(res)
+		return res.StatusCode, openHandleField.MatchString(body)
+	}
+	if st, h := confirm(alice); st != 200 || !h {
+		t.Fatalf("before any disabling: %d, handle %v", st, h)
+	}
+	if _, _, err := f.s.disablePerson(alice.eppn, "test", "test", time.Time{}); err != nil {
+		t.Fatal(err)
+	}
+	for name, o := range map[string]assertionOpts{
+		"eppn + subject-id":     alice,
+		"subject-id alone":      {subjectID: alice.subjectID},
+		"a username-less login": {subjectID: "NEWBIE@" + idpScope},
+	} {
+		if st, h := confirm(o); st != 403 || h {
+			t.Errorf("%s: %d, handle %v, want 403 and none", name, st, h)
+		}
+	}
+	if st, h := confirm(bob); st != 200 || !h {
+		t.Errorf("somebody else: %d, handle %v", st, h)
+	}
+}
+
+// A provider with no record (nil) answers as one with an empty record, and a
+// login with no subject is not recorded.
+func TestIdentityRecordEdges(t *testing.T) {
+	var none *identities
+	if err := none.observe(&person{subject: "s", username: "u", idp: "i"}); err != nil {
+		t.Error(err)
+	}
+	if err := none.persist(nil); err != nil {
+		t.Error(err)
+	}
+	if none.releasedUsername("i") || none.subjectsFor("u", nil) != nil {
+		t.Error("a nil record knows something")
+	}
+	names, ids := none.closure(&person{subject: "s", username: "U", ids: []string{"a"}})
+	if len(names) != 1 || names[0] != "u" || len(ids) != 2 {
+		t.Errorf("closure of a nil record: %q %q", names, ids)
+	}
+
+	r := newIdentities(time.Now)
+	if err := r.observe(&person{username: "u", idp: "i"}); err != nil {
+		t.Fatal(err)
+	}
+	if r.releasedUsername("i") {
+		t.Error("a login with no subject was recorded")
+	}
+	if got := r.subjectsFor("", nil); got != nil {
+		t.Errorf("subjectsFor an empty name: %q", got)
+	}
+	if err := r.observe(&person{subject: "s", username: "u", idp: "i"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := r.subjectsFor("", func(string) []string { return []string{""} }); got != nil {
+		t.Errorf("subjectsFor an empty name: %q", got)
+	}
+}
+
+// A record that cannot be read from the state database is an error, not an
+// empty record.
+func TestIdentityRecordUnreadableStateIsAnError(t *testing.T) {
+	f, _ := stateFixture(t)
+	if err := f.s.state.b.db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.s.identities.persist(f.s.state); err == nil {
+		t.Error("no error from a closed database")
+	}
+}
+
+// persistStores stops at an identity record it cannot read, though every other
+// store reads fine.
+func TestPersistStoresStopsAtAnUnreadableIdentityRecord(t *testing.T) {
+	f, _ := stateFixture(t)
+	db := f.s.state.b.db
+	if _, err := db.Exec(`INSERT INTO bridge_state (kind, k, v, expires) VALUES ('identity', 'bad', 'x', 'not-a-time')`); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.s.persistStores(); err == nil {
+		t.Error("persistStores read an identity row it cannot scan")
+	}
+}
+
+// The checks cost nothing while nobody is disabled: no identifier is looked up
+// and no sub is computed.
+func TestChecksAreFreeWhileNobodyIsDisabled(t *testing.T) {
+	f, _, _ := disableFixture(t, false)
+	who := &person{subject: idpEntity + "!x", username: "x@u.test", ids: []string{"a", "b"}}
+	now := f.s.now()
+	if n := testing.AllocsPerRun(20, func() { f.s.disabledPerson(who, now) }); n != 0 {
+		t.Errorf("disabledPerson allocates %v times with nobody disabled", n)
+	}
+	ids := []string{idpEntity + "!x", idpEntity + "!y"}
+	if n := testing.AllocsPerRun(20, func() { f.s.disabledBySub(ids, now) }); n != 0 {
+		t.Errorf("disabledBySub allocates %v times with no sub disabled", n)
 	}
 }
 
