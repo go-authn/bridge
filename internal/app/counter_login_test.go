@@ -35,6 +35,46 @@ func movedCounter(t *testing.T, f *fixture, key string) func(string) error {
 	}
 }
 
+// removedKey removes the row of the key at the same point.
+func removedKey(t *testing.T, f *fixture, key string) func(string) error {
+	return func(p string) error {
+		if p == "verified" {
+			if _, err := f.s.passkeys.del(kindPasskey, key); err != nil {
+				t.Errorf("removing: %v", err)
+			}
+		}
+		return nil
+	}
+}
+
+func TestALoginRefusesAKeyRemovedWhileItWasVerified(t *testing.T) {
+	f := localFixture(t, "")
+	alice := f.enrolled("alice", webauthn.AlgES256)
+	r := newRP(t, f, "web", "a-secret-long-enough-to-pass", f.redirect)
+	b := newBrowser(t)
+	csrf := f.openLocal(b, r.authURL())
+	f.s.gateFault = removedKey(t, f, passkeyKey(alice.ID))
+	res := f.passkeyLogin(b, alice, "alice", csrf, webauthntest.Options{})
+	f.s.gateFault = nil
+	readBody(res)
+	if res.StatusCode != http.StatusUnauthorized {
+		t.Errorf("a login on a key removed meanwhile: status %d, want 401", res.StatusCode)
+	}
+}
+
+func TestAStepUpRefusesAKeyRemovedWhileItWasVerified(t *testing.T) {
+	f := localFixture(t, "")
+	alice := f.enrolled("alice", webauthn.AlgES256)
+	h, ch := f.stepUpBegin()
+	f.s.gateFault = removedKey(t, f, passkeyKey(alice.ID))
+	res := f.accountReq("POST", "/account/stepup/finish", "", f.assertionBody(alice, "alice", h, ch, webauthntest.Options{}))
+	f.s.gateFault = nil
+	readBody(res)
+	if res.StatusCode != http.StatusUnauthorized || accountCookieOf(res) != "" {
+		t.Errorf("a step-up on a key removed meanwhile: status %d, want 401 and no session", res.StatusCode)
+	}
+}
+
 func TestALoginDoesNotLowerTheSignatureCounter(t *testing.T) {
 	f := localFixture(t, "")
 	alice := f.enrolled("alice", webauthn.AlgES256)
