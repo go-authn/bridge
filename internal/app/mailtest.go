@@ -61,8 +61,10 @@ func mailTestRecipeFor(credential string, files []string, addr string) (string, 
 	}
 	var cfgs strings.Builder
 	for _, f := range files {
-		if abs, err := filepath.Abs(f); err == nil {
-			f = abs
+		if !strings.HasPrefix(f, "/") { // the recipe runs on a POSIX host
+			if abs, err := filepath.Abs(f); err == nil {
+				f = abs
+			}
 		}
 		w, err := shellWord(f)
 		if err != nil {
