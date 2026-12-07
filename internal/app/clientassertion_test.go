@@ -272,6 +272,8 @@ func TestPrivateKeyJWTRefusals(t *testing.T) {
 		"no aud":    {func(c map[string]any) { delete(c, "aud") }, "aud is missing or empty"},
 		"aud empty": {func(c map[string]any) { c["aud"] = []string{} }, "aud is missing or empty"},
 		"aud null":  {func(c map[string]any) { c["aud"] = nil }, "null or non-string aud"},
+		// An empty string is a value, shown quoted so that it is visible.
+		"aud empty string": {func(c map[string]any) { c["aud"] = "" }, `aud [""] must be the issuer`},
 	} {
 		if status, _ := f.postToken(t, assertionForm(good(tc.edit))); status != http.StatusUnauthorized {
 			t.Errorf("%s: %d", name, status)

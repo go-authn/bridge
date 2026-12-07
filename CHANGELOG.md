@@ -5,6 +5,12 @@ v0.23.6 are described in their [GitHub releases](https://github.com/go-authn/bri
 
 ## Unreleased
 
+- Tests only: the xmlsec1 judge skips (fails under `BRIDGE_REQUIRE_JUDGE`)
+  when xmlsec1 cannot wrap a session key: xmlsec1 1.3.13 built on OpenSSL 4.1.1
+  reports "key is not found" for the RSA key it was given, which turned
+  `go test ./...` red on such machines. A client assertion whose `aud` is an
+  empty string is logged quoted, as `aud [""]`.
+
 - `/device_authorization` refuses a parameter sent more than once
   (`invalid_request`, RFC 6749 3.2), before it looks at the client, as `/token`
   does. A `private_key_jwt` assertion whose `aud` is missing or empty is now
