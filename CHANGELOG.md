@@ -43,7 +43,10 @@ v0.23.6 are described in their [GitHub releases](https://github.com/go-authn/bri
   and one that replaces it on a full table is accepted. A configured client ID
   `.`, `..` or longer than 256 bytes is refused at load (the listing could not
   link to it). Conditional writes of the state table compare bytes on MySQL
-  (`v = BINARY ?`).
+  (`v = CAST(? AS BINARY)`; the `BINARY` operator is deprecated since MySQL
+  8.0.27). The two login paths (the OIDC login and the account step-up) now
+  store the counter the same way: a counter that moved while the assertion was
+  being verified refuses the login, and a key removed meanwhile does too.
 - Client registration, step 6 part (a): a read-only administrators' portal,
   `GET /account/clients` and `/account/clients/{id}` (configured and stored
   clients, quarantined rows, bounded and escaped), and the per-action WebAuthn
