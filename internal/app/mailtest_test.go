@@ -231,7 +231,12 @@ func TestMailTestRecipeQuotesEveryWordAndKeepsTheAddress(t *testing.T) {
 		t.Errorf("got  %s\nwant %s", got, want)
 	}
 	rel, err := mailTestRecipeFor("c", []string{"conf.hcl"}, "")
-	if err != nil || !strings.Contains(rel, "--config /") || strings.HasSuffix(rel, " ") {
+	abs, aerr := filepath.Abs("conf.hcl")
+	w, werr := shellWord(abs)
+	if aerr != nil || werr != nil {
+		t.Fatal(aerr, werr)
+	}
+	if err != nil || !strings.Contains(rel, "--config "+w) || strings.HasSuffix(rel, " ") {
 		t.Errorf("a relative path must become absolute: %q, %v", rel, err)
 	}
 	for _, bad := range []string{"a;b\nrm", "x y", "a\x1bb"} {
