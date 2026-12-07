@@ -5,6 +5,18 @@ v0.23.6 are described in their [GitHub releases](https://github.com/go-authn/bri
 
 ## Unreleased
 
+- `authn-bridge mail-test --config DIR [address]` checks a production SMTP
+  setup: it sends one fixed plain-text mail ("authn-bridge: SMTP test") through
+  the sender the notices and invitations use, prints the server's final reply,
+  and on failure exits non-zero naming the stage (dial, TLS, AUTH, MAIL/RCPT,
+  DATA). The password is never printed, and a server reply that echoes it is
+  scrubbed. The address is one bare address (RFC 5321 4.5.3.1: at most 254 octets,
+  local-part at most 64, now enforced for every address the bridge sends to or
+  from); a new optional `mail { test_to }` is used when none is given, is
+  validated at load by the same function (a bad value fails `check`), and `check`
+  shows it as `test mail → ADDR`. With a `systemd-creds:` password outside a unit
+  it refuses and prints the `systemd-run` recipe (README, docs/install.md).
+
 - `/device_authorization` refuses a parameter sent more than once
   (`invalid_request`, RFC 6749 3.2), before it looks at the client, as `/token`
   does. A `private_key_jwt` assertion whose `aud` is missing or empty is now
