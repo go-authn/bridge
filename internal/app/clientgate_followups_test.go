@@ -177,10 +177,10 @@ func TestAConfiguredIDTheListingCannotLinkToIsRefused(t *testing.T) {
 }
 
 // vIs: the exact-bytes comparison of a conditional write. MySQL compares TEXT by
-// collation, so there it is BINARY; the others already compare bytes.
+// collation, so there it is CAST(? AS BINARY); the others already compare bytes.
 func TestTheConditionalWriteComparesBytesOnMySQL(t *testing.T) {
 	for driver, want := range map[string]string{
-		"mysql": "v = BINARY ?", "sqlite": "v = ?", "postgres": "v = $3",
+		"mysql": "v = CAST(? AS BINARY)", "sqlite": "v = ?", "postgres": "v = $3",
 	} {
 		b := &stateBlock{Driver: driver}
 		if got := b.vIs(3); got != strings.Replace(want, "?", b.arg(3), 1) {

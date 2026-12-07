@@ -1,0 +1,80 @@
+// SPDX-License-Identifier: BSD-3-Clause
+
+package app
+
+import (
+	"net/http"
+	"testing"
+
+	"github.com/go-authn/webauthn"
+	"github.com/go-authn/webauthn/webauthntest"
+)
+
+// The CHANGELOG says a stale assertion never lowers the stored signature
+// counter. The two login paths (the OIDC login and the account step-up) read
+// the row, verify, then store: when another assertion of the key moved the
+// counter in between, they must refuse and leave the row as it is.
+
+const counterAhead = 1048576
+
+func movedCounter(t *testing.T, f *fixture, key string) func(string) error {
+	return func(p string) error {
+		if p != "verified" {
+			return nil
+		}
+		cur, ok, err := f.s.passkeys.passkey(key)
+		if err != nil || !ok {
+			t.Errorf("reading: %v %v", ok, err)
+			return nil
+		}
+		cur.SignCount = counterAhead
+		if err := f.s.passkeys.savePasskey(cur); err != nil {
+			t.Errorf("moving the counter: %v", err)
+		}
+		return nil
+	}
+}
+
+func TestALoginDoesNotLowerTheSignatureCounter(t *testing.T) {
+	f := localFixture(t, "")
+	alice := f.enrolled("alice", webauthn.AlgES256)
+	r := newRP(t, f, "web", "a-secret-long-enough-to-pass", f.redirect)
+	b := newBrowser(t)
+	csrf := f.openLocal(b, r.authURL())
+	key := passkeyKey(alice.ID)
+	f.s.gateFault = movedCounter(t, f, key)
+	res := f.passkeyLogin(b, alice, "alice", csrf, webauthntest.Options{})
+	f.s.gateFault = nil
+	readBody(res)
+	got, ok, err := f.s.passkeys.passkey(key)
+	if err != nil || !ok {
+		t.Fatalf("reading after login: %v %v", ok, err)
+	}
+	if got.SignCount != counterAhead {
+		t.Errorf("the counter is %d after a stale login, want it left at %d", got.SignCount, counterAhead)
+	}
+	if res.StatusCode != http.StatusUnauthorized {
+		t.Errorf("a stale login: status %d, want 401", res.StatusCode)
+	}
+}
+
+func TestAStepUpDoesNotLowerTheSignatureCounter(t *testing.T) {
+	f := localFixture(t, "")
+	alice := f.enrolled("alice", webauthn.AlgES256)
+	key := passkeyKey(alice.ID)
+	h, ch := f.stepUpBegin()
+	f.s.gateFault = movedCounter(t, f, key)
+	res := f.accountReq("POST", "/account/stepup/finish", "", f.assertionBody(alice, "alice", h, ch, webauthntest.Options{}))
+	f.s.gateFault = nil
+	readBody(res)
+	got, ok, err := f.s.passkeys.passkey(key)
+	if err != nil || !ok {
+		t.Fatalf("reading after step-up: %v %v", ok, err)
+	}
+	if got.SignCount != counterAhead {
+		t.Errorf("the counter is %d after a stale step-up, want it left at %d", got.SignCount, counterAhead)
+	}
+	if res.StatusCode != http.StatusUnauthorized || accountCookieOf(res) != "" {
+		t.Errorf("a stale step-up: status %d, want 401 and no session", res.StatusCode)
+	}
+}

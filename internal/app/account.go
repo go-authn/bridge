@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"crypto/subtle"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"slices"
@@ -587,9 +588,19 @@ func (s *server) accountStepUpFinish(w http.ResponseWriter, r *http.Request) {
 		refuse(fmt.Sprintf("%s: %v", rec.Login, err))
 		return
 	}
+	was := rec.SignCount
 	rec.SignCount, rec.BackupState, rec.LastUsed = res.SignCount, res.BackupState, s.now()
-	if err := s.passkeys.savePasskey(rec); err != nil {
+	_ = s.fault("verified") // a test acts here
+	still, err := s.passkeys.touchPasskey(rec, was)
+	if errors.Is(err, errCounterMoved) {
+		refuse("the signature counter of the key moved while it was being verified")
+		return
+	}
+	if err != nil {
 		s.logf("local: storing the counter of a passkey of %s: %v", rec.Login, err)
+	} else if !still {
+		refuse("the key was removed while it was being verified")
+		return
 	}
 	who := s.localPerson(acct, rec)
 	if why := s.refused(who); why != "" {
