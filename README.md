@@ -447,8 +447,20 @@ mail {
   password_from = "systemd-creds:smtp-password"      # a secretsource reference to the SMTP password
   from          = "authn-bridge@example.org"
   # window      = "10m"                                # least time between two mails to one account (1m to 24h)
+  # test_to     = "postmaster@example.org"             # where `authn-bridge mail-test` sends (one bare address)
 }
 ```
+
+- **Testing it: `authn-bridge mail-test`.** `authn-bridge mail-test --config DIR [address]`
+  sends one fixed plain-text mail (`authn-bridge: SMTP test`, naming the issuer and
+  the time) through the same sender as the notices and invitations, and prints the
+  server's final reply. The recipient is the address given (exactly one bare
+  address) or `test_to`; with neither it refuses. A failure exits non-zero and
+  names the stage (`dial`, `TLS`, `AUTH`, `MAIL/RCPT`, `DATA`); the password is
+  never printed. With `password_from = "systemd-creds:..."` it must run inside a
+  unit, so from a shell it refuses and gives the recipe:
+  `sudo systemd-run --pipe --wait -p User=authn-bridge -p LoadCredentialEncrypted=smtp-password:/etc/credstore.encrypted/smtp-password /usr/local/bin/authn-bridge mail-test --config /etc/authn-bridge`
+  (see [docs/install.md](docs/install.md)).
 
 - **Who is told.** The `mail` of the account in the local accounts file, as
   the bridge knows it. Never an address taken from the request. It needs a

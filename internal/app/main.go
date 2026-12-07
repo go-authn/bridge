@@ -124,11 +124,7 @@ func newRootCmd(out io.Writer) *cobra.Command {
 				fmt.Fprintf(out, "admins        %d (%s), %d allowed authenticator model(s)\n", len(l.adminSet), inv, len(l.aaguidSet))
 			}
 			if m := cfg.Mail; m != nil {
-				if m.unresolved != "" {
-					fmt.Fprintf(out, "mail          %s:%d as %s, credential %s: resolved only inside the service\n", m.Host, m.Port, m.Username, m.unresolved)
-				} else {
-					fmt.Fprintf(out, "mail          %s:%d as %s, password read\n", m.Host, m.Port, m.Username)
-				}
+				fmt.Fprintln(out, m.checkLine())
 			}
 			fmt.Fprintf(out, "federation    %d IdPs, %d usable here, valid until %s\n", len(md.IdPs), usable, md.ValidUntil.Format(time.RFC3339))
 			if k := cfg.Kerberos; k != nil {
@@ -230,6 +226,7 @@ func newRootCmd(out io.Writer) *cobra.Command {
 	keygen.Flags().StringVar(&saltFile, "salt", "", "where to write the subject salt")
 	keygen.Flags().StringVar(&sshCAFile, "ssh-ca", "", "where to write an Ed25519 SSH certificate authority key")
 	root.AddCommand(keygen)
+	root.AddCommand(newMailTestCmd(out, func() []string { return files }))
 	root.AddCommand(newTokenCmd(out))
 	root.AddCommand(newSSHCertCmd(out))
 	root.AddCommand(newNFSCertCmd(out))

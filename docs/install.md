@@ -387,8 +387,29 @@ LoadCredentialEncrypted=smtp-password:/etc/credstore.encrypted/smtp-password
 mail {
   # ...
   password_from = "systemd-creds:smtp-password"   # reads $CREDENTIALS_DIRECTORY/smtp-password
+  test_to       = "postmaster@example.org"        # where `authn-bridge mail-test` sends
 }
 ```
+
+**Testing the setup.** `authn-bridge mail-test --config DIR [address]` sends ONE
+plain-text mail (subject `authn-bridge: SMTP test`, the body names the issuer and
+the time) through the same sender code as the invitations and the notices, and
+prints the SMTP server's final reply. It sends to `test_to`; an address on the
+command line overrides it (exactly one bare address, at most 254 octets, local
+part at most 64: RFC 5321 4.5.3.1); with neither it refuses and names `test_to`.
+A failure exits non-zero and names the stage: `dial`, `TLS`, `AUTH`,
+`MAIL/RCPT` or `DATA`. The password is never printed, not even when the server
+echoes it back.
+
+A systemd credential exists only inside a unit, so from a shell `mail-test`
+refuses and prints this recipe: it runs the command in a transient unit that loads
+the sealed credential.
+
+```sh
+sudo systemd-run --pipe --wait -p User=authn-bridge -p LoadCredentialEncrypted=smtp-password:/etc/credstore.encrypted/smtp-password /usr/local/bin/authn-bridge mail-test --config /etc/authn-bridge
+```
+
+`authn-bridge check` shows the address on its mail line (`test mail → ...`).
 
 The service refuses to start if the credential is missing, and the error names
 the `LoadCredentialEncrypted=` line to check. `authn-bridge check`, run from a
