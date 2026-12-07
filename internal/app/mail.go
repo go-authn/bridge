@@ -131,8 +131,9 @@ func (m *mailBlock) check() error {
 	if err != nil {
 		// A systemd credential exists only inside the unit that loads it
 		// (LoadCredentialEncrypted= puts it in $CREDENTIALS_DIRECTORY): `check`,
-		// run from a shell, cannot see it, and says so instead of failing. The
-		// service itself (outside false) refuses to start without it.
+		// run from a shell, cannot see it unless root (it is read from
+		// /etc/credstore.encrypted), and says so instead of failing. The service and
+		// `mail-test` (outside false) refuse to go on without it.
 		if name, ok := strings.CutPrefix(ref, "systemd-creds:"); ok && m.outside && os.Getenv("CREDENTIALS_DIRECTORY") == "" {
 			m.unresolved = name
 			return nil

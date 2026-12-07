@@ -125,13 +125,20 @@ func (s *server) inviteAllowed(admin string) bool {
 	return true
 }
 
-func (s *server) accountInvite(w http.ResponseWriter, r *http.Request) {
+// adminGate is what every administrators' page does before its own work: the
+// page exists only with a local block, a mail block and an administrator; a POST
+// comes from this provider's own page (same origin, a form no larger than
+// inviteFormMax, the page's CSRF token); the session is a fresh passkey step-up
+// of an administrator (adminRefusal). action names the page in the audit line
+// and the counter, denied is what a refused person is told. When ok is false the
+// answer is already written.
+func (s *server) adminGate(w http.ResponseWriter, r *http.Request, action, denied string) (csrf string, sess *accountSession, addr string, ok bool) {
 	l := s.cfg.Local
 	if l == nil || s.cfg.Mail == nil || len(l.adminSet) == 0 || (r.Method != http.MethodGet && r.Method != http.MethodPost) {
 		http.NotFound(w, r)
 		return
 	}
-	addr := s.clientAddr(r)
+	addr = s.clientAddr(r)
 	if r.Method == http.MethodPost {
 		r.Body = http.MaxBytesReader(w, r.Body, inviteFormMax)
 		if err := r.ParseForm(); err != nil || !s.sameOrigin(r) {
@@ -142,8 +149,8 @@ func (s *server) accountInvite(w http.ResponseWriter, r *http.Request) {
 	if s.accountThrottled(w, addr) {
 		return
 	}
-	k, sess, ok := s.session(r)
-	if !ok {
+	k, sess, found := s.session(r)
+	if !found {
 		if r.Method == http.MethodGet {
 			http.Redirect(w, r, s.cfg.Issuer+"/account", http.StatusFound)
 			return
@@ -152,23 +159,31 @@ func (s *server) accountInvite(w http.ResponseWriter, r *http.Request) {
 		s.page(w, http.StatusUnauthorized, "The confirmation has expired: confirm again from your account page.")
 		return
 	}
-	csrf := s.accountCSRF(k)
+	csrf = s.accountCSRF(k)
 	if r.Method == http.MethodPost {
 		if csrf == "" || subtle.ConstantTimeCompare([]byte(r.PostForm.Get("csrf")), []byte(csrf)) != 1 {
 			s.localLimit.failed(addr, "")
-			s.logf("account: audit: invite: a request without its page's token (%s, from %s)", orUnnamed(sess.who.username), addr)
+			s.logf("account: audit: %s: a request without its page's token (%s, from %s)", action, orUnnamed(sess.who.username), addr)
 			s.page(w, http.StatusForbidden, "The request did not come from this page.")
 			return
 		}
 	}
 	if why := s.adminRefusal(sess); why != "" {
-		s.logf("account: audit: invite refused for %s from %s: %s", orUnnamed(sess.who.username), addr, why)
-		s.counters.inc("bridge_logins_total", "account_invite_refused")
-		msg := "You may not invite accounts."
+		s.logf("account: audit: %s refused for %s from %s: %s", action, orUnnamed(sess.who.username), addr, why)
+		s.counters.inc("bridge_logins_total", "account_"+strings.ReplaceAll(action, "-", "_")+"_refused")
+		msg := denied
 		if sess.credential != "" && s.isAdmin(sess.who) && strings.Contains(why, "older") {
 			msg = "Confirm again with your key, then open this page within three minutes."
 		}
 		s.page(w, http.StatusForbidden, msg)
+		return
+	}
+	return csrf, sess, addr, true
+}
+
+func (s *server) accountInvite(w http.ResponseWriter, r *http.Request) {
+	csrf, sess, addr, ok := s.adminGate(w, r, "invite", "You may not invite accounts.")
+	if !ok {
 		return
 	}
 	if r.Method == http.MethodGet {

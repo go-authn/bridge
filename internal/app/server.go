@@ -129,6 +129,10 @@ type server struct {
 	// guards adminInvites, the instants of each administrator's recent ones.
 	adminMu      sync.Mutex
 	adminInvites map[string][]time.Time
+	// mailTests are the instants of the test mails each administrator sent and
+	// of all of them (mailTestAllowed); adminMu guards both.
+	mailTests    map[string][]time.Time
+	mailTestsAll []time.Time
 
 	logMu sync.Mutex
 
