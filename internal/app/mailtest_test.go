@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -159,6 +160,73 @@ func TestMailTestNamesEachStage(t *testing.T) {
 	}
 }
 
+// A server that refuses the greeting (RFC 5321 3.1: 554) is a dial-stage failure,
+// on both ways in.
+func TestMailTestRefusedGreetingIsTheDialStage(t *testing.T) {
+	for _, security := range []string{"tls", "starttls"} {
+		f := smtpOK(security)
+		f.greet = "554 no service here"
+		tc := startSMTP(t, f, "127.0.0.1")
+		cfg, files, err := mailTestConfig(t, "127.0.0.1", fakePort(f), "", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg.Mail.Security = security
+		err = runMailTest(context.Background(), cfg, tc, files, "alice@example.org", time.Now(), &bytes.Buffer{})
+		if err == nil || !strings.Contains(err.Error(), "stage dial:") || !strings.Contains(err.Error(), "554") {
+			t.Errorf("%s: %v, want stage dial naming the 554", security, err)
+		}
+	}
+}
+
+// A message that cannot be written out is reported as the write failing, never
+// as a success or as the reply that was not read.
+func TestMailSendReportsAFailedWriteOfTheMessage(t *testing.T) {
+	f := smtpOK("tls")
+	f.reject = "HANGUP"
+	tc := startSMTP(t, f, "127.0.0.1")
+	m := f.block(t, "tls")
+	big := bytes.Repeat([]byte("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcd\r\n"), 1<<17) // 8 MiB
+	_, err := m.sendReply(context.Background(), tc, "alice@example.org", big)
+	var se *mailStageError
+	if !errors.As(err, &se) || se.Stage != stageData || !strings.Contains(err.Error(), "write") {
+		t.Errorf("%v, want stage DATA naming the write", err)
+	}
+}
+
+// A From that cannot be sent is refused before the server is spoken to.
+func TestMailTestRefusesAnUnsendableFrom(t *testing.T) {
+	f := smtpOK("tls")
+	tc := startSMTP(t, f, "127.0.0.1")
+	cfg, files, err := mailTestConfig(t, "127.0.0.1", fakePort(f), "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Mail.From = "bridge@example.org\r\nBcc: x@example.org"
+	err = runMailTest(context.Background(), cfg, tc, files, "alice@example.org", time.Now(), &bytes.Buffer{})
+	if err == nil || strings.Contains(err.Error(), "stage") || f.saw("MAIL") {
+		t.Errorf("%v (MAIL seen: %v), want a refusal before any session", err, f.saw("MAIL"))
+	}
+}
+
+// A configuration that does not load fails the command with its own error.
+func TestMailTestCommandReportsABadConfig(t *testing.T) {
+	var out bytes.Buffer
+	cmd := newMailTestCmd(&out, func() []string { return []string{filepath.Join(t.TempDir(), "absent.hcl")} })
+	cmd.SetArgs([]string{"alice@example.org"})
+	cmd.SetOut(&out)
+	cmd.SetErr(&out)
+	if err := cmd.Execute(); err == nil || strings.Contains(err.Error(), "stage") {
+		t.Errorf("%v, want a configuration error", err)
+	}
+}
+
+func TestScrubReplyMapsANewlineToASpace(t *testing.T) {
+	if got := scrubReply("250 a\nb\tc\x00d", &mailBlock{}); got != "250 a b\tc?d" {
+		t.Errorf("%q", got)
+	}
+}
+
 func TestMailTestRefusesBadAddresses(t *testing.T) {
 	f := smtpOK("tls")
 	tc := startSMTP(t, f, "127.0.0.1")
@@ -176,8 +244,8 @@ func TestMailTestRefusesBadAddresses(t *testing.T) {
 		"non ascii":     "é@example.org",
 	} {
 		out, err := runMailTestAgainst(t, f, tc, addr, "")
-		if err == nil {
-			t.Errorf("%s: %q accepted (%q)", name, addr, out)
+		if err == nil || !strings.HasPrefix(err.Error(), "address: ") {
+			t.Errorf("%s: %q gave %v (%q), want an address refusal", name, addr, err, out)
 		}
 	}
 	if f.mailCount() != 0 || f.saw("MAIL") {
