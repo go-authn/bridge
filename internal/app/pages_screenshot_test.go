@@ -203,9 +203,10 @@ func TestPageScreenshots(t *testing.T) {
 			Pressed string
 		}
 		var comboJSON string
-		// /ui.js is an external script and may run after the load event on a
-		// slow machine (a Windows runner failed here once): wait for it to
-		// hide the button rather than reading the page before it ran.
+		// The button is hidden by /ui.js. A Windows runner once read it still
+		// shown (GoShown true) on the first shot; the log cannot tell a
+		// navigation that returned early from a script that did not load, so
+		// wait (bounded) for the hide; if it never comes, this fails here.
 		if tn := templateOf(name); tn != "localenroll" && tn != "accountopen" && tn != "consent" {
 			p.waitFor("the script to hide the language button", `(() => { const g = document.getElementById("lang-go"); return !g || g.offsetParent === null; })()`)
 		}
