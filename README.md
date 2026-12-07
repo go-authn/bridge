@@ -44,7 +44,7 @@ saml {
   discovery = "https://discovery.renater.fr/renater"   # or leave it out for this provider's own list
   # idps    = ["https://idp.univ-example.example/idp/shibboleth"]   # restrict; one entry skips the choice
 
-  names             = { fr = "Passerelle OIDC de l'IRHC", en = "IRHC OIDC gateway" }
+  names             = { fr = "Passerelle OIDC d'exemple", en = "Example OIDC gateway" }
   technical_contact = "admin@example.org"
 }
 
@@ -812,7 +812,7 @@ the start) and is escaped on the page:
 
 ```hcl
 home {
-  title = "Mésocentre de Saclay"                     # optional heading
+  title = "Example computing centre"                 # optional heading
   link "Fileshare" { url = "https://files.example.org" }
 }
 ```
@@ -1181,7 +1181,7 @@ client "efp" {
   ssh_validity        = "1h"             # never longer than ssh_ca's, nor past the IdP's session
   ssh_extensions      = ["permit-pty"]   # none by default
   # ssh_source_address = ["192.0.2.0/24"]          # the source-address critical option
-  # ssh_domain_grants  = ["login.my-hpc.eu"]       # the hosting entity's hosts: see below
+  # ssh_domain_grants  = ["login.hpc.example"]     # the hosting entity's hosts: see below
 }
 ```
 

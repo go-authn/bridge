@@ -551,7 +551,7 @@ ssh_validity        = "2h"
 	}
 	// The domain patterns GÉANT's specification gives as examples are
 	// syntactically good: they wait only for the encoder.
-	for _, g := range []string{"test.example.com", "*.example.com", "prod-*.example.com", "*.*.example.com", "login.my-hpc.eu"} {
+	for _, g := range []string{"test.example.com", "*.example.com", "prod-*.example.com", "*.*.example.com", "login.hpc.example"} {
 		if err := domainPattern(g); err != nil {
 			t.Errorf("%s: %v", g, err)
 		}
