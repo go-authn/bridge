@@ -332,6 +332,10 @@ func TestTheRecordBoundsAreErrors(t *testing.T) {
 	if err := r.observe(&person{subject: "s", ids: ids("x", maxIdentityIDs), idp: "i"}); !errors.Is(err, errIdentityTooMany) {
 		t.Errorf("65 identifiers in one assertion: %v", err)
 	}
+	// 64 identifiers and a username: 65 keys, though neither list passes 64.
+	if err := r.observe(&person{subject: "s", ids: ids("y", maxIdentityIDs-1), username: "u", idp: "i"}); !errors.Is(err, errIdentityTooMany) {
+		t.Errorf("65 keys in one assertion: %v", err)
+	}
 	if err := r.observe(&person{subject: "s", ids: []string{strings.Repeat("l", maxIdentityLen+1)}, idp: "i"}); !errors.Is(err, errIdentityTooLong) {
 		t.Errorf("a long identifier: %v", err)
 	}
