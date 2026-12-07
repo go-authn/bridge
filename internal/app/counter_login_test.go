@@ -3,7 +3,9 @@
 package app
 
 import (
+	"bytes"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/go-authn/webauthn"
@@ -35,6 +37,19 @@ func movedCounter(t *testing.T, f *fixture, key string) func(string) error {
 	}
 }
 
+// capturedLog redirects the server's log to a buffer and returns a reader of it.
+func capturedLog(f *fixture) func() string {
+	var buf bytes.Buffer
+	f.s.logMu.Lock()
+	f.s.log = &buf
+	f.s.logMu.Unlock()
+	return func() string {
+		f.s.logMu.Lock()
+		defer f.s.logMu.Unlock()
+		return buf.String()
+	}
+}
+
 // removedKey removes the row of the key at the same point.
 func removedKey(t *testing.T, f *fixture, key string) func(string) error {
 	return func(p string) error {
@@ -54,11 +69,15 @@ func TestALoginRefusesAKeyRemovedWhileItWasVerified(t *testing.T) {
 	b := newBrowser(t)
 	csrf := f.openLocal(b, r.authURL())
 	f.s.gateFault = removedKey(t, f, passkeyKey(alice.ID))
+	logged := capturedLog(f)
 	res := f.passkeyLogin(b, alice, "alice", csrf, webauthntest.Options{})
 	f.s.gateFault = nil
 	readBody(res)
 	if res.StatusCode != http.StatusUnauthorized {
 		t.Errorf("a login on a key removed meanwhile: status %d, want 401", res.StatusCode)
+	}
+	if !strings.Contains(logged(), "the key was removed while it was being verified") {
+		t.Errorf("the login was not refused for the removed key; log: %q", logged())
 	}
 }
 
@@ -67,11 +86,17 @@ func TestAStepUpRefusesAKeyRemovedWhileItWasVerified(t *testing.T) {
 	alice := f.enrolled("alice", webauthn.AlgES256)
 	h, ch := f.stepUpBegin()
 	f.s.gateFault = removedKey(t, f, passkeyKey(alice.ID))
+	logged := capturedLog(f)
 	res := f.accountReq("POST", "/account/stepup/finish", "", f.assertionBody(alice, "alice", h, ch, webauthntest.Options{}))
 	f.s.gateFault = nil
 	readBody(res)
 	if res.StatusCode != http.StatusUnauthorized || accountCookieOf(res) != "" {
 		t.Errorf("a step-up on a key removed meanwhile: status %d, want 401 and no session", res.StatusCode)
+	}
+	// The later "account removed" check refuses a removed credential too, so the
+	// status cannot tell which refusal held: the reason does.
+	if !strings.Contains(logged(), "the key was removed while it was being verified") {
+		t.Errorf("the step-up was not refused for the removed key; log: %q", logged())
 	}
 }
 
