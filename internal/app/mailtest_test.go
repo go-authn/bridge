@@ -247,6 +247,26 @@ func TestMailTestRecipeQuotesEveryWordAndKeepsTheAddress(t *testing.T) {
 	}
 }
 
+func TestShellWordAndRecipeRefusals(t *testing.T) {
+	if w, err := shellWord(""); err != nil || w != "''" {
+		t.Errorf("empty word: %q, %v", w, err)
+	}
+	if _, err := mailTestRecipeFor("c", nil, "a\nb@example.org"); err == nil || !strings.Contains(err.Error(), "address:") {
+		t.Errorf("address with a newline: %v", err)
+	}
+	f := smtpOK("tls")
+	startSMTP(t, f, "127.0.0.1")
+	cfg, files, err := mailTestConfig(t, "127.0.0.1", fakePort(f), "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Mail.unresolved = "bad\nname"
+	err = runMailTest(context.Background(), cfg, nil, files, "alice@example.org", time.Now(), &bytes.Buffer{})
+	if err == nil || !strings.Contains(err.Error(), "no recipe can be printed") || strings.Contains(err.Error(), "systemd-run") {
+		t.Errorf("%v, want a refusal that prints no recipe", err)
+	}
+}
+
 func TestScrubReplyHidesAPasswordStraddlingTheOldCut(t *testing.T) {
 	m := &mailBlock{Username: "bridge", password: mailTestPassword}
 	in := strings.Repeat("x", 510) + mailTestPassword
