@@ -1,0 +1,2 @@
+go test fuzz v1
+string("state=a%0D%0ALocation%3A+https%3A%2F%2Fevil.example&client_id=ood")

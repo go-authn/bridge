@@ -109,14 +109,22 @@ func (s *server) consents() *consentState {
 	return c
 }
 
-// clientFingerprint changes when the client's registered scopes or the hosts
-// of its redirect URIs do.
+// clientFingerprint changes when the client's registered scopes, the hosts of
+// its web redirect URIs, or the schemes of its private-use ones do. A
+// private-use URI ("com.example.app:/cb") has no host, so its scheme is what
+// says which application receives the code (RFC 8252 7.1); it is kept as
+// "scheme://host", which no web host can spell (a host holds no slash), so the
+// fingerprint of a client with web redirects only is what it was.
 func clientFingerprint(c *clientBlock) string {
 	scopes := slices.Clone(c.Scopes)
 	slices.Sort(scopes)
 	var hosts []string
 	for _, r := range c.RedirectURIs {
 		if u, err := url.Parse(r); err == nil {
+			if u.Scheme != "http" && u.Scheme != "https" {
+				hosts = append(hosts, strings.ToLower(u.Scheme)+"://"+strings.ToLower(u.Host))
+				continue
+			}
 			hosts = append(hosts, strings.ToLower(u.Host))
 		}
 	}

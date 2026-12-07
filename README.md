@@ -44,7 +44,7 @@ saml {
   discovery = "https://discovery.renater.fr/renater"   # or leave it out for this provider's own list
   # idps    = ["https://idp.univ-example.example/idp/shibboleth"]   # restrict; one entry skips the choice
 
-  names             = { fr = "Passerelle OIDC de l'IRHC", en = "IRHC OIDC gateway" }
+  names             = { fr = "Passerelle OIDC d'exemple", en = "Example OIDC gateway" }
   technical_contact = "admin@example.org"
 }
 
@@ -447,8 +447,20 @@ mail {
   password_from = "systemd-creds:smtp-password"      # a secretsource reference to the SMTP password
   from          = "authn-bridge@example.org"
   # window      = "10m"                                # least time between two mails to one account (1m to 24h)
+  # test_to     = "postmaster@example.org"             # where `authn-bridge mail-test` sends (one bare address)
 }
 ```
+
+- **Testing it: `authn-bridge mail-test`.** `authn-bridge mail-test --config DIR [address]`
+  sends one fixed plain-text mail (`authn-bridge: SMTP test`, naming the issuer and
+  the time) through the same sender as the notices and invitations, and prints the
+  server's final reply. The recipient is the address given (exactly one bare
+  address) or `test_to`; with neither it refuses. A failure exits non-zero and
+  names the stage (`dial`, `TLS`, `AUTH`, `MAIL/RCPT`, `DATA`); the password is
+  never printed. With `password_from = "systemd-creds:..."` it must run inside a
+  unit, so from a shell it refuses and gives the recipe:
+  `sudo systemd-run --pipe --wait -p User=authn-bridge -p LoadCredentialEncrypted=smtp-password:/etc/credstore.encrypted/smtp-password /usr/local/bin/authn-bridge mail-test --config /etc/authn-bridge`
+  (see [docs/install.md](docs/install.md)).
 
 - **Who is told.** The `mail` of the account in the local accounts file, as
   the bridge knows it. Never an address taken from the request. It needs a
@@ -670,7 +682,15 @@ uses such an ID; rename it.
 
 A registered redirect URI must be canonical: `https://host[:port]/path`. A
 loopback or `http` redirect (a native app, RFC 8252 7.3) is **configuration-only**:
-it can be set on a configured `client`, never on a registered one. No
+it can be set on a configured `client`, never on a registered one. A
+configured redirect URI has the scheme `https`, `http` on a loopback host, or a
+lower-case reverse-domain private-use scheme of a native app
+(`com.example.app:/cb`, RFC 8252 7.1: labels of letters, digits and hyphens,
+none empty); anything else (`javascript:`, `data:`, `HTTPS://`, `a..b:x`) stops
+the file from loading, and so does an `https` or `http` URI with no host or with
+user information. `/authorize` compares a loopback redirect as sent, so
+`HTTP://127.0.0.1/cb` does not match `http://127.0.0.1/cb`. The consent
+fingerprint of a client covers the scheme of its private-use URIs. For a registered one: no
 userinfo, fragment, wildcard, default port, trailing dot, dot segment, backslash,
 lower-case percent-encoding or IP-literal host; at most 10 per client, 512
 bytes each. The stored client row carries its own HMAC-SHA-256 (key derived with
@@ -792,7 +812,7 @@ the start) and is escaped on the page:
 
 ```hcl
 home {
-  title = "Mésocentre de Saclay"                     # optional heading
+  title = "Example computing centre"                 # optional heading
   link "Fileshare" { url = "https://files.example.org" }
 }
 ```
@@ -1012,6 +1032,110 @@ Refresh tokens still rotate for every client, confidential ones included: RFC
 client nothing that does not refresh twice with one token -- and the portal
 spends its refresh token in one place for exactly that reason.
 
+## Logout: RP-Initiated Logout 1.0
+
+The discovery document advertises `end_session_endpoint`
+(`https://login.example.org/logout`), implementing
+[OpenID Connect RP-Initiated Logout 1.0](https://openid.net/specs/openid-connect-rpinitiated-1_0.html)
+(final, 2022-09-12). It answers `GET` and `POST` (§2) with `id_token_hint`,
+`logout_hint`, `client_id`, `post_logout_redirect_uri`, `state` and `ui_locales`.
+
+The bridge keeps no browser session: a login lives in a sealed cookie for as
+long as it takes. What it keeps, to know which clients a person is signed in to,
+is an **application session**, opened by each login at an identity provider.
+Every ID token of that login carries its `sid` claim, and the session record
+(in the `state` block when there is one) names the clients that got a token.
+Logging out ends that session: the refresh tokens, access tokens and
+unexchanged codes bought under it, and the person's open `/account` page.
+Another login of the same person, in another browser, is not touched.
+
+```hcl
+client "my-app" {
+  redirect_uris             = ["https://app.example.org/callback"]
+  post_logout_redirect_uris = ["https://app.example.org/signed-out"]   # up to 10
+}
+```
+
+| | |
+|---|---|
+| **`id_token_hint`** | an ID token **this provider** signed (any published key, a retired one too), `typ` `JWT`, `iss` this issuer. An access token, a logout token, a forged or other-issuer token is refused with a page: no redirect, no logout. Expired is accepted when its `sid` names a session still held for that client (§2); one whose session is not held, fresh or expired, proves nothing about this browser, and the person is asked |
+| **`client_id`** | must be the hint's `aud` when both are given, and a client of this provider |
+| **`post_logout_redirect_uri`** | compared **as a string** (no normalisation) against the client's `post_logout_redirect_uris` (§3). Absolute, `https` (or `http` to a loopback address), no fragment, no userinfo. A URI that is not one of the client's, or any URI without a client to check it against: a page, no redirect, and nothing is logged out (a client with no URIs at all: see below). `state` is added to the redirect when given |
+| **no valid hint** | the person is **asked** (§5, §6: a link or an `<img>` must not log anybody out): a page with a form that only this browser can post (a `Strict`, path-scoped cookie, a CSRF token, a same-origin check). "Yes" ends this browser's `/account` page and redirects to the registered URI; without a hint there is no `sid`, so no token is revoked. "No" changes nothing |
+| **bounds** | the hint ≤ 8 KiB, the URI ≤ 2 KiB, the others ≤ 512 bytes, a form body ≤ 16 KiB; a parameter given twice, or with a control character, is refused |
+
+`post_logout_redirect_uris` belongs to clients of the configuration file; a
+client registered from the web portal has none. Such a client's
+`post_logout_redirect_uri` is **ignored** (`mod_auth_openidc` always sends one):
+the person is asked, "yes" ends the session, and a "You are signed out." page
+is shown, never a redirect. A client that has URIs and is sent another one still
+gets the 400 page and nothing is logged out.
+
+**Who may end a session without a question.** Only a client that registered a
+`post_logout_redirect_uri` (it opted in), with an ID token whose `sid` names a
+session this provider holds *for that client*. Every other case asks (§2: the
+OP must ask when the ID token does not belong to the current session of the
+person at this browser), and the question's "yes" is what ends the session
+named by the hint, its record held or not, together with this browser's
+`/account` page. An ID token is a bearer: whoever it was shown to holds it
+(next to `id_token_claims`: for a client whose ID token *is* its credential, as
+with `opkssh`, every server it logs into does). A requester cannot be
+authenticated, so the registration is the only signal that a client wants
+logout to be immediate. A hint never ends another person's `/account` page.
+
+Without a `state` block a restart forgets the session records, so a logout by an
+expired hint, which Open OnDemand sends, shows the question instead of acting.
+A logout racing a token request (a refresh in flight) wins: the session's
+sid is remembered for an hour, and the request in flight is answered
+`invalid_grant`.
+
+### Open OnDemand (Apache `mod_auth_openidc`)
+
+[Open OnDemand](https://openondemand.org) signs in through Apache's
+`mod_auth_openidc`. Register it as a confidential client with PKCE
+(`S256`) and its logout landing page:
+
+```hcl
+client "ood-cholesky" {
+  secret_file               = "/etc/authn-bridge/ood.secret"
+  redirect_uris             = ["https://ood.example.org/oidc"]
+  post_logout_redirect_uris = ["https://ood.example.org/"]
+}
+```
+
+and, in `/etc/ood/config/ood_portal.yml` (settings from the
+[ood_portal.yml reference](https://osc.github.io/ood-documentation/latest/reference/files/ood-portal-yml.html)):
+
+```yaml
+oidc_uri: /oidc
+oidc_discover_uri: /discover
+auth:
+  - 'AuthType openid-connect'
+  - 'Require valid-user'
+oidc_provider_metadata_url: https://login.example.org/.well-known/openid-configuration
+oidc_client_id: ood-cholesky
+oidc_client_secret: <the content of ood.secret>
+oidc_remote_user_claim: preferred_username
+oidc_scope: "openid profile email"
+oidc_settings:
+  OIDCPKCEMethod: S256
+  OIDCPassIDTokenAs: serialized
+  OIDCProviderEndSessionEndpoint: https://login.example.org/logout
+logout_redirect: /oidc?logout=https%3A%2F%2Food.example.org%2F
+```
+
+`logout_redirect` is how OOD's own "Log Out" link reaches the provider
+([Configure Logout](https://osc.github.io/ood-documentation/latest/authentication/overview/configure-logout.html)):
+`mod_auth_openidc` ends its own session, then sends the browser to
+`OIDCProviderEndSessionEndpoint` with `id_token_hint` (the stored ID token,
+usually expired by then) and `post_logout_redirect_uri` set to the URL named by
+`logout=` (`oidc_logout`, `oidc_logout_build_op_request` in its
+[`src/handle/logout.c`](https://github.com/OpenIDC/mod_auth_openidc/blob/master/src/handle/logout.c)).
+`mod_auth_openidc` accepts only a URL of its own host there, so the URI in
+`post_logout_redirect_uris` must be exactly that URL, `https://ood.example.org/`
+above. It sends no `state` and no `client_id`; the hint alone says whose
+session ends.
+
 ## SSH certificates, for SFTP
 
 ```hcl
@@ -1057,7 +1181,7 @@ client "efp" {
   ssh_validity        = "1h"             # never longer than ssh_ca's, nor past the IdP's session
   ssh_extensions      = ["permit-pty"]   # none by default
   # ssh_source_address = ["192.0.2.0/24"]          # the source-address critical option
-  # ssh_domain_grants  = ["login.my-hpc.eu"]       # the hosting entity's hosts: see below
+  # ssh_domain_grants  = ["login.hpc.example"]     # the hosting entity's hosts: see below
 }
 ```
 
@@ -1638,9 +1762,10 @@ client "winpc-17" {
   cannot be authenticated with an empty secret.
 - The assertion (`client_assertion_type =
   urn:ietf:params:oauth:client-assertion-type:jwt-bearer`) has `iss` = `sub` =
-  the client ID, `aud` = the token endpoint (`<issuer>/token`) or the issuer,
-  `exp` at most five minutes ahead (a minute of clock skew is allowed, and
-  `exp - iat` is bounded too), and a `jti`. A `jti` is accepted once, until the
+  the client ID, `aud` = the issuer **alone** (a string, or an array of one;
+  RFC 10070 4: the token endpoint URL is refused, and so is any list that
+  holds other values beside the issuer), `exp` at most five minutes ahead (a
+  minute of clock skew is allowed, and `exp - iat` is bounded too), and a `jti`. A `jti` is accepted once, until the
   assertion would have expired; the cache holds 20000 and a full one refuses
   rather than forgets. `alg: none`, HMAC and every algorithm other than the
   three above are refused, and a key of another kind than the header says does

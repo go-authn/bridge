@@ -83,9 +83,16 @@ type server struct {
 
 	// refresh tokens, by token; and the ones already rotated away, by
 	// token, pointing at their family -- see rotate.
-	refresh  *ttl[*refreshGrant]
-	rotated  *ttl[string]
-	families *ttl[[]string]
+	refresh *ttl[*refreshGrant]
+	// sessions are the application sessions, by sid (session.go), and logouts the
+	// confirmations waiting for their answer (logout.go).
+	sessions *ttl[sessionRec]
+	// endedSIDs are the sessions logout ended, for a while (session.go).
+	endedSIDs *ttl[struct{}]
+	sessMu    sync.Mutex
+	logouts   *ttl[*pendingLogout]
+	rotated   *ttl[string]
+	families  *ttl[[]string]
 
 	// localLimit counts the refused passkey ceremonies of the local login
 	// (local.go), passkeys is the credentials and invitations in the state
@@ -183,11 +190,13 @@ type issuedToken struct {
 	// client's token is held to the client (userinfo), so deleting a client ends
 	// what it bought.
 	client string
+	// sid is the session the token was bought in (session.go): logout ends it.
+	sid string
 }
 
 // who is the person as refused() knows them, from what the token recorded.
 func (it issuedToken) who() *person {
-	return &person{username: it.username, idp: it.idp, subject: it.subject, credential: it.credential}
+	return &person{username: it.username, idp: it.idp, subject: it.subject, credential: it.credential, sid: it.sid}
 }
 
 // A grant is what a code stands for.
@@ -231,6 +240,9 @@ func newServer(cfg *config, log io.Writer) (*server, error) {
 	s.userCodes = newTTL[string](now).capped(maxPending).evicting()
 	s.tries = &attempts{m: map[string][]time.Time{}, now: now}
 	s.refresh = newTTL[*refreshGrant](now)
+	s.sessions = newTTL[sessionRec](now).capped(maxSessions).evicting()
+	s.endedSIDs = newTTL[struct{}](now).capped(maxSessions).evicting()
+	s.logouts = newTTL[*pendingLogout](now).capped(maxPending).evicting()
 	s.rotated = newTTL[string](now)
 	s.families = newTTL[[]string](now)
 	s.ssfStreams = newTTL[storedStream](now).capped(1000)
@@ -301,6 +313,10 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("/authorize", s.limited(s.authorize))
 	mux.HandleFunc("POST /token", s.token)
 	mux.HandleFunc("/userinfo", s.userinfo)
+	// RP-Initiated Logout 1.0 section 2: GET and POST (logout.go).
+	mux.HandleFunc("GET /logout", s.limited(s.logout))
+	mux.HandleFunc("POST /logout", s.limited(s.logout))
+	mux.HandleFunc("POST /logout/confirm", s.limited(s.logoutAnswer))
 	mux.HandleFunc("GET /saml/metadata", s.samlMetadata)
 	if s.cfg.Local != nil {
 		mux.HandleFunc("GET /login", s.loginMethod)
