@@ -249,13 +249,9 @@ func (a *clientAudit) append(row *auditRow) error {
 		}
 	}
 	key := auditSeqKey(row.Seq)
-	raw, err := signRow(a.key, clientAuditKind, key, row, func(m string) { row.MAC = m })
+	raw, mac, err := signRowMAC(a.key, clientAuditKind, key, row, func(m string) { row.MAC = m })
 	if err != nil {
 		return err
-	}
-	mac, ok := rawMAC(raw)
-	if !ok {
-		return errors.New("the audit row carries no MAC")
 	}
 	h := &auditHead{V: clientAuditV, First: first, Seq: row.Seq, Last: mac}
 	hraw, err := signRow(a.key, clientAuditHeadKind, auditHeadKey, h, func(m string) { h.MAC = m })
