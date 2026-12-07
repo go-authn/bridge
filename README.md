@@ -693,12 +693,19 @@ per change (administrator, action, client, name, scopes, credential, AAGUID,
 address, registry generation, digest of what was confirmed) is stored in the
 state table, signed with its own HKDF-derived HMAC key and chained to the
 previous record, so a deleted or changed record shows on the client's page
-("the audit log's chain is broken"); the newest 5000 are kept and 50 shown. It
-is also logged (`account: audit: client: ...`). Each other administrator is
-mailed one notice of their own (no secret, no link to follow), waiting at most
-10 seconds to learn whether it went out; one that could not be sent, or an
-audit record that could not be stored, is reported to the acting administrator
-in the response's `warnings` and counted in
+("the audit log's chain is broken"); the newest 5000 are kept and 50 shown. A
+signed head record (first and last sequence number, MAC of the newest record),
+written in the same transaction as each record, anchors the chain: records
+deleted at either end, or all of them, are shown too. Deleting the records AND
+the head leaves what looks like a fresh chain, which only the logs reveal. A
+chain with anything wrong is never extended or written over: client changes are
+refused (503, nothing changed) until an operator repairs the state table. An
+audit record that cannot be stored after a change ran is a 500 that says the
+change was made. It is also logged (`account: audit: client: ...`). Each other
+administrator is mailed one notice of their own (no secret, no link to follow),
+waiting at most 10 seconds to learn whether it went out; one that could not be
+sent is reported to the acting administrator in the response's `warnings` and
+counted in
 `bridge_client_notify_failures_total` and `bridge_client_audit_failures_total`;
 `bridge_client_notify_last_failure_timestamp_seconds` gives the time of the
 last failed notice. `/readyz` is not changed by them: the endpoint library can

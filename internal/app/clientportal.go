@@ -182,6 +182,8 @@ func (s *server) accountClients(w http.ResponseWriter, r *http.Request) {
 		n, last, err := s.clients.audit.unseen(sess)
 		if err != nil {
 			s.logf("account: audit: client list: reading the audit log for %s: %v", sess, err)
+			// Nothing is not "no changes": say that the count is unknown.
+			warnings = append([]string{"changes by other administrators could not be checked: the audit log could not be read"}, warnings...)
 		} else {
 			banner = n
 			if last > 0 {
@@ -227,7 +229,11 @@ func (s *server) clientHistory(id string) (rows []auditView, broken bool) {
 			continue
 		}
 		if len(rows) < maxAuditShown {
-			rows = append(rows, auditView{When: time.Unix(e.At, 0).UTC().Format("2006-01-02 15:04 MST"),
+			when := ""
+			if e.At != 0 {
+				when = time.Unix(e.At, 0).UTC().Format("2006-01-02 15:04 MST")
+			}
+			rows = append(rows, auditView{When: when,
 				Admin: portalText(e.Admin, 64), Action: portalText(e.Action, 64), Broken: portalText(e.Broken, portalTextMax)})
 		}
 	}

@@ -10,16 +10,30 @@ v0.23.6 are described in their [GitHub releases](https://github.com/go-authn/bri
   HMAC-signed audit record is stored per change (admin, action, client, name,
   scopes, credential, AAGUID, address, generation, digest) and shown on the
   client's page, which says so when the chain is broken (a deleted or changed
-  row). Each other administrator is mailed one notice (no secret, no link to
-  follow); a notice or audit record that cannot be sent or stored is reported
+  row). The chain is anchored: a MAC'd head record (first and last sequence
+  number, MAC of the newest row) is written in the same transaction as each
+  row, so a row deleted at the start or the end, or the whole chain, is seen.
+  A chain with anything wrong is never written over: the next change is
+  refused (503, before the action runs) until an operator repairs it; a row
+  whose MAC fails keeps the place its key gives, not the one its text claims.
+  If the audit record of a change that already ran cannot be stored, the
+  administrator gets a 500 that says the change was made, not a 200 with a
+  warning. A stored change count that does not decode refuses with its own
+  503 ("the change limit could not be checked"), not "too many changes"; the
+  clients list says when the changes of others could not be checked; a row
+  records the client as it was before the action, with its scopes quoted in
+  the log. Each other administrator is mailed one notice (no secret, no link
+  to follow); a notice that cannot be sent is reported
   to the acting administrator and counted in
   `bridge_client_notify_failures_total` / `bridge_client_audit_failures_total`
   (and `bridge_client_notify_last_failure_timestamp_seconds`); `/readyz` is
   unchanged, since its endpoint can only fail readiness. With two or more
   administrators the list shows a banner of the changes since the last visit.
   An administrator makes at most 20 changes an hour, checked at begin and
-  again at finish. Disable and remove go through the same conditional write as
-  the other changes. `max_clients` counts active, disabled and pending clients,
+  again at finish. `setStatusIf` and `removeIf`, the conditional forms of
+  disable and remove, exist and are tested, but nothing calls them yet: the
+  command line still uses the unconditional `setStatus` and `remove`, and the
+  portal actions that will use them come in a later step. `max_clients` counts active, disabled and pending clients,
   not tombstones.
 - Client registration, step 6 part (b1): the findings deferred from the 6a
   review. A stale WebAuthn assertion no longer LOWERS a passkey's stored
