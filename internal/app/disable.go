@@ -55,6 +55,11 @@ type disabledEntry struct {
 	// them whether or not anything of theirs is live here (refused computes
 	// their public and pairwise subs).
 	Sub string `json:"sub,omitempty"`
+	// IdPs are the institutions the person was recorded at, when they were
+	// disabled: a login there that nothing records is refused while the entry
+	// lasts (guards). Empty, as in an entry made before this field or for a
+	// person nothing was recorded for, it is every institution.
+	IdPs []string `json:"idps,omitempty"`
 }
 
 func (e disabledEntry) inForce(now time.Time) bool {
@@ -295,22 +300,33 @@ func (s *server) disabledPerson(who *person, now time.Time) bool {
 	return s.disabled.personAny(names, ids, now) || s.disabledBySub(ids, now)
 }
 
-// loginRefused is refused at the end of a login: the assertion's identifiers
-// are first recorded as one person, then held to the disabled list; and a login
-// that carries no username, from an IdP that has released one, is refused while
-// anybody is disabled -- the identifiers it does carry cannot be tied to a
-// person disabled by name, and the next IdP release policy must not lift it.
+// loginRefused is refused at the end of a login, in this order:
+//
+//  1. the disabled list, under every identifier recorded with the login's. A
+//     refused login records nothing: it must not tie a person to anybody.
+//  2. the guard. What a record holds is identifiers seen together; an
+//     identifier it has never seen cannot be shown NOT to be a disabled
+//     person's, whose IdP releases another one at the next login. So while a
+//     person is disabled, a login at an institution they were recorded at is
+//     let in only when something of it is already recorded: the person is
+//     known, and not the disabled one. The price is that nobody new, and
+//     nobody the record has forgotten (a restart without a state block), gets
+//     in there until the entry ends or is lifted.
+//  3. the record. It cannot be written (full, too many identifiers): while
+//     anybody is disabled, that login is refused rather than let in unrecorded.
 func (s *server) loginRefused(who *person) string {
-	if !s.isLocal(who) {
-		if err := s.identities.observe(who); err != nil {
-			s.logf("identities: recording the identifiers of a login via %s: %v", who.idp, err)
-		}
-	}
-	if why := s.refused(who); why != "" {
+	if why := s.refused(who); why != "" || s.isLocal(who) {
 		return why
 	}
-	if who.username == "" && !s.isLocal(who) && s.identities.releasedUsername(who.idp) && s.disabled.anyPerson(s.now()) {
-		return "username withheld by an identity provider that released it before"
+	now := s.now()
+	if s.disabled.guards(who.idp, now) && !s.identities.known(who) {
+		return "person disabled"
+	}
+	if err := s.identities.observe(who); err != nil {
+		s.logf("identities: ALERT: cannot record the identifiers of a login via %s: %v", who.idp, err)
+		if s.disabled.anyPerson(now) {
+			return "person disabled"
+		}
 	}
 	return ""
 }
@@ -327,7 +343,8 @@ func (s *server) disablePerson(username, reason, by string, until time.Time) (di
 	if !until.IsZero() && !until.After(now) {
 		return disabledEntry{}, revoked{}, fmt.Errorf("%w: it would already have ended", errBadDisable)
 	}
-	e := disabledEntry{Reason: reason, By: by, Since: now, Until: until, Subjects: s.entrySubjects(name)}
+	subjects, idps := s.entrySubjects(name)
+	e := disabledEntry{Reason: reason, By: by, Since: now, Until: until, Subjects: subjects, IdPs: idps}
 	if !strings.Contains(name, "@") {
 		e.Sub = name
 	}
@@ -444,23 +461,42 @@ func (s *server) subjectsOf(name string) []string {
 // and every identifier ever recorded for the person (identities.go), as what
 // the IdP releases next is not what it released when the grants were made.
 // Revocation keeps to subjectsOf: nothing is live under the others.
-func (s *server) entrySubjects(name string) []string {
+//
+// It also returns the IdPs the person was recorded at: the institutions the
+// entry guards. Nil when that cannot be said -- nothing is recorded, or some
+// identifier is known only from a live grant -- which guards every one.
+func (s *server) entrySubjects(name string) (subjects, idps []string) {
 	out := s.subjectsOf(name)
-	for _, id := range s.identities.subjectsFor(name, func(id string) []string {
-		subs := []string{(&person{subject: id}).sub(s.cfg.salt, &clientBlock{Subject: "public"})}
-		for i := range s.cfg.Clients {
-			if c := &s.cfg.Clients[i]; c.Subject == "pairwise" {
-				subs = append(subs, (&person{subject: id}).sub(s.cfg.salt, c))
+	var subsOf func(id string) []string
+	if !strings.Contains(name, "@") { // an address is not a sub
+		subsOf = func(id string) []string {
+			subs := []string{(&person{subject: id}).sub(s.cfg.salt, &clientBlock{Subject: "public"})}
+			for i := range s.cfg.Clients {
+				if c := &s.cfg.Clients[i]; c.Subject == "pairwise" {
+					subs = append(subs, (&person{subject: id}).sub(s.cfg.salt, c))
+				}
 			}
+			return subs
 		}
-		return subs
-	}) {
+	}
+	recorded, where := s.identities.subjectsFor(name, subsOf)
+	complete := len(recorded) > 0
+	for _, id := range out {
+		if !slices.Contains(recorded, id) {
+			complete = false
+		}
+	}
+	for _, id := range recorded {
 		if !slices.Contains(out, id) {
 			out = append(out, id)
 		}
 	}
 	sort.Strings(out)
-	return out
+	if !complete {
+		return out, nil
+	}
+	sort.Strings(where)
+	return out, slices.Compact(where)
 }
 
 func untilText(t time.Time) string {
@@ -492,6 +528,19 @@ func (s *server) disabledBySub(ids []string, now time.Time) bool {
 			if c := &s.cfg.Clients[i]; c.Subject == "pairwise" && slices.Contains(subs, who.sub(s.cfg.salt, c)) {
 				return true
 			}
+		}
+	}
+	return false
+}
+
+// guards says whether a person entry in force guards idp: lists it, or lists
+// none.
+func (s *disabledList) guards(idp string, now time.Time) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, e := range s.People {
+		if e.inForce(now) && (len(e.IdPs) == 0 || slices.Contains(e.IdPs, idp)) {
+			return true
 		}
 	}
 	return false

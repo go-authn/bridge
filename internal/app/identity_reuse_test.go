@@ -12,8 +12,10 @@ package app
 // released one is refused while anybody is disabled.
 
 import (
+	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -67,8 +69,11 @@ func TestDisabledByUsernameWithLiveTokens(t *testing.T) {
 	if _, err := f.deviceLogin(alice); err != nil {
 		t.Fatal(err)
 	}
-	if got := outcome(t, f, assertionOpts{eptid: "opaque-alice"}); got != outIn {
-		t.Fatalf("before any disabling, a login without a username is %s", got)
+	if got := outcome(t, f, assertionOpts{eppn: alice.eppn, eptid: "opaque-alice"}); got != outIn {
+		t.Fatalf("before any disabling, a login with a new identifier is %s", got)
+	}
+	if got := outcome(t, f, bob); got != outIn {
+		t.Fatalf("bob before any disabling: %s", got)
 	}
 	if _, err := c.DisablePerson(t.Context(), &adminv1.DisablePersonRequest{Username: alice.eppn, Reason: "test"}); err != nil {
 		t.Fatal(err)
@@ -77,8 +82,9 @@ func TestDisabledByUsernameWithLiveTokens(t *testing.T) {
 		{"eppn + subject-id, as before", alice, outRefused},
 		{"subject-id withheld, eppn released", assertionOpts{eppn: alice.eppn}, outRefused},
 		{"eppn withheld, the same subject-id released", assertionOpts{subjectID: alice.subjectID}, outRefused},
-		{"eppn + subject-id withheld, eduPersonTargetedID released", assertionOpts{eptid: "opaque-alice"}, outRefused},
-		{"eppn + subject-id withheld, persistent NameID only", assertionOpts{nameID: persistentNameID(f, "opaque-alice-2")}, outRefused},
+		{"eduPersonTargetedID seen with her eppn", assertionOpts{eptid: "opaque-alice"}, outRefused},
+		// Nothing ties this one to her: the guard refuses what is not known.
+		{"a persistent NameID never seen", assertionOpts{nameID: persistentNameID(f, "opaque-alice-2")}, outRefused},
 		{"bob", bob, outIn},
 	})
 }
@@ -92,6 +98,10 @@ func TestEveryIdentifierOfALoginIsChecked(t *testing.T) {
 	if got := outcome(t, f, both); got != outIn {
 		t.Fatalf("first login: %s", got)
 	}
+	other := assertionOpts{eppn: "other@" + idpScope, subjectID: "OTHER1@" + idpScope, eptid: "opaque-other"}
+	if got := outcome(t, f, other); got != outIn {
+		t.Fatalf("somebody else, first login: %s", got)
+	}
 	subject := idpEntity + "!z9y8x7@" + idpScope
 	sub := (&person{subject: subject}).sub(f.s.cfg.salt, &clientBlock{Subject: "public"})
 	if _, err := c.DisablePerson(t.Context(), &adminv1.DisablePersonRequest{Username: sub, Reason: "test"}); err != nil {
@@ -102,7 +112,7 @@ func TestEveryIdentifierOfALoginIsChecked(t *testing.T) {
 		{"subject-id withheld, eduPersonTargetedID released", assertionOpts{eptid: "opaque-zed"}, outRefused},
 		{"subject-id withheld, persistent NameID only", assertionOpts{nameID: persistentNameID(f, "nid-zed")}, outRefused},
 		{"first identifier unknown, another one is a disabled person's", assertionOpts{eppn: "new@" + idpScope, eptid: "opaque-zed"}, outRefused},
-		{"somebody else", assertionOpts{eppn: "other@" + idpScope, subjectID: "OTHER1@" + idpScope, eptid: "opaque-other"}, outIn},
+		{"somebody else", other, outIn},
 	})
 }
 
@@ -122,7 +132,7 @@ func TestIdentifiersSeenLaterAreRecordedForThePerson(t *testing.T) {
 	if _, err := f.s.revokePerson(alice.eppn); err != nil {
 		t.Fatal(err)
 	}
-	if got := f.s.entrySubjects(alice.eppn); len(got) != 3 {
+	if got, idps := f.s.entrySubjects(alice.eppn); len(got) != 3 || len(idps) != 1 {
 		t.Fatalf("entrySubjects after the tokens are gone: %q, want eppn, subject-id and targeted ID", got)
 	}
 	if _, err := c.DisablePerson(t.Context(), &adminv1.DisablePersonRequest{Username: alice.eppn, Reason: "test"}); err != nil {
@@ -143,53 +153,265 @@ func TestIdentityRecordSurvivesARestart(t *testing.T) {
 	f, _ := stateFixture(t)
 	f.deviceTokenAs("rclone", assertionOpts{eppn: alice.eppn, subjectID: alice.subjectID, eptid: "opaque-alice"}, "openid")
 	f.restart(t) // a new provider on the same database, nothing in memory
-	if !f.s.identities.releasedUsername(idpEntity) {
-		t.Error("the IdP that released a username is forgotten")
-	}
 	names, ids := f.s.identities.closure(&person{subject: idpEntity + "!" + strings.ToLower(alice.subjectID)})
 	if len(names) != 1 || len(ids) < 3 {
 		t.Errorf("closure after a restart: %q %q", names, ids)
 	}
 }
 
-// A username the IdP released before and now withholds is refused while
-// anybody is disabled -- and not before, nor for an IdP that never released one.
-func TestMissingUsernameFailsClosed(t *testing.T) {
+// While a person is disabled, an institution they were recorded at lets in
+// what is already recorded, and nothing else; lifting the entry lets it in.
+func TestUnknownIdentityAtAGuardedIdPIsRefused(t *testing.T) {
 	f, c, _ := disableFixture(t, false)
-	if _, err := f.deviceLogin(alice); err != nil {
+	known := assertionOpts{subjectID: "KNOWN@" + idpScope}
+	for _, o := range []assertionOpts{alice, known} {
+		if got := outcome(t, f, o); got != outIn {
+			t.Fatalf("nobody disabled: %s", got)
+		}
+	}
+	if _, err := c.DisablePerson(t.Context(), &adminv1.DisablePersonRequest{Username: alice.eppn, Reason: "test"}); err != nil {
 		t.Fatal(err)
 	}
-	only := assertionOpts{subjectID: "NEWBIE@" + idpScope}
-	if got := outcome(t, f, only); got != outIn {
-		t.Fatalf("nobody disabled: %s", got)
-	}
-	if _, err := c.DisablePerson(t.Context(), &adminv1.DisablePersonRequest{Username: "somebody-else@" + idpScope, Reason: "test"}); err != nil {
+	runOutcomes(t, f, []outcomeCase{
+		{"recorded, not the disabled one", known, outIn},
+		{"never recorded, with a username", bob, outRefused},
+		{"never recorded, without one", assertionOpts{subjectID: "NEWBIE@" + idpScope}, outRefused},
+	})
+	if _, err := c.EnablePerson(t.Context(), &adminv1.EnablePersonRequest{Username: alice.eppn}); err != nil {
 		t.Fatal(err)
-	}
-	if got := outcome(t, f, only); got != outRefused {
-		t.Errorf("username withheld while a person is disabled: %s", got)
 	}
 	if got := outcome(t, f, bob); got != outIn {
-		t.Errorf("a login with a username: %s", got)
+		t.Errorf("after the entry is lifted: %s", got)
 	}
 }
 
-// Not every case can be decided: a person never seen here, disabled by name,
-// arrives under an identifier nothing ties to the name. What is refused is
-// stated in the tests above; this one states what is not, so that a change to
-// it is deliberate.
-func TestUnlinkableIdentifierIsNotRefused(t *testing.T) {
+// A person never seen here, disabled by name or by sub, arrives under an
+// identifier nothing ties to the name, whichever the IdP releases: the guard
+// refuses them (it was the evasion of a disable by sub that 4e03d38 left).
+func TestAnUnlinkedIdentifierOfADisabledPersonIsRefused(t *testing.T) {
 	f, c, _ := disableFixture(t, false)
 	if _, err := c.DisablePerson(t.Context(), &adminv1.DisablePersonRequest{Username: alice.eppn, Reason: "test"}); err != nil {
 		t.Fatal(err)
 	}
-	// First, while no IdP has released a username here (the fail-closed rule
-	// of loginRefused would otherwise refuse it).
-	if got := outcome(t, f, assertionOpts{subjectID: alice.subjectID}); got != outIn {
-		t.Errorf("never seen, subject-id only: nothing ties it to the name: %s, want %s", got, outIn)
+	runOutcomes(t, f, []outcomeCase{
+		{"never seen, subject-id only", assertionOpts{subjectID: alice.subjectID}, outRefused},
+		{"by name", alice, outRefused},
+	})
+}
+
+// Disabled by sub, a person the IdP never released a username for comes back
+// under every other identifier: the three rows of the advisory's third scenario.
+func TestDisabledBySubIsEvadedByNoIdentifier(t *testing.T) {
+	f, c, _ := disableFixture(t, false)
+	first := assertionOpts{subjectID: "SUBONLY@" + idpScope}
+	if got := outcome(t, f, first); got != outIn {
+		t.Fatalf("first login: %s", got)
 	}
-	if got := outcome(t, f, alice); got != outRefused {
-		t.Errorf("by name: %s", got)
+	sub := (&person{subject: idpEntity + "!subonly@" + idpScope}).sub(f.s.cfg.salt, &clientBlock{Subject: "public"})
+	if _, err := c.DisablePerson(t.Context(), &adminv1.DisablePersonRequest{Username: sub, Reason: "test"}); err != nil {
+		t.Fatal(err)
+	}
+	runOutcomes(t, f, []outcomeCase{
+		{"as before", first, outRefused},
+		{"subject-id withheld, eptid released", assertionOpts{eptid: "opaque-sub"}, outRefused},
+		{"persistent NameID only", assertionOpts{nameID: persistentNameID(f, "opaque-sub-2")}, outRefused},
+		{"eppn released", assertionOpts{eppn: "subonly@" + idpScope}, outRefused},
+	})
+}
+
+// A restart without a state block, or on a database written before the record
+// existed, forgets who is who; the disabled entry does not forget where.
+func TestTheGuardOutlivesAnEmptyRecord(t *testing.T) {
+	f, c, _ := disableFixture(t, false)
+	if got := outcome(t, f, assertionOpts{eppn: alice.eppn, eptid: "opaque-alice"}); got != outIn {
+		t.Fatalf("first login: %s", got)
+	}
+	if _, err := c.DisablePerson(t.Context(), &adminv1.DisablePersonRequest{Username: alice.eppn, Reason: "test"}); err != nil {
+		t.Fatal(err)
+	}
+	f.s.identities = newIdentities(f.s.now)
+	runOutcomes(t, f, []outcomeCase{
+		{"eptid alone", assertionOpts{eptid: "opaque-alice"}, outRefused},
+		{"persistent NameID alone", assertionOpts{nameID: persistentNameID(f, "opaque-alice-2")}, outRefused},
+	})
+}
+
+// A refused login ties nobody to anybody: a disabled person who sends the
+// address of somebody else is refused and records nothing.
+func TestARefusedLoginIsNotRecorded(t *testing.T) {
+	f, c, _ := disableFixture(t, false)
+	for _, o := range []assertionOpts{alice, bob} {
+		if got := outcome(t, f, o); got != outIn {
+			t.Fatalf("first login: %s", got)
+		}
+	}
+	if _, err := c.DisablePerson(t.Context(), &adminv1.DisablePersonRequest{Username: alice.eppn, Reason: "test"}); err != nil {
+		t.Fatal(err)
+	}
+	before := f.s.identities.bytes
+	if got := outcome(t, f, assertionOpts{eppn: alice.eppn, subjectID: bob.subjectID, eptid: "attacker-eptid"}); got != outRefused {
+		t.Fatalf("disabled person with bob's subject-id: %s", got)
+	}
+	if after := f.s.identities.bytes; after != before {
+		t.Errorf("a refused login changed the record: %d bytes, then %d", before, after)
+	}
+	if got := outcome(t, f, bob); got != outIn {
+		t.Errorf("bob after: %s", got)
+	}
+}
+
+// At a bound the record says so: a login is let in while nobody is disabled,
+// and refused once somebody is.
+func TestAFullRecordFailsClosedWhileAPersonIsDisabled(t *testing.T) {
+	f, c, _ := disableFixture(t, false)
+	for _, o := range []assertionOpts{alice, bob} {
+		if got := outcome(t, f, o); got != outIn {
+			t.Fatalf("first login: %s", got)
+		}
+	}
+	f.s.identities.maxBytes = f.s.identities.bytes
+	more := assertionOpts{eppn: bob.eppn, subjectID: bob.subjectID, eptid: "bob-more"}
+	if got := outcome(t, f, more); got != outIn {
+		t.Fatalf("a full record, nobody disabled: %s", got)
+	}
+	if _, err := c.DisablePerson(t.Context(), &adminv1.DisablePersonRequest{Username: alice.eppn, Reason: "test"}); err != nil {
+		t.Fatal(err)
+	}
+	more.eptid = "bob-more-again"
+	if got := outcome(t, f, more); got != outRefused {
+		t.Errorf("a full record, somebody disabled: %s", got)
+	}
+	if got := outcome(t, f, bob); got != outIn {
+		t.Errorf("a login the record already holds: %s", got)
+	}
+}
+
+// The same username at two institutions is two people.
+func TestTheSameUsernameAtTwoIdPsIsTwoPeople(t *testing.T) {
+	f, _, _ := disableFixture(t, false)
+	a := &person{subject: idpEntity + "!a", username: "jdoe", idp: idpEntity}
+	b := &person{subject: otherIdP + "!b", username: "jdoe", idp: otherIdP}
+	for _, p := range []*person{a, b} {
+		if err := f.s.identities.observe(p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, ids := f.s.identities.closure(b); slices.Contains(ids, a.subject) {
+		t.Errorf("closure of B holds A: %q", ids)
+	}
+	sub := a.sub(f.s.cfg.salt, &clientBlock{Subject: "public"})
+	if _, _, err := f.s.disablePerson(sub, "test", "test", time.Time{}); err != nil {
+		t.Fatal(err)
+	}
+	now := f.s.now()
+	if !f.s.disabledPerson(a, now) {
+		t.Error("A is not disabled by her sub")
+	}
+	if f.s.disabledPerson(b, now) {
+		t.Error("B, who has A's username at another institution, is disabled")
+	}
+	if people, _ := f.s.disabled.list(now); len(people) != 1 || len(people[0].IdPs) != 1 || people[0].IdPs[0] != idpEntity {
+		t.Errorf("the entry guards %+v, want A's institution only", people)
+	}
+	if f.s.disabled.guards(otherIdP, now) || !f.s.disabled.guards(idpEntity, now) {
+		t.Error("the guard is not scoped to the institutions of the person")
+	}
+}
+
+// The bounds are errors, never a silent drop: past 64 identifiers, past the
+// length of one, past the rows and the bytes.
+func TestTheRecordBoundsAreErrors(t *testing.T) {
+	ids := func(prefix string, n int) []string {
+		var out []string
+		for i := range n {
+			out = append(out, fmt.Sprintf("%s%d", prefix, i))
+		}
+		return out
+	}
+	r := newIdentities(time.Now)
+	if err := r.observe(&person{subject: "s", ids: ids("x", maxIdentityIDs), idp: "i"}); !errors.Is(err, errIdentityTooMany) {
+		t.Errorf("65 identifiers in one assertion: %v", err)
+	}
+	if err := r.observe(&person{subject: "s", ids: []string{strings.Repeat("l", maxIdentityLen+1)}, idp: "i"}); !errors.Is(err, errIdentityTooLong) {
+		t.Errorf("a long identifier: %v", err)
+	}
+	// Two groups of 40, then a login that ties them: 80 do not fit.
+	for _, g := range []string{"a", "b"} {
+		if err := r.observe(&person{subject: g, ids: ids(g, 39), idp: "i"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tie := &person{subject: "a", ids: []string{"b0"}, idp: "i"}
+	if err := r.observe(tie); !errors.Is(err, errIdentityTooMany) {
+		t.Errorf("a merge past 64: %v", err)
+	}
+	if _, got := r.closure(&person{subject: "b"}); slices.Contains(got, "a0") {
+		t.Errorf("a refused merge was done: %q", got)
+	}
+	small := newIdentities(time.Now)
+	small.maxRows = 1
+	if err := small.observe(&person{subject: "s1", idp: "i"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := small.observe(&person{subject: "s2", idp: "i"}); !errors.Is(err, errIdentityFull) {
+		t.Errorf("past the rows: %v", err)
+	}
+	if err := small.observe(&person{subject: "s1", ids: []string{"more"}, idp: "i"}); err != nil {
+		t.Errorf("a person already there, at the bound: %v", err)
+	}
+	tiny := newIdentities(time.Now)
+	tiny.maxBytes = 10
+	if err := tiny.observe(&person{subject: "s", idp: "i"}); !errors.Is(err, errIdentityFull) {
+		t.Errorf("past the bytes: %v", err)
+	}
+}
+
+// Rows that share an identifier (a crash between the two writes of a merge)
+// become one person at load, whatever order the map gives them.
+func TestLoadMergesRowsThatShareAnIdentifier(t *testing.T) {
+	for range 40 {
+		r := newIdentities(time.Now)
+		later := time.Now().Add(time.Hour)
+		for k, row := range map[string]identityRow{
+			"p-1": {IDs: []string{"a", "b"}},
+			"p-2": {IDs: []string{"b"}},
+			"p-3": {IDs: []string{"c", "a"}},
+		} {
+			if err := r.rows.put(k, row, later); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := r.index(); err != nil {
+			t.Fatal(err)
+		}
+		_, ids := r.closure(&person{subject: "b"})
+		for _, want := range []string{"a", "b", "c"} {
+			if !slices.Contains(ids, want) {
+				t.Fatalf("closure of b: %q, want a, b and c", ids)
+			}
+		}
+		if len(r.groups) != 1 {
+			t.Fatalf("%d groups, want 1", len(r.groups))
+		}
+	}
+}
+
+// A lookup never waits for a write: closure answers while a writer holds the
+// writers' lock, which is held across the database.
+func TestClosureDoesNotWaitForAWriter(t *testing.T) {
+	r := newIdentities(time.Now)
+	r.wmu.Lock()
+	defer r.wmu.Unlock()
+	done := make(chan struct{})
+	go func() {
+		r.closure(&person{subject: "s", username: "u", idp: "i"})
+		r.known(&person{subject: "s"})
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("closure waits for the writers' lock")
 	}
 }
 
@@ -203,8 +425,10 @@ func TestAccountConfirmationRefusesADisabledPerson(t *testing.T) {
 		body := readBody(res)
 		return res.StatusCode, openHandleField.MatchString(body)
 	}
-	if st, h := confirm(alice); st != 200 || !h {
-		t.Fatalf("before any disabling: %d, handle %v", st, h)
+	for _, o := range []assertionOpts{alice, bob} {
+		if st, h := confirm(o); st != 200 || !h {
+			t.Fatalf("before any disabling: %d, handle %v", st, h)
+		}
 	}
 	if _, _, err := f.s.disablePerson(alice.eppn, "test", "test", time.Time{}); err != nil {
 		t.Fatal(err)
@@ -223,39 +447,34 @@ func TestAccountConfirmationRefusesADisabledPerson(t *testing.T) {
 	}
 }
 
-// A provider with no record (nil) answers as one with an empty record, and a
-// login with no subject is not recorded.
+// A login with no subject is not recorded, and an empty name names nobody.
 func TestIdentityRecordEdges(t *testing.T) {
-	var none *identities
-	if err := none.observe(&person{subject: "s", username: "u", idp: "i"}); err != nil {
-		t.Error(err)
-	}
-	if err := none.persist(nil); err != nil {
-		t.Error(err)
-	}
-	if none.releasedUsername("i") || none.subjectsFor("u", nil) != nil {
-		t.Error("a nil record knows something")
-	}
-	names, ids := none.closure(&person{subject: "s", username: "U", ids: []string{"a"}})
-	if len(names) != 1 || names[0] != "u" || len(ids) != 2 {
-		t.Errorf("closure of a nil record: %q %q", names, ids)
-	}
-
 	r := newIdentities(time.Now)
 	if err := r.observe(&person{username: "u", idp: "i"}); err != nil {
 		t.Fatal(err)
 	}
-	if r.releasedUsername("i") {
+	if r.known(&person{username: "u", idp: "i"}) {
 		t.Error("a login with no subject was recorded")
 	}
-	if got := r.subjectsFor("", nil); got != nil {
-		t.Errorf("subjectsFor an empty name: %q", got)
+	if ids, idps := r.subjectsFor("", nil); ids != nil || idps != nil {
+		t.Errorf("subjectsFor an empty name: %q %q", ids, idps)
 	}
-	if err := r.observe(&person{subject: "s", username: "u", idp: "i"}); err != nil {
+	if err := r.observe(&person{subject: "s", username: "U", idp: "i"}); err != nil {
 		t.Fatal(err)
 	}
-	if got := r.subjectsFor("", func(string) []string { return []string{""} }); got != nil {
-		t.Errorf("subjectsFor an empty name: %q", got)
+	if ids, _ := r.subjectsFor("", func(string) []string { return []string{""} }); ids != nil {
+		t.Errorf("subjectsFor an empty name: %q", ids)
+	}
+	names, ids := r.closure(&person{subject: "s", idp: "i"})
+	if len(names) != 1 || names[0] != "u" || len(ids) != 2 {
+		t.Errorf("closure: %q %q (the name is kept without its institution, folded)", names, ids)
+	}
+	// A name is not matched as a sub when the caller says it is an address.
+	called := false
+	r.subjectsFor("u@x", nil)
+	r.subjectsFor("zz", func(string) []string { called = true; return nil })
+	if !called {
+		t.Error("a sub is never looked for")
 	}
 }
 
