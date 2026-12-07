@@ -367,9 +367,8 @@ func (m *mailBlock) sendReply(ctx context.Context, tc *tls.Config, to string, ms
 		return "", stageErr(stageData, fmt.Errorf("DATA: %w", err))
 	}
 	c.Quit()
-	if len(text) > maxMailReply {
-		text = text[:maxMailReply]
-	}
+	// Not cut here: the caller scrubs the whole text and then bounds what it
+	// prints, so a secret straddling a cut is never half shown.
 	return fmt.Sprintf("%d %s", code, text), nil
 }
 

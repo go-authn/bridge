@@ -221,6 +221,46 @@ func TestMailTestCommandReportsABadConfig(t *testing.T) {
 	}
 }
 
+func TestMailTestRecipeQuotesEveryWordAndKeepsTheAddress(t *testing.T) {
+	got, err := mailTestRecipeFor("smtp-password", []string{"/etc/b.hcl", "/srv/my dir/c.hcl"}, "o'neil@example.org")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "sudo systemd-run --pipe --wait -p User=authn-bridge -p LoadCredentialEncrypted=smtp-password:/etc/credstore.encrypted/smtp-password /usr/local/bin/authn-bridge mail-test --config /etc/b.hcl --config '/srv/my dir/c.hcl' 'o'\\''neil@example.org'"
+	if got != want {
+		t.Errorf("got  %s\nwant %s", got, want)
+	}
+	rel, err := mailTestRecipeFor("c", []string{"conf.hcl"}, "")
+	if err != nil || !strings.Contains(rel, "--config /") || strings.HasSuffix(rel, " ") {
+		t.Errorf("a relative path must become absolute: %q, %v", rel, err)
+	}
+	for _, bad := range []string{"a;b\nrm", "x y", "a\x1bb"} {
+		if _, err := mailTestRecipeFor(bad, nil, ""); err == nil {
+			t.Errorf("credential %q accepted", bad)
+		}
+		if _, err := mailTestRecipeFor("c", []string{bad}, ""); err == nil {
+			t.Errorf("path %q accepted", bad)
+		}
+	}
+	if q, _ := mailTestRecipeFor("a;b$(x)", nil, ""); !strings.Contains(q, "'a;b$(x)'") {
+		t.Errorf("metacharacters not quoted: %q", q)
+	}
+}
+
+func TestScrubReplyHidesAPasswordStraddlingTheOldCut(t *testing.T) {
+	m := &mailBlock{Username: "bridge", password: mailTestPassword}
+	in := strings.Repeat("x", 510) + mailTestPassword
+	if got := scrubReply(in, m); strings.Contains(got, "s3cr") {
+		t.Errorf("part of the password shown: %q", got[500:])
+	}
+	for _, enc := range []*base64.Encoding{base64.URLEncoding, base64.RawURLEncoding} {
+		blob := enc.EncodeToString([]byte("\x00bridge\x00" + mailTestPassword))
+		if got := scrubReply("535 "+blob, m); strings.Contains(got, blob) {
+			t.Errorf("URL-safe blob shown: %q", got)
+		}
+	}
+}
+
 func TestScrubReplyMapsANewlineToASpace(t *testing.T) {
 	if got := scrubReply("250 a\nb\tc\x00d", &mailBlock{}); got != "250 a b\tc?d" {
 		t.Errorf("%q", got)

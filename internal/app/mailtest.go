@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -22,8 +23,63 @@ import (
 
 const (
 	mailTestSubject = "authn-bridge: SMTP test"
-	mailTestRecipe  = "sudo systemd-run --pipe --wait -p User=authn-bridge -p LoadCredentialEncrypted=%[1]s:/etc/credstore.encrypted/%[1]s /usr/local/bin/authn-bridge mail-test --config %[2]s"
+	mailTestRecipe  = "sudo systemd-run --pipe --wait -p User=authn-bridge -p LoadCredentialEncrypted=%[1]s:/etc/credstore.encrypted/%[1]s /usr/local/bin/authn-bridge mail-test%[2]s%[3]s"
 )
+
+// shellWord quotes s for a POSIX shell, so that the recipe printed for an
+// operator to paste cannot run anything but what it shows. Control characters
+// (a newline would end the command) are refused.
+func shellWord(s string) (string, error) {
+	if s == "" {
+		return "''", nil
+	}
+	safe := true
+	for _, r := range s {
+		if r < 0x20 || r == 0x7f || (r >= 0x80 && r < 0xa0) || r == '\u2028' || r == '\u2029' {
+			return "", fmt.Errorf("%q has a control character", s)
+		}
+		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("._/@:+=,-", r)) {
+			safe = false
+		}
+	}
+	if safe {
+		return s, nil
+	}
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'", nil
+}
+
+// mailTestRecipeFor is the systemd-run command that runs mail-test inside a
+// unit holding the sealed credential: absolute config paths (the transient unit
+// starts in /), the address when one was given, every word quoted.
+func mailTestRecipeFor(credential string, files []string, addr string) (string, error) {
+	cred, err := shellWord(credential)
+	if err != nil {
+		return "", fmt.Errorf("credential name: %w", err)
+	}
+	if len(files) == 0 {
+		files = []string{"/etc/authn-bridge"}
+	}
+	var cfgs strings.Builder
+	for _, f := range files {
+		if abs, err := filepath.Abs(f); err == nil {
+			f = abs
+		}
+		w, err := shellWord(f)
+		if err != nil {
+			return "", fmt.Errorf("config path: %w", err)
+		}
+		cfgs.WriteString(" --config " + w)
+	}
+	a := ""
+	if addr != "" {
+		w, err := shellWord(addr)
+		if err != nil {
+			return "", fmt.Errorf("address: %w", err)
+		}
+		a = " " + w
+	}
+	return fmt.Sprintf(mailTestRecipe, cred, cfgs.String(), a), nil
+}
 
 // checkLine is the mail line of `authn-bridge check`.
 func (m *mailBlock) checkLine() string {
@@ -82,11 +138,11 @@ func runMailTest(ctx context.Context, cfg *config, tc *tls.Config, files []strin
 		return fmt.Errorf("address: %w", err)
 	}
 	if m.unresolved != "" {
-		cfgs := "/etc/authn-bridge"
-		if len(files) > 0 {
-			cfgs = strings.Join(files, " --config ")
+		recipe, err := mailTestRecipeFor(m.unresolved, files, arg)
+		if err != nil {
+			return fmt.Errorf("password_from: the systemd credential exists only inside a unit, and $CREDENTIALS_DIRECTORY is not set here; no recipe can be printed: %w", err)
 		}
-		return fmt.Errorf("password_from: the systemd credential %[1]q exists only inside a unit, and $CREDENTIALS_DIRECTORY is not set here; run mail-test inside one:\n  "+mailTestRecipe, m.unresolved, cfgs)
+		return fmt.Errorf("password_from: the systemd credential %q exists only inside a unit, and $CREDENTIALS_DIRECTORY is not set here; run mail-test inside one:\n  %s", m.unresolved, recipe)
 	}
 	body := fmt.Sprintf("This is a test of the SMTP setup of the authn-bridge at %s.\n\nSent at %s.\n", cfg.Issuer, now.UTC().Format(time.RFC3339))
 	msg, err := buildMessage(m.From, to, mailTestSubject, now, body)
@@ -120,6 +176,9 @@ func scrubReply(s string, m *mailBlock) string {
 			base64.RawStdEncoding.EncodeToString([]byte(p)),
 			base64.RawStdEncoding.EncodeToString([]byte("\x00" + m.Username + "\x00" + p)),
 			base64.URLEncoding.EncodeToString([]byte(p)),
+			base64.RawURLEncoding.EncodeToString([]byte(p)),
+			base64.URLEncoding.EncodeToString([]byte("\x00" + m.Username + "\x00" + p)),
+			base64.RawURLEncoding.EncodeToString([]byte("\x00" + m.Username + "\x00" + p)),
 		} {
 			s = strings.ReplaceAll(s, secret, "***")
 		}
