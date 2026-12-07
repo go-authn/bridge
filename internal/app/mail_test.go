@@ -292,8 +292,9 @@ func TestMailRefusesAServerWithoutASupportedMechanism(t *testing.T) {
 		f.auth = auth
 		tc := startSMTP(t, f, "127.0.0.1")
 		err := sendTest(f.block(t, "tls"), tc)
-		if err != errMailNoAuth {
-			t.Errorf("%s: %v, want errMailNoAuth itself", name, err)
+		var se *mailStageError
+		if !errors.Is(err, errMailNoAuth) || !errors.As(err, &se) || se.Stage != stageAuth {
+			t.Errorf("%s: %v, want errMailNoAuth at stage AUTH", name, err)
 		}
 		if f.saw("MAIL") || f.saw("AUTH") {
 			t.Errorf("%s: the client went on after refusing: %q", name, f.cmds)
