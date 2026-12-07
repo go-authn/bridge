@@ -5,11 +5,21 @@ v0.23.6 are described in their [GitHub releases](https://github.com/go-authn/bri
 
 ## Unreleased
 
-- Tests only: the xmlsec1 judge skips (fails under `BRIDGE_REQUIRE_JUDGE`)
+## v0.52.1 — 2026-12-07
+
+- Documentation and tests use generic example names (#165); text only, no
+  behaviour change.
+
+- Tests only (#164): the xmlsec1 judge skips (fails under `BRIDGE_REQUIRE_JUDGE`)
   when xmlsec1 cannot wrap a session key: xmlsec1 1.3.13 built on OpenSSL 4.1.1
   reports "key is not found" for the RSA key it was given, which turned
   `go test ./...` red on such machines. A client assertion whose `aud` is an
   empty string is logged quoted, as `aud [""]`.
+
+## After v0.36.0, up to v0.52.0
+
+These releases were not itemised per version; the entries below were written
+under "Unreleased" and cover them together.
 
 - `authn-bridge mail-test --config DIR [address]` checks a production SMTP
   setup: it sends one fixed plain-text mail ("authn-bridge: SMTP test") through
