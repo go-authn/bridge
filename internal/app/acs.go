@@ -103,7 +103,7 @@ func (s *server) finishLogin(w http.ResponseWriter, r *http.Request, l *login, w
 		s.page(w, http.StatusBadRequest, "This login is not for an application.")
 		return
 	}
-	if why := s.refused(who); why != "" {
+	if why := s.loginRefused(who); why != "" {
 		s.logf("login: %s via %s refused: %s", orUnnamed(who.username), who.idp, why)
 		s.counters.inc("bridge_logins_total", "disabled")
 		s.finishError(w, r, l, "access_denied", "your access to this service has been disabled")

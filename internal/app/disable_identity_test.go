@@ -5,6 +5,7 @@ package app
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -25,8 +26,9 @@ func TestADisabledPersonStaysDisabledUnderAnotherSpelling(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(e.Subjects) != 1 || e.Subjects[0] != subject {
-		t.Fatalf("the entry records %q, want her subject %q", e.Subjects, subject)
+	// Her subject, and the other identifier her IdP released (her eppn).
+	if len(e.Subjects) != 2 || !slices.Contains(e.Subjects, subject) {
+		t.Fatalf("the entry records %q, want her subject %q and her eppn", e.Subjects, subject)
 	}
 	for _, who := range []*person{
 		{username: "Alice@" + idpScope, idp: idpEntity, subject: subject},     // another case

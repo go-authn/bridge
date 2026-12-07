@@ -25,6 +25,8 @@ type server struct {
 	cfg *config
 	// disabled is who this provider refuses (disable.go).
 	disabled *disabledList
+	// identities are the identifiers recorded per person (identities.go).
+	identities *identities
 	// certs is every certificate issued, and the revoked (certstore.go).
 	certs *certStore
 	// limiter is what an address may start a minute (limits.go).
@@ -265,6 +267,7 @@ func newServer(cfg *config, log io.Writer) (*server, error) {
 	if s.disabled, err = loadDisabled(cfg.DisabledFile); err != nil {
 		return nil, fmt.Errorf("disabled_file: %w", err)
 	}
+	s.identities = newIdentities(now)
 	if s.certs, err = loadCertStore(cfg.CertificatesFile); err != nil {
 		return nil, fmt.Errorf("certificates_file: %w", err)
 	}

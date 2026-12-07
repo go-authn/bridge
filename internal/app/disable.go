@@ -278,10 +278,39 @@ func (s *server) refused(who *person) string {
 		// A local account is held to the file as a federated person is to the
 		// configuration: delete it there and what it bought stops with it.
 		return "account removed"
-	case s.disabled.person(who.username, who.subject, now):
+	case s.disabledPerson(who, now):
 		return "person disabled"
-	case s.disabledBySub(who, now):
-		return "person disabled"
+	}
+	return ""
+}
+
+// disabledPerson says whether who is a person disabled, under any username
+// or identifier recorded for them (identities.go), or under a sub any of those
+// is known by.
+func (s *server) disabledPerson(who *person, now time.Time) bool {
+	if !s.disabled.anyPerson(now) {
+		return false
+	}
+	names, ids := s.identities.closure(who)
+	return s.disabled.personAny(names, ids, now) || s.disabledBySub(ids, now)
+}
+
+// loginRefused is refused at the end of a login: the assertion's identifiers
+// are first recorded as one person, then held to the disabled list; and a login
+// that carries no username, from an IdP that has released one, is refused while
+// anybody is disabled -- the identifiers it does carry cannot be tied to a
+// person disabled by name, and the next IdP release policy must not lift it.
+func (s *server) loginRefused(who *person) string {
+	if !s.isLocal(who) {
+		if err := s.identities.observe(who); err != nil {
+			s.logf("identities: recording the identifiers of a login via %s: %v", who.idp, err)
+		}
+	}
+	if why := s.refused(who); why != "" {
+		return why
+	}
+	if who.username == "" && !s.isLocal(who) && s.identities.releasedUsername(who.idp) && s.disabled.anyPerson(s.now()) {
+		return "username withheld by an identity provider that released it before"
 	}
 	return ""
 }
@@ -298,7 +327,7 @@ func (s *server) disablePerson(username, reason, by string, until time.Time) (di
 	if !until.IsZero() && !until.After(now) {
 		return disabledEntry{}, revoked{}, fmt.Errorf("%w: it would already have ended", errBadDisable)
 	}
-	e := disabledEntry{Reason: reason, By: by, Since: now, Until: until, Subjects: s.subjectsOf(name)}
+	e := disabledEntry{Reason: reason, By: by, Since: now, Until: until, Subjects: s.entrySubjects(name)}
 	if !strings.Contains(name, "@") {
 		e.Sub = name
 	}
@@ -411,6 +440,29 @@ func (s *server) subjectsOf(name string) []string {
 	return out
 }
 
+// entrySubjects are what a disabled entry lists: subjectsOf (what is live here)
+// and every identifier ever recorded for the person (identities.go), as what
+// the IdP releases next is not what it released when the grants were made.
+// Revocation keeps to subjectsOf: nothing is live under the others.
+func (s *server) entrySubjects(name string) []string {
+	out := s.subjectsOf(name)
+	for _, id := range s.identities.subjectsFor(name, func(id string) []string {
+		subs := []string{(&person{subject: id}).sub(s.cfg.salt, &clientBlock{Subject: "public"})}
+		for i := range s.cfg.Clients {
+			if c := &s.cfg.Clients[i]; c.Subject == "pairwise" {
+				subs = append(subs, (&person{subject: id}).sub(s.cfg.salt, c))
+			}
+		}
+		return subs
+	}) {
+		if !slices.Contains(out, id) {
+			out = append(out, id)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
 func untilText(t time.Time) string {
 	if t.IsZero() {
 		return "enabled again"
@@ -423,17 +475,58 @@ func untilText(t time.Time) string {
 // Computed, not looked up, so that it matches a person nothing of whom is
 // live here -- the case disabling by sub exists for, a person whose IdP
 // releases no username.
-func (s *server) disabledBySub(who *person, now time.Time) bool {
+func (s *server) disabledBySub(ids []string, now time.Time) bool {
 	subs := s.disabled.subs(now)
-	if len(subs) == 0 || who.subject == "" {
+	if len(subs) == 0 {
 		return false
 	}
-	if slices.Contains(subs, who.sub(s.cfg.salt, &clientBlock{Subject: "public"})) {
-		return true
-	}
-	for i := range s.cfg.Clients {
-		if c := &s.cfg.Clients[i]; c.Subject == "pairwise" && slices.Contains(subs, who.sub(s.cfg.salt, c)) {
+	for _, id := range ids {
+		who := &person{subject: id}
+		if id == "" {
+			continue
+		}
+		if slices.Contains(subs, who.sub(s.cfg.salt, &clientBlock{Subject: "public"})) {
 			return true
+		}
+		for i := range s.cfg.Clients {
+			if c := &s.cfg.Clients[i]; c.Subject == "pairwise" && slices.Contains(subs, who.sub(s.cfg.salt, c)) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// anyPerson says whether any person entry is in force.
+func (s *disabledList) anyPerson(now time.Time) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, e := range s.People {
+		if e.inForce(now) {
+			return true
+		}
+	}
+	return false
+}
+
+// personAny says whether an entry in force is under any of these usernames
+// (folded) or lists any of these identifiers.
+func (s *disabledList) personAny(names, ids []string, now time.Time) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, n := range names {
+		if e, ok := s.People[oidc.ASCIILower(n)]; ok && e.inForce(now) {
+			return true
+		}
+	}
+	for _, e := range s.People {
+		if !e.inForce(now) {
+			continue
+		}
+		for _, id := range ids {
+			if slices.Contains(e.Subjects, id) {
+				return true
+			}
 		}
 	}
 	return false
