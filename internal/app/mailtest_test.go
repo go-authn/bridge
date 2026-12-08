@@ -173,11 +173,26 @@ func TestMailTestRefusedGreetingIsTheDialStage(t *testing.T) {
 			t.Fatal(err)
 		}
 		cfg.Mail.Security = security
-		err = runMailTest(context.Background(), cfg, tc, files, "alice@example.org", time.Now(), &bytes.Buffer{})
+		err = noPanic(t, func() error {
+			return runMailTest(context.Background(), cfg, tc, files, "alice@example.org", time.Now(), &bytes.Buffer{})
+		})
 		if err == nil || !strings.Contains(err.Error(), "stage dial:") || !strings.Contains(err.Error(), "554") {
 			t.Errorf("%s: %v, want stage dial naming the 554", security, err)
 		}
 	}
+}
+
+// noPanic runs f and turns a panic into an error, so that a test about a
+// refusal fails on its assertion when the refusal is not there, instead of
+// crashing on the nil client that follows.
+func noPanic(t *testing.T, f func() error) (err error) {
+	t.Helper()
+	defer func() {
+		if r := recover(); r != nil {
+			err = fmt.Errorf("panic: %v", r)
+		}
+	}()
+	return f()
 }
 
 // A message that cannot be written out is reported as the write failing, never
@@ -368,7 +383,9 @@ func TestMailTestBoundsWhatTheServerSends(t *testing.T) {
 			t.Fatal(err)
 		}
 		cfg.Mail.Security = security
-		err = runMailTest(context.Background(), cfg, tc, files, "alice@example.org", time.Now(), &bytes.Buffer{})
+		err = noPanic(t, func() error {
+			return runMailTest(context.Background(), cfg, tc, files, "alice@example.org", time.Now(), &bytes.Buffer{})
+		})
 		if err == nil || !strings.Contains(err.Error(), "stage dial:") || !strings.Contains(err.Error(), "more than 1 MiB") {
 			t.Errorf("%s: %v, want a dial-stage refusal naming the limit", security, err)
 		}
