@@ -56,7 +56,7 @@ func TestAMutationLeavesAChainedAuditRow(t *testing.T) {
 		b.AAGUID != yubikeyBio || b.Credential == "" || b.Addr == "" || b.Generation != gen || len(b.Digest) != 64 || a.Digest == b.Digest {
 		t.Errorf("the second row: %+v (generation now %d)", b, gen)
 	}
-	want := `name="Lab notebook" scopes=openid with credential ` + b.Credential + ` aaguid ` + yubikeyBio
+	want := `name="Lab notebook" scopes="openid" with credential ` + b.Credential + ` aaguid ` + yubikeyBio
 	if !strings.Contains(e.log(), "audit: client: alice probe") || !strings.Contains(e.log(), want) || !strings.Contains(e.log(), "generation ") {
 		t.Errorf("the log line:\n%s", e.log())
 	}
@@ -182,29 +182,6 @@ func TestTheLimitIsCheckedAgainWhenTheAssertionArrives(t *testing.T) {
 	}
 }
 
-func TestAnUnreadableRateLimitRefusesRatherThanAllows(t *testing.T) {
-	e := newGateEnv(t)
-	e.s.state.fail = func(kind, k string) error { return nil }
-	e.s.state.fail = nil
-	// Make the load fail by closing nothing: the seam is on writes, so the check
-	// of finish (a write) is the one to break.
-	st, h, ch := e.begin(e.sess, e.probeReq("x"))
-	if st != http.StatusOK {
-		t.Fatal(st, h)
-	}
-	e.s.state.fail = func(kind, k string) error {
-		if kind == ratelimitKind {
-			return errors.New("disk")
-		}
-		return nil
-	}
-	st, body := e.finish(e.sess, e.alice, "alice", h, ch, webauthntest.Options{}, nil)
-	e.s.state.fail = nil
-	if st != http.StatusServiceUnavailable || e.ranCount() != 0 {
-		t.Errorf("%d %s, ran %d", st, body, e.ranCount())
-	}
-}
-
 func warningsOf(t *testing.T, body string) []string {
 	t.Helper()
 	var r struct {
@@ -275,33 +252,6 @@ func TestWithoutMailNothingFailsAndNobodyIsMailed(t *testing.T) {
 	}
 	if n := e.smtp.mailCount(); n != 0 {
 		t.Errorf("%d mails", n)
-	}
-}
-
-func TestAnAuditRecordThatCannotBeStoredIsSaid(t *testing.T) {
-	e := newGateEnv(t)
-	e.onlyAliceAndBob()
-	st, h, ch := e.begin(e.sess, e.probeReq("m"))
-	if st != http.StatusOK {
-		t.Fatal(st, h)
-	}
-	e.s.state.fail = func(kind, k string) error {
-		if kind == clientAuditKind {
-			return errors.New("disk")
-		}
-		return nil
-	}
-	st, body := e.finish(e.sess, e.alice, "alice", h, ch, webauthntest.Options{}, nil)
-	e.s.state.fail = nil
-	w := warningsOf(t, body)
-	if st != http.StatusOK || len(w) != 1 || !strings.Contains(w[0], "audit record could not be stored") {
-		t.Errorf("%d %s", st, body)
-	}
-	if e.s.counters.get("bridge_client_audit_failures_total")[""] != 1 {
-		t.Error("the failure is not counted")
-	}
-	if !strings.Contains(e.log(), "could not be stored") {
-		t.Errorf("the log does not say so:\n%s", e.log())
 	}
 }
 

@@ -308,8 +308,9 @@ var errTouchContended = errors.New("the passkey row kept changing")
 
 // errCounterMoved is a touch whose assertion was verified against a counter the
 // row no longer holds: another assertion of the key landed meanwhile. Writing
-// this one's counter would lower the stored one, and a replayed assertion would
-// then pass the "counter must grow" check again.
+// this one's counter would lower the stored one. Challenges are single-use, so
+// this does not let an assertion be replayed; what it would weaken is the
+// cloned-authenticator detection, which rests on the counter only growing.
 var errCounterMoved = errors.New("the signature counter of the passkey moved while its assertion was being verified")
 
 // touchPasskey stores the counter, the backup state and the last use of r on
@@ -1010,10 +1011,20 @@ func (s *server) localLoginFinish(w http.ResponseWriter, r *http.Request) {
 		refuse(fmt.Sprintf("%s: %v", rec.Login, err))
 		return
 	}
+	was := rec.SignCount
 	rec.SignCount, rec.BackupState, rec.LastUsed = res.SignCount, res.BackupState, s.now()
-	if err := s.passkeys.savePasskey(rec); err != nil {
+	_ = s.fault("verified") // a test acts here
+	still, err := s.passkeys.touchPasskey(rec, was)
+	if errors.Is(err, errCounterMoved) {
+		refuse("the signature counter of the key moved while it was being verified")
+		return
+	}
+	if err != nil {
 		// The login is real; what is lost is the counter's advance.
 		s.logf("local: storing the counter of a passkey of %s: %v", rec.Login, err)
+	} else if !still {
+		refuse("the key was removed while it was being verified")
+		return
 	}
 	s.localLimit.succeeded("")
 	http.SetCookie(w, s.cookie(loginCookie, "", -1))

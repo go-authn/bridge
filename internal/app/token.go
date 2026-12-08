@@ -238,6 +238,15 @@ func (s *server) exchangeCode(w http.ResponseWriter, r *http.Request, client *cl
 		tokenError(w, http.StatusUnauthorized, "invalid_client", "client authentication failed")
 		return
 	}
+	// A logout between issue and newRefresh could not see the new family.
+	if s.sessionEnded(g.who.sid) {
+		if family != "" {
+			s.revokeFamily(family)
+		}
+		s.issued.take(jti)
+		tokenError(w, http.StatusBadRequest, "invalid_grant", "the session was ended")
+		return
+	}
 	s.counters.inc("bridge_tokens_issued_total", "authorization_code")
 	s.logf("token: authorization_code issued to %s for %s", client.ID, orUnnamed(g.who.username))
 	if rt != "" {
@@ -258,6 +267,9 @@ func (s *server) issue(client *clientBlock, who *person, scopes []string, nonce 
 	}
 	if why := s.refused(who); why != "" {
 		return nil, "", fmt.Errorf("%w: %s (%s via %s)", errDisabled, why, orUnnamed(who.username), who.idp)
+	}
+	if s.sessionEnded(who.sid) {
+		return nil, "", fmt.Errorf("%w: %w", errDisabled, errSessionEnded)
 	}
 	// ⛔ Every token passes here -- code, refresh, device -- so the kind of
 	// account is held at each, and a grant bought before the restriction was
@@ -308,13 +320,18 @@ func (s *server) issue(client *clientBlock, who *person, scopes []string, nonce 
 
 	info := who.claimsFor(scopes)
 	info["sub"] = sub
-	s.issued.put(jti, issuedToken{info: info, username: who.username, idp: who.idp, subject: who.subject, credential: who.credential, client: client.ID}, now.Add(s.cfg.tokenTTL))
+	s.issued.put(jti, issuedToken{info: info, username: who.username, idp: who.idp, subject: who.subject, credential: who.credential, client: client.ID, sid: who.sid}, now.Add(s.cfg.tokenTTL))
 	// A disable between the check above and this put would not find the
 	// token it is revoking: the disable is recorded before it revokes, so
 	// looking again after the put closes the window.
 	if why := s.refused(who); why != "" {
 		s.issued.take(jti)
 		return nil, "", fmt.Errorf("%w: %s (%s via %s)", errDisabled, why, orUnnamed(who.username), who.idp)
+	}
+	// The same for a logout: it records the sid before it revokes (endSession).
+	if s.sessionEnded(who.sid) {
+		s.issued.take(jti)
+		return nil, "", fmt.Errorf("%w: %w", errDisabled, errSessionEnded)
 	}
 	// The same for the client: a disable or delete of a stored client between
 	// the lookup and the put. A token held to its client (userinfo) would also
@@ -337,6 +354,13 @@ func (s *server) issue(client *clientBlock, who *person, scopes []string, nonce 
 	}
 	if nonce != "" {
 		id["nonce"] = nonce
+	}
+	// sid: the session this token belongs to (OIDC Front-Channel Logout 1.0
+	// section 3, Back-Channel Logout 1.0 section 2.1), so that a logout can name
+	// it and a client can tell its sessions apart.
+	if who.sid != "" {
+		id["sid"] = who.sid
+		s.noteSession(client, who, sub)
 	}
 	if who.acr != "" {
 		id["acr"] = who.acr

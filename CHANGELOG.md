@@ -31,16 +31,30 @@ v0.23.6 are described in their [GitHub releases](https://github.com/go-authn/bri
   HMAC-signed audit record is stored per change (admin, action, client, name,
   scopes, credential, AAGUID, address, generation, digest) and shown on the
   client's page, which says so when the chain is broken (a deleted or changed
-  row). Each other administrator is mailed one notice (no secret, no link to
-  follow); a notice or audit record that cannot be sent or stored is reported
+  row). The chain is anchored: a MAC'd head record (first and last sequence
+  number, MAC of the newest row) is written in the same transaction as each
+  row, so a row deleted at the start or the end, or the whole chain, is seen.
+  A chain with anything wrong is never written over: the next change is
+  refused (503, before the action runs) until an operator repairs it; a row
+  whose MAC fails keeps the place its key gives, not the one its text claims.
+  If the audit record of a change that already ran cannot be stored, the
+  administrator gets a 500 that says the change was made, not a 200 with a
+  warning. A stored change count that does not decode refuses with its own
+  503 ("the change limit could not be checked"), not "too many changes"; the
+  clients list says when the changes of others could not be checked; a row
+  records the client as it was before the action, with its scopes quoted in
+  the log. Each other administrator is mailed one notice (no secret, no link
+  to follow); a notice that cannot be sent is reported
   to the acting administrator and counted in
   `bridge_client_notify_failures_total` / `bridge_client_audit_failures_total`
   (and `bridge_client_notify_last_failure_timestamp_seconds`); `/readyz` is
   unchanged, since its endpoint can only fail readiness. With two or more
   administrators the list shows a banner of the changes since the last visit.
   An administrator makes at most 20 changes an hour, checked at begin and
-  again at finish. Disable and remove go through the same conditional write as
-  the other changes. `max_clients` counts active, disabled and pending clients,
+  again at finish. `setStatusIf` and `removeIf`, the conditional forms of
+  disable and remove, exist and are tested, but nothing calls them yet: the
+  command line still uses the unconditional `setStatus` and `remove`, and the
+  portal actions that will use them come in a later step. `max_clients` counts active, disabled and pending clients,
   not tombstones.
 - Client registration, step 6 part (b1): the findings deferred from the 6a
   review. A stale WebAuthn assertion no longer LOWERS a passkey's stored
@@ -50,7 +64,95 @@ v0.23.6 are described in their [GitHub releases](https://github.com/go-authn/bri
   and one that replaces it on a full table is accepted. A configured client ID
   `.`, `..` or longer than 256 bytes is refused at load (the listing could not
   link to it). Conditional writes of the state table compare bytes on MySQL
-  (`v = BINARY ?`).
+  (`v = CAST(? AS BINARY)`; the `BINARY` operator is deprecated since MySQL
+  8.0.27). The two login paths (the OIDC login and the account step-up) now
+  store the counter the same way: a counter that moved while the assertion was
+  being verified refuses the login, and a key removed meanwhile does too.
+
+- Administrators send the same test mail from the web, at `/account/mail-test`
+  (linked from the account page): same code and output as the CLI, same
+  authorization as the invitation page, POST with CSRF. No free recipient: only
+  `test_to` or the administrator's own address. One per minute and ten per hour
+  per administrator, ten per hour in all; each send is audited. The page never
+  shows the password or the user name.
+
+- `authn-bridge mail-test` is run as root: a `systemd-creds:` password is read
+  from `/etc/credstore.encrypted`, so it no longer refuses outside a unit nor
+  prints the `systemd-run` recipe (README, docs/install.md).
+
+## v0.52.1 — 2026-12-07
+
+- Documentation and tests use generic example names (#165); text only, no
+  behaviour change.
+
+- Tests only (#164): the xmlsec1 judge skips (fails under `BRIDGE_REQUIRE_JUDGE`)
+  when xmlsec1 cannot wrap a session key: xmlsec1 1.3.13 built on OpenSSL 4.1.1
+  reports "key is not found" for the RSA key it was given, which turned
+  `go test ./...` red on such machines. A client assertion whose `aud` is an
+  empty string is logged quoted, as `aud [""]`.
+
+## After v0.36.0, up to v0.52.0
+
+These releases were not itemised per version; the entries below were written
+under "Unreleased" and cover them together.
+
+- `authn-bridge mail-test --config DIR [address]` checks a production SMTP
+  setup: it sends one fixed plain-text mail ("authn-bridge: SMTP test") through
+  the sender the notices and invitations use, prints the server's final reply,
+  and on failure exits non-zero naming the stage (dial, TLS, AUTH, MAIL/RCPT,
+  DATA). The password is never printed, and a server reply that echoes it is
+  scrubbed. The address is one bare address (RFC 5321 4.5.3.1: at most 254 octets,
+  local-part at most 64, now enforced for every address the bridge sends to or
+  from); a new optional `mail { test_to }` is used when none is given, is
+  validated at load by the same function (a bad value fails `check`), and `check`
+  shows it as `test mail → ADDR`. With a `systemd-creds:` password outside a unit
+  it refuses and prints the `systemd-run` recipe (README, docs/install.md).
+
+- `/device_authorization` refuses a parameter sent more than once
+  (`invalid_request`, RFC 6749 3.2), before it looks at the client, as `/token`
+  does. A `private_key_jwt` assertion whose `aud` is missing or empty is now
+  logged as such, not as `aud []`, and a null `aud` as claims that do not
+  decode. The citation for the sole-audience rule
+  is RFC 10070, the published form of the draft.
+
+- Security (breaking, MINOR): a `private_key_jwt` client assertion is accepted
+  only when `aud` is the issuer identifier as its sole value (a string, or an
+  array of one). It was accepted when `aud` merely CONTAINED the token endpoint
+  or the issuer, so a client that also used a hostile authorization server could
+  sign `aud = [hostile AS, bridge]` and the hostile server could replay the
+  assertion to `/token` within its lifetime. RFC 10070 4: the
+  server MUST reject a JWT that does not hold its issuer as its sole audience,
+  and the token endpoint URL MUST NOT be an audience (the class of
+  CVE-2025-27370 and CVE-2025-27371). Migration: a client that sent
+  `aud = <issuer>/token` must send `aud = <issuer>` (the `issuer` of
+  `/.well-known/openid-configuration`, compared as written); a client that sent a
+  list must send one value.
+
+- Security (breaking, MINOR): four gaps left by the redirect-scheme rule below.
+  (1) The configuration file refuses an `https` or `http` redirect URI with an
+  empty host (`https:///cb`) and any redirect URI with user information
+  (`https://app.example.org@evil.example/cb`, RFC 3986 3.2.1). (2) A private-use
+  scheme must be a reverse domain name: two or more labels, each of letters,
+  digits and hyphens, none empty, none starting or ending with a hyphen. `a.:x`,
+  `a..b:x`, `.a:x` and a scheme with a `+` were accepted (RFC 8252 7.1, 8.4).
+  (3) The client fingerprint that asks a person for consent again now holds the
+  scheme of each private-use redirect URI, which has no host: changing
+  `com.example.app:` to another scheme asks again. The fingerprint of a client
+  with web redirects only is unchanged, so an upgrade asks nobody again. (4)
+  `/authorize` no longer matches `HTTP://127.0.0.1:port/cb` against a registered
+  `http://127.0.0.1/cb`: the scheme is compared as sent, like the rest of the
+  URI (RFC 8252 8.4). A file that held one of (1) or (2) now fails to load, with
+  the client and the URI named.
+
+- Security: the configuration file refuses a `redirect_uris` entry whose scheme
+  is not `https`, `http` on a loopback host (RFC 8252 7.3) or a lower-case
+  reverse-domain private-use scheme (`com.example.app:/cb`, RFC 8252 7.1).
+  `javascript:`, `data:`, `vbscript:`, a dotless custom scheme and a
+  non-canonical spelling such as `HTTPS://` were accepted at load (RFC 6749
+  3.1.2, RFC 9700 4.1). A file that held one now fails to load, with the client
+  and the URI named. Not covered here (pre-existing, found by review): an empty
+  host or userinfo still loads.
+
 - Client registration, step 6 part (a): a read-only administrators' portal,
   `GET /account/clients` and `/account/clients/{id}` (configured and stored
   clients, quarantined rows, bounded and escaped), and the per-action WebAuthn
@@ -65,6 +167,19 @@ v0.23.6 are described in their [GitHub releases](https://github.com/go-authn/bri
   pending actions have their own table (8 per administrator), the audit
   records the outcome after the action, and the listing shows the load
   warnings.
+- RP-Initiated Logout 1.0: `end_session_endpoint` (`/logout`, GET and POST) in
+  discovery, and the per-client `post_logout_redirect_uris` (up to 10, exact
+  match). ID tokens carry a `sid` claim naming the application session the
+  login began; logout with a valid `id_token_hint` (an expired one is accepted
+  while its session is held) ends that session, its refresh and access tokens
+  and the person's `/account` page, then redirects to a registered URI with the
+  `state`, when the client registered one (otherwise a page). The person is
+  asked first (CSRF-protected, never an open redirect) without a valid hint,
+  with a hint for a session that is not held, or for a client that registered no
+  URI; "yes" revokes the hint's session even when its record was evicted. A
+  logout wins against a token request in flight. New in `state`: the `session`
+  registry. README: logout and
+  an Open OnDemand (`mod_auth_openidc`) section.
 - **MINOR break:** a configured `client` whose ID starts with `bc-` (any case)
   is refused: the prefix is reserved for the clients the provider will generate
   (design go-authn/bridge#142). Rename such a client.

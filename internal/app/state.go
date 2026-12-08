@@ -86,11 +86,12 @@ func (b *stateBlock) arg(n int) string {
 // vIs is the condition "v is exactly the n-th argument", for a write that must
 // find the bytes it read. MySQL compares TEXT by collation (utf8mb4_0900_ai_ci
 // takes "a" and "A", and "e" and "é", for equal, and ignores trailing spaces
-// under a PAD SPACE one), so there it is BINARY; SQLite and PostgreSQL compare
-// bytes already.
+// under a PAD SPACE one), so there it is CAST(? AS BINARY) (the BINARY operator
+// is deprecated since MySQL 8.0.27); SQLite and PostgreSQL compare bytes
+// already.
 func (b *stateBlock) vIs(n int) string {
 	if b.Driver == "mysql" {
-		return "v = BINARY " + b.arg(n)
+		return "v = CAST(" + b.arg(n) + " AS BINARY)"
 	}
 	return "v = " + b.arg(n)
 }
@@ -476,16 +477,18 @@ type storedPerson struct {
 	Edu        map[string]any `json:"edu,omitempty"`
 	// Credential is a local account's passkey (person.credential).
 	Credential string `json:"credential,omitempty"`
+	// SID is the session the login began (person.sid); absent before it was kept.
+	SID string `json:"sid,omitempty"`
 }
 
 func storePerson(p *person) storedPerson {
-	return storedPerson{p.subject, p.idp, p.username, p.groups, p.authTime, p.acr, p.sessionEnd, p.profile, p.email, p.edu, p.credential}
+	return storedPerson{p.subject, p.idp, p.username, p.groups, p.authTime, p.acr, p.sessionEnd, p.profile, p.email, p.edu, p.credential, p.sid}
 }
 
 func (s storedPerson) person() *person {
 	return &person{subject: s.Subject, idp: s.IdP, username: s.Username, groups: s.Groups, authTime: s.AuthTime,
 		acr: s.ACR, sessionEnd: s.SessionEnd, profile: orEmpty(s.Profile), email: orEmpty(s.Email), edu: orEmpty(s.Edu),
-		credential: s.Credential}
+		credential: s.Credential, sid: s.SID}
 }
 
 func orEmpty(m map[string]any) map[string]any {
@@ -520,6 +523,8 @@ type storedIssued struct {
 	// Client is the ID of the client the token was issued to. Absent in a state
 	// written before it was kept: such a token is honoured until it expires.
 	Client string `json:"client,omitempty"`
+	// SID is the session the token was bought in; absent before it was kept.
+	SID string `json:"sid,omitempty"`
 }
 
 var errUnknownClient = errors.New("a client the configuration no longer has")
@@ -577,14 +582,17 @@ func (s *server) persistStores() error {
 	if err := s.ssfEvents.persist(s.state, "ssf-event", jsonEnc[string], jsonDec[string]); err != nil {
 		return err
 	}
+	if err := s.sessions.persist(s.state, "session", jsonEnc[sessionRec], jsonDec[sessionRec]); err != nil {
+		return err
+	}
 	return s.issued.persist(s.state, "issued",
 		func(it issuedToken) ([]byte, error) {
-			return json.Marshal(storedIssued{it.info, it.username, it.idp, it.subject, it.credential, it.client})
+			return json.Marshal(storedIssued{it.info, it.username, it.idp, it.subject, it.credential, it.client, it.sid})
 		},
 		func(b []byte) (issuedToken, error) {
 			var st storedIssued
 			err := json.Unmarshal(b, &st)
-			return issuedToken{info: st.Info, username: st.Username, idp: st.IdP, subject: st.Subject, credential: st.Credential, client: st.Client}, err
+			return issuedToken{info: st.Info, username: st.Username, idp: st.IdP, subject: st.Subject, credential: st.Credential, client: st.Client, sid: st.SID}, err
 		})
 }
 

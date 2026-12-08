@@ -113,7 +113,12 @@ func openRegistry(cfg *config, p *persister, now func() time.Time, logf func(str
 	if u, err := url.Parse(cfg.Issuer); err == nil {
 		host = u.Hostname()
 	}
-	r := &clientRegistry{km: km, sk: sk, audit: &clientAudit{key: ak, p: p, now: now}, filePath: cfg.registryFilePath(), ceiling: cfg.ClientRegistration, issuerHost: host, p: p, now: now, logf: logf}
+	r := &clientRegistry{km: km, sk: sk, filePath: cfg.registryFilePath(), ceiling: cfg.ClientRegistration, issuerHost: host, p: p, now: now, logf: logf}
+	r.audit = &clientAudit{key: ak, p: p, now: now, lease: func() *lease {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		return r.lease
+	}}
 	sn, err := r.read()
 	if err != nil {
 		return nil, fmt.Errorf("client registry: %w", err)

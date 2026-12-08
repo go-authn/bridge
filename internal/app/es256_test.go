@@ -64,7 +64,7 @@ func TestES256AccessTokens(t *testing.T) {
 	// scope (in the username, the entitlements, the IdP's entity ID) replaced
 	// -- against the shibmd:Scope lengths of RENATER's metadata, measured on
 	// go-authn/saml's testdata/fer-idps.xml.gz (743 scopes): median 13,
-	// 95th percentile 22 (univ-grenoble-alpes.fr), 99th 29, longest 44.
+	// 95th percentile 22, 99th 29, longest 44.
 	parts := strings.Split(tok.AccessToken, ".")
 	payload, err := base64.RawURLEncoding.DecodeString(parts[1])
 	if err != nil {
