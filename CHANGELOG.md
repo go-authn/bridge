@@ -5,6 +5,22 @@ v0.23.6 are described in their [GitHub releases](https://github.com/go-authn/bri
 
 ## Unreleased
 
+- Hardening of `mail-test` and the mail sender (findings of the review of
+  `mail-test`): a delivery reads at most 1 MiB from the server in all (the
+  greeting, every reply, the TLS handshake; `net/textproto` has no line limit),
+  and a server that sends more is refused with a named error; a reply is
+  scrubbed of the hex forms of the password too (and of the `AUTH PLAIN` blob),
+  as it already was of the base64 forms; the two invitation log lines that
+  printed a send error with `%v` scrub it as well; `FuzzScrubReply` has a
+  committed corpus.
+
+- Tests only (#168, #170, #169): the xmlsec1 judge skips only when xmlsec1
+  says "key is not found", fails on any other error with its stderr, on empty
+  output, and on a service provider key that is not RSA; the screenshot test
+  waits for `ui.js` to hide the language button.
+
+## v0.53.0 — 2026-12-08
+
 - Administrators send the same test mail from the web, at `/account/mail-test`
   (linked from the account page): same code and output as the CLI, same
   authorization as the invitation page, POST with CSRF. No free recipient: only

@@ -399,7 +399,8 @@ command line overrides it (exactly one bare address, at most 254 octets, local
 part at most 64: RFC 5321 4.5.3.1); with neither it refuses and names `test_to`.
 A failure exits non-zero and names the stage: `dial`, `TLS`, `AUTH`,
 `MAIL/RCPT` or `DATA`. The password is never printed, not even when the server
-echoes it back.
+echoes it back in clear, base64 or hex. A server that sends more than 1 MiB in
+one session is refused (`net/textproto` has no line limit of its own).
 
 Run it as root: with `password_from = "systemd-creds:smtp-password"` the sealed
 credential is read from `/etc/credstore.encrypted` (inside the unit, from

@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/base64"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -113,14 +114,18 @@ func (m *mailBlock) testMail(ctx context.Context, tc *tls.Config, issuer, to str
 }
 
 // scrubReply makes text from a server (or an error that quotes one) safe to
-// print: the password, and the base64 forms a server could echo back, are
-// replaced, and what is not printable ASCII (RFC 5321 4.2 textstring) is
+// print: the password, and the base64 and hex forms a server could echo back,
+// are replaced, and what is not printable ASCII (RFC 5321 4.2 textstring) is
 // replaced by a space. The text is bounded.
 func scrubReply(s string, m *mailBlock) string {
 	if p := m.password; p != "" {
 		enc := base64.StdEncoding
 		for _, secret := range []string{
 			p,
+			hex.EncodeToString([]byte(p)),
+			strings.ToUpper(hex.EncodeToString([]byte(p))),
+			hex.EncodeToString([]byte("\x00" + m.Username + "\x00" + p)),
+			strings.ToUpper(hex.EncodeToString([]byte("\x00" + m.Username + "\x00" + p))),
 			enc.EncodeToString([]byte(p)),
 			enc.EncodeToString([]byte("\x00" + m.Username + "\x00" + p)),
 			base64.RawStdEncoding.EncodeToString([]byte(p)),

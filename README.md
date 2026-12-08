@@ -457,7 +457,9 @@ mail {
   server's final reply. The recipient is the address given (exactly one bare
   address) or `test_to`; with neither it refuses. A failure exits non-zero and
   names the stage (`dial`, `TLS`, `AUTH`, `MAIL/RCPT`, `DATA`); the password is
-  never printed. With `password_from = "systemd-creds:..."` run it as root: the
+  never printed, in clear, base64 or hex, even when the server echoes it; a server
+  that sends more than 1 MiB in one session is refused. With
+  `password_from = "systemd-creds:..."` run it as root: the
   credential is read from `/etc/credstore.encrypted` (or from
   `$CREDENTIALS_DIRECTORY` inside the unit), e.g.
   `sudo authn-bridge mail-test --config /etc/authn-bridge`

@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/base64"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"net"
@@ -338,6 +339,113 @@ func TestScrubReplyHidesEchoedSecrets(t *testing.T) {
 	if got := scrubReply("250 ok\r\x1b[31m", m); strings.ContainsAny(got, "\r\x1b\n") {
 		t.Errorf("control characters survive: %q", got)
 	}
+}
+
+// Hex is a form a server could echo too.
+func TestScrubReplyHidesHexForms(t *testing.T) {
+	m := &mailBlock{Username: "bridge", password: mailTestPassword}
+	for _, blob := range []string{
+		hex.EncodeToString([]byte(mailTestPassword)),
+		strings.ToUpper(hex.EncodeToString([]byte(mailTestPassword))),
+		hex.EncodeToString([]byte("\x00bridge\x00" + mailTestPassword)),
+		strings.ToUpper(hex.EncodeToString([]byte("\x00bridge\x00" + mailTestPassword))),
+	} {
+		if got := scrubReply("535 got "+blob, m); strings.Contains(got, blob) {
+			t.Errorf("hex form shown: %q", got)
+		}
+	}
+}
+
+// A server that never ends a line is cut off at 1 MiB, in both modes, and the
+// refusal is named, not a hang or a memory exhaustion.
+func TestMailTestBoundsWhatTheServerSends(t *testing.T) {
+	for _, security := range []string{"tls", "starttls"} {
+		f := smtpOK(security)
+		f.greet = "220 " + strings.Repeat("x", 2<<20)
+		tc := startSMTP(t, f, "127.0.0.1")
+		cfg, files, err := mailTestConfig(t, "127.0.0.1", fakePort(f), "", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg.Mail.Security = security
+		err = runMailTest(context.Background(), cfg, tc, files, "alice@example.org", time.Now(), &bytes.Buffer{})
+		if err == nil || !strings.Contains(err.Error(), "stage dial:") || !strings.Contains(err.Error(), "more than 1 MiB") {
+			t.Errorf("%s: %v, want a dial-stage refusal naming the limit", security, err)
+		}
+	}
+}
+
+// The cap is exact: left bytes are read, the next Read is the refusal (it must
+// not reach the connection, which would block here until the deadline), and the
+// cut that follows turns an apparent success into the named error.
+func TestCapConnRefusesAtTheLimitAndCutNamesIt(t *testing.T) {
+	a, b := net.Pipe()
+	defer a.Close()
+	defer b.Close()
+	a.SetDeadline(time.Now().Add(2 * time.Second))
+	go func() { b.Write([]byte("abcdef")) }()
+	cc := &capConn{Conn: a, left: 6}
+	buf := make([]byte, 16)
+	n, err := cc.Read(buf)
+	if n != 6 || err != nil || cc.tripped {
+		t.Fatalf("first read: %d, %v, tripped %v", n, err, cc.tripped)
+	}
+	if err := cc.cut(nil); err != nil {
+		t.Errorf("cut before the limit was hit: %v", err)
+	}
+	start := time.Now()
+	n, err = cc.Read(buf)
+	if n != 0 || !errors.Is(err, errMailTooMuch) || !cc.tripped || time.Since(start) > time.Second {
+		t.Fatalf("read at the limit: %d, %v, tripped %v after %v", n, err, cc.tripped, time.Since(start))
+	}
+	if err := cc.cut(nil); !errors.Is(err, errMailTooMuch) {
+		t.Errorf("cut(nil) after the limit = %v", err)
+	}
+	other := errors.New("boom")
+	if err := cc.cut(other); err != other {
+		t.Errorf("cut must keep a real error: %v", err)
+	}
+}
+
+// A read larger than what is left is shortened, so the cap is never exceeded.
+func TestCapConnNeverReadsPastTheLimit(t *testing.T) {
+	a, b := net.Pipe()
+	defer a.Close()
+	defer b.Close()
+	a.SetDeadline(time.Now().Add(2 * time.Second))
+	go func() { b.Write([]byte("abcdef")) }()
+	cc := &capConn{Conn: a, left: 4}
+	buf := make([]byte, 16)
+	if n, err := cc.Read(buf); n != 4 || err != nil || string(buf[:n]) != "abcd" {
+		t.Fatalf("%d, %v, %q", n, err, buf[:n])
+	}
+}
+
+func FuzzScrubReply(f *testing.F) {
+	pw := mailTestPassword
+	for _, s := range []string{
+		"250 2.0.0 queued", "535 bad " + pw, "535 " + hex.EncodeToString([]byte(pw)),
+		"535 " + base64.StdEncoding.EncodeToString([]byte("\x00bridge\x00"+pw)),
+		"250 a\r\nb\x1b[31m\x00", strings.Repeat("x", 600) + pw, "", "\xff\xfe",
+	} {
+		f.Add(s)
+	}
+	m := &mailBlock{Username: "bridge", password: pw}
+	f.Fuzz(func(t *testing.T, s string) {
+		got := scrubReply(s, m)
+		// Printable ASCII and tab only, bounded, and never the password.
+		for i := 0; i < len(got); i++ {
+			if got[i] != '\t' && (got[i] < 0x20 || got[i] >= 0x7f) {
+				t.Fatalf("scrubReply(%q) = %q: byte %#x", s, got, got[i])
+			}
+		}
+		if len(got) > 2*maxMailReply+3 {
+			t.Fatalf("scrubReply of %d bytes gave %d", len(s), len(got))
+		}
+		if strings.Contains(got, pw) {
+			t.Fatalf("scrubReply(%q) = %q shows the password", s, got)
+		}
+	})
 }
 
 func FuzzMailAddr(f *testing.F) {

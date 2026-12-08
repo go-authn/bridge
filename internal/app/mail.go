@@ -273,6 +273,47 @@ func stageErr(stage string, err error) error { return &mailStageError{Stage: sta
 // (RFC 5321 4.5.3.1.5).
 const maxMailReply = 512
 
+// maxMailSession bounds what one delivery reads from the server, in all: the
+// greeting, every reply, the TLS handshake. net/textproto reads a reply line
+// without a limit, and a server (or whoever sits in front of it) could make the
+// bridge buffer lines until the memory is gone; a real session is a few KiB.
+const maxMailSession = 1 << 20
+
+var errMailTooMuch = errors.New("the server sent more than 1 MiB in one session: refused")
+
+// capConn is a net.Conn that stops reading after left bytes. It remembers that
+// it did: bufio.Reader.ReadLine hands back the partial line it holds and drops
+// the read error, so net/smtp can accept a greeting cut at the limit and the
+// refusal would only show later as some unrelated failure.
+type capConn struct {
+	net.Conn
+	left    int64
+	tripped bool
+}
+
+func (c *capConn) Read(p []byte) (int, error) {
+	if c.left <= 0 {
+		c.tripped = true
+		return 0, errMailTooMuch
+	}
+	if int64(len(p)) > c.left {
+		p = p[:c.left]
+	}
+	n, err := c.Conn.Read(p)
+	c.left -= int64(n)
+	return n, err
+}
+
+// cut is the error to act on after a step that read from the server: when the
+// limit was hit, errMailTooMuch, even if the step itself reported success
+// (bufio.Reader.ReadLine drops the read error behind a partial line).
+func (c *capConn) cut(err error) error {
+	if err == nil && c.tripped {
+		return errMailTooMuch
+	}
+	return err
+}
+
 // sendReply is send, and returns the server's final reply to the end of the
 // message ("250 2.0.0 queued as ..."): the one mail-test prints. A failure is
 // a *mailStageError.
@@ -302,6 +343,16 @@ func (m *mailBlock) sendReply(ctx context.Context, tc *tls.Config, to string, ms
 		return "", stageErr(stageDial, fmt.Errorf("connecting: %w", err))
 	}
 	defer conn.Close()
+	cc := &capConn{Conn: conn, left: maxMailSession}
+	conn = cc
+	// Whatever failed after the limit was hit failed because of it: keep the
+	// stage, name the cause.
+	defer func() {
+		var se *mailStageError
+		if err != nil && cc.tripped && errors.As(err, &se) {
+			reply, err = "", stageErr(se.Stage, errMailTooMuch)
+		}
+	}()
 	if dl, ok := ctx.Deadline(); ok {
 		conn.SetDeadline(dl)
 	}
@@ -311,11 +362,13 @@ func (m *mailBlock) sendReply(ctx context.Context, tc *tls.Config, to string, ms
 		if err := t.HandshakeContext(ctx); err != nil {
 			return "", stageErr(stageTLS, fmt.Errorf("TLS: %w", err))
 		}
-		if c, err = smtp.NewClient(t, m.Host); err != nil {
+		c, err = smtp.NewClient(t, m.Host)
+		if err = cc.cut(err); err != nil {
 			return "", stageErr(stageDial, fmt.Errorf("SMTP: %w", err))
 		}
 	} else {
-		if c, err = smtp.NewClient(conn, m.Host); err != nil {
+		c, err = smtp.NewClient(conn, m.Host)
+		if err = cc.cut(err); err != nil {
 			return "", stageErr(stageDial, fmt.Errorf("SMTP: %w", err))
 		}
 		if ok, _ := c.Extension("STARTTLS"); !ok {
