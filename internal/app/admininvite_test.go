@@ -280,6 +280,7 @@ func TestAnAdministratorInvitesAnAccountByMail(t *testing.T) {
 func TestAFailedNoticeToOneAdministratorDoesNotUndoTheInvitation(t *testing.T) {
 	e := newAdminEnv(t)
 	e.smtp.rejectRcpt = "bob@mesocentre"
+	e.smtp.refusal = "550 refused for " + e.smtp.pw // a server that echoes the password
 	if st, body := e.invitePost(e.sess, "erin", "erin@elsewhere.example", ""); st != http.StatusOK {
 		t.Fatalf("%d %s", st, body)
 	}
@@ -290,6 +291,9 @@ func TestAFailedNoticeToOneAdministratorDoesNotUndoTheInvitation(t *testing.T) {
 	if !strings.Contains(e.log(), "notice to administrator bob failed") {
 		t.Errorf("the failure is not logged:\n%s", e.log())
 	}
+	if strings.Contains(e.log(), e.smtp.pw) {
+		t.Errorf("the log holds the SMTP password:\n%s", e.log())
+	}
 }
 
 // An invitation whose mail cannot be sent creates nothing, so it can be tried
@@ -297,10 +301,15 @@ func TestAFailedNoticeToOneAdministratorDoesNotUndoTheInvitation(t *testing.T) {
 func TestAnInvitationThatCannotBeMailedCreatesNothing(t *testing.T) {
 	e := newAdminEnv(t)
 	e.smtp.reject = "RCPT TO"
+	e.smtp.refusal = "550 refused for " + e.smtp.pw // a server that echoes the password
 	st, body := e.invitePost(e.sess, "erin", "erin@elsewhere.example", "")
 	if st != http.StatusBadGateway {
 		t.Fatalf("%d %s", st, body)
 	}
+	if !strings.Contains(e.log(), "could not be mailed") || strings.Contains(e.log(), e.smtp.pw) {
+		t.Errorf("the log must name the failure and not hold the password:\n%s", e.log())
+	}
+	e.smtp.refusal = ""
 	if e.exists("erin") {
 		t.Error("the account stayed")
 	}

@@ -218,7 +218,11 @@ func (f *fakeSMTP) serve(c net.Conn) {
 				continue
 			}
 			if f.rejectRcpt != "" && strings.HasPrefix(up, "RCPT TO") && strings.Contains(up, strings.ToUpper(f.rejectRcpt)) {
-				say("550 no such mailbox")
+				if f.refusal != "" {
+					say(f.refusal)
+				} else {
+					say("550 no such mailbox")
+				}
 				continue
 			}
 			say("250 ok")
