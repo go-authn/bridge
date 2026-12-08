@@ -651,3 +651,27 @@ func (s *server) stillThere(c *clientBlock) error {
 	}
 	return nil
 }
+
+// stillAnswers is stillThere for a block the client has just authenticated with:
+// it also asks that the secret it was given -- the current or the previous one of
+// the block -- still answers. A rotation that revokes ends the secret a leak
+// may have used (RFC 6749 6, OWASP ASVS V4): an exchange that authenticated with
+// it before the rotation must not hand out a token after it.
+func (s *server) stillAnswers(c *clientBlock) error {
+	if err := s.stillThere(c); err != nil {
+		return err
+	}
+	if c == nil || !c.stored || c.secretHash == "" {
+		return nil
+	}
+	cur, err := s.clients.lookup(c.ID)
+	if err != nil {
+		return fmt.Errorf("%w: %s: %v", errClientGone, c.ID, err)
+	}
+	for _, h := range []string{c.secretHash, c.secretHashPrev} {
+		if h != "" && (h == cur.secretHash || h == cur.secretHashPrev) {
+			return nil
+		}
+	}
+	return fmt.Errorf("%w: %s: its secret was replaced", errClientGone, c.ID)
+}

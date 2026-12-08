@@ -232,9 +232,15 @@ func runRotateClient(s *server, in *gatedAction) (any, *actionError) {
 		return nil, &actionError{http.StatusBadRequest, "revoke: 0 or 1"}
 	}
 	var secret string
+	forcedNoOverlap := false
 	err := s.clients.changeIf(in.Client, in.Admin, in.ClientFP, func(c *storedClient, now time.Time) (err error) {
 		if c.Status != clientActive && c.Status != clientDisabled {
 			return errors.New("only an active or disabled client can be rotated")
+		}
+		if c.Status != clientActive {
+			// A disabled client is disabled because its secret is in doubt: the
+			// secret it had must not answer again as an "overlap".
+			overlap, forcedNoOverlap = 0, true
 		}
 		secret, err = s.rotateSecret(c, now, overlap)
 		return err
@@ -243,8 +249,10 @@ func runRotateClient(s *server, in *gatedAction) (any, *actionError) {
 		return nil, registryFailure(err)
 	}
 	out := map[string]any{"id": in.Client, "secret": secret, "overlap": cmp0(in.Params["overlap"], "0")}
-	if revoke {
+	if revoke || forcedNoOverlap {
 		out["overlap"] = "0"
+	}
+	if revoke {
 		out["revoked"] = s.revokeClient(in.Client).view()
 	}
 	return out, nil
@@ -259,8 +267,10 @@ func cmp0(v, def string) string {
 
 func runDisableClient(s *server, in *gatedAction) (any, *actionError) {
 	err := s.clients.changeIf(in.Client, in.Admin, in.ClientFP, func(c *storedClient, _ time.Time) error {
-		if c.Status != clientActive && c.Status != clientPending {
-			return errors.New("only an active or pending client can be disabled")
+		// A pending client leaves pending by approval, rejection or expiry only:
+		// disable then enable would be a way out with no approval.
+		if c.Status != clientActive {
+			return errors.New("only an active client can be disabled")
 		}
 		// The previous secret goes with it: it was kept for a rollover that is over.
 		c.Status, c.SecretHashPrev, c.SecretPrevUntil = clientDisabled, "", 0
@@ -296,6 +306,8 @@ func runEnableClient(s *server, in *gatedAction) (any, *actionError) {
 			return errors.New("the client is outside the ceiling of the configuration file now")
 		}
 		c.Status = clientActive
+		// Defence in depth: whatever disabled it, no previous secret comes back.
+		c.SecretHashPrev, c.SecretPrevUntil = "", 0
 		if rot {
 			secret, err = s.rotateSecret(c, now, 0)
 		}

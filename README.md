@@ -622,8 +622,11 @@ page's CSRF token.
 - **rotate**: a new secret for a client that has one, with an overlap of 0, 1 hour,
   24 hours or 7 days (the old secret answers until then). With "revoke" the
   overlap is 0 and the client's refresh families, tokens, codes and device grants
-  end.
-- **disable** and **delete** end the client's refresh families, tokens, codes and
+  end. A disabled client is rotated with no overlap, and an exchange that
+  authenticated with a secret replaced before it finished gets no token.
+- **disable** takes an active client only: a pending client leaves pending by
+  approval, rejection or expiry, never by disable then enable. **disable** and
+  **delete** end the client's refresh families, tokens, codes and
   device grants. **enable** refuses a client that is now outside the ceiling, and
   offers a rotation (RFC 6749 section 2.3.1 asks the client to keep its secret
   private; a secret that was kept while the client was off is the one to renew).

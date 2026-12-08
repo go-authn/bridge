@@ -5,6 +5,13 @@ v0.23.6 are described in their [GitHub releases](https://github.com/go-authn/bri
 
 ## Unreleased
 
+- Client registration, step 6c review fixes: disable refuses a pending client
+  (it could be made active again with no approval by disable then enable);
+  rotating a disabled client forces overlap 0 and enable clears any previous
+  secret, so the secret of before the disable never answers again; a token or
+  refresh exchange that authenticated with a secret replaced before it finished
+  (rotate with revoke) is refused and its family revoked. Tests: the refusal
+  table now asserts each expected status.
 - Client registration, step 6c: the portal can create, rotate, disable, enable
   and delete a stored client (`/account/clients/new`, and forms on
   `/account/clients/<id>`), each through the per-action WebAuthn gate, the audit,
