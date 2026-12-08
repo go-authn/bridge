@@ -198,7 +198,22 @@ func classifyXmlsec(stdout, stderr string, err error) (body string, keyNotFound 
 	if strings.HasPrefix(s, "<?xml") {
 		s = strings.TrimSpace(s[strings.Index(s, "?>")+2:])
 	}
+	if s == "" {
+		// Exit 0 and no document on stdout is no answer, and never a pass.
+		return "", false, fmt.Errorf("xmlsec1 exited 0 with no output\n%s", stderr)
+	}
 	return s, false, nil
+}
+
+// requireRSAKey fails for a certificate that does not hold an RSA key. xmlsec1
+// answers "key is not found" for a key it cannot wrap a session key with, so a
+// wrong-type key would read as the OpenSSL 4 case and skip the lane; the
+// fixture's service provider key must be RSA, and this is what says so.
+func requireRSAKey(c *x509.Certificate) error {
+	if _, ok := c.PublicKey.(*rsa.PublicKey); !ok {
+		return fmt.Errorf("the service provider certificate holds a %T key, not an RSA one: xmlsec1 would report \"key is not found\" and the judge would skip", c.PublicKey)
+	}
+	return nil
 }
 
 func (x *xmlsec) file(name, content string) string {
@@ -609,6 +624,9 @@ func (f *fixture) respondJudged(requestID string, o assertionOpts) string {
 		// rather than judge an assertion nobody can open. The CI lanes
 		// (Linux, OpenSSL 3) never skip. --verbose is what makes xmlsec1 print
 		// "key is not found" on stderr; without it only "failed to encrypt".
+		if err := requireRSAKey(f.sp.cert); err != nil {
+			f.t.Fatal(err)
+		}
 		var keyNotFound bool
 		body, keyNotFound = f.x.runAllowFail("--encrypt", "--verbose", "--pubkey-cert-pem", f.sp.certFile, "--session-key", "aes-128",
 			"--xml-data", data, "--node-name", "urn:oasis:names:tc:SAML:2.0:assertion:Assertion", "--output", "/dev/stdout", tmpl)
