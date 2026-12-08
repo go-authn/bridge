@@ -163,19 +163,42 @@ func (x *xmlsec) run(cmd string, args ...string) string {
 	return s
 }
 
-// runAllowFail is run that answers "" when xmlsec1 exits non-zero.
-func (x *xmlsec) runAllowFail(cmd string, args ...string) string {
+// xmlsecKeyNotFound is the one xmlsec1 failure the callers of runAllowFail may
+// skip on: the library cannot use the key it was handed (OpenSSL 4).
+const xmlsecKeyNotFound = "key is not found"
+
+// runAllowFail is run, except that an exit whose stderr says "key is not found"
+// answers keyNotFound (the caller skips); any other failure is fatal and shows
+// xmlsec1's stderr.
+func (x *xmlsec) runAllowFail(cmd string, args ...string) (body string, keyNotFound bool) {
 	x.t.Helper()
 	all := append(append([]string{cmd}, x.lax...), args...)
-	out, err := exec.Command(x.path, all...).Output()
-	if err != nil {
-		return ""
+	c := exec.Command(x.path, all...)
+	var stdout, stderr strings.Builder
+	c.Stdout, c.Stderr = &stdout, &stderr
+	err := c.Run()
+	body, keyNotFound, ferr := classifyXmlsec(stdout.String(), stderr.String(), err)
+	if ferr != nil {
+		x.t.Fatalf("xmlsec1 %s: %v", strings.Join(all, " "), ferr)
 	}
-	s := strings.TrimSpace(string(out))
+	return body, keyNotFound
+}
+
+// classifyXmlsec decides what an xmlsec1 run means: its output without the XML
+// declaration, a skippable "key is not found", or a fatal error that keeps
+// stderr.
+func classifyXmlsec(stdout, stderr string, err error) (body string, keyNotFound bool, fatal error) {
+	if err != nil {
+		if strings.Contains(stderr, xmlsecKeyNotFound) {
+			return "", true, nil
+		}
+		return "", false, fmt.Errorf("%w\n%s", err, stderr)
+	}
+	s := strings.TrimSpace(stdout)
 	if strings.HasPrefix(s, "<?xml") {
 		s = strings.TrimSpace(s[strings.Index(s, "?>")+2:])
 	}
-	return s
+	return s, false, nil
 }
 
 func (x *xmlsec) file(name, content string) string {
@@ -584,10 +607,12 @@ func (f *fixture) respondJudged(requestID string, o assertionOpts) string {
 		// --enabled-key-data rsa it exits 0 leaving the EncryptedKey's
 		// CipherValue EMPTY. That is the tool, not the bridge: skip, loudly,
 		// rather than judge an assertion nobody can open. The CI lanes
-		// (Linux, OpenSSL 3) never skip.
-		body = f.x.runAllowFail("--encrypt", "--pubkey-cert-pem", f.sp.certFile, "--session-key", "aes-128",
+		// (Linux, OpenSSL 3) never skip. --verbose is what makes xmlsec1 print
+		// "key is not found" on stderr; without it only "failed to encrypt".
+		var keyNotFound bool
+		body, keyNotFound = f.x.runAllowFail("--encrypt", "--verbose", "--pubkey-cert-pem", f.sp.certFile, "--session-key", "aes-128",
 			"--xml-data", data, "--node-name", "urn:oasis:names:tc:SAML:2.0:assertion:Assertion", "--output", "/dev/stdout", tmpl)
-		if body == "" {
+		if keyNotFound {
 			if os.Getenv("BRIDGE_REQUIRE_JUDGE") != "" {
 				f.t.Fatal("xmlsec1 is required here and cannot encrypt a session key")
 			}

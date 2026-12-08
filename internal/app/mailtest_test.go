@@ -48,7 +48,7 @@ func mailTestConfig(t *testing.T, host string, port int, pwRef, mailExtra string
 		t.Fatal(err)
 	}
 	files := []string{p}
-	c, err := loadConfigIn(files, true)
+	c, err := loadConfigIn(files, false)
 	if err == nil {
 		t.Cleanup(func() { c.close() })
 	}
@@ -221,57 +221,6 @@ func TestMailTestCommandReportsABadConfig(t *testing.T) {
 	}
 }
 
-func TestMailTestRecipeQuotesEveryWordAndKeepsTheAddress(t *testing.T) {
-	got, err := mailTestRecipeFor("smtp-password", []string{"/etc/b.hcl", "/srv/my dir/c.hcl"}, "o'neil@example.org")
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := "sudo systemd-run --pipe --wait -p User=authn-bridge -p LoadCredentialEncrypted=smtp-password:/etc/credstore.encrypted/smtp-password /usr/local/bin/authn-bridge mail-test --config /etc/b.hcl --config '/srv/my dir/c.hcl' 'o'\\''neil@example.org'"
-	if got != want {
-		t.Errorf("got  %s\nwant %s", got, want)
-	}
-	rel, err := mailTestRecipeFor("c", []string{"conf.hcl"}, "")
-	abs, aerr := filepath.Abs("conf.hcl")
-	w, werr := shellWord(abs)
-	if aerr != nil || werr != nil {
-		t.Fatal(aerr, werr)
-	}
-	if err != nil || !strings.Contains(rel, "--config "+w) || strings.HasSuffix(rel, " ") {
-		t.Errorf("a relative path must become absolute: %q, %v", rel, err)
-	}
-	for _, bad := range []string{"a;b\nrm", "x y", "a\x1bb"} {
-		if _, err := mailTestRecipeFor(bad, nil, ""); err == nil {
-			t.Errorf("credential %q accepted", bad)
-		}
-		if _, err := mailTestRecipeFor("c", []string{bad}, ""); err == nil {
-			t.Errorf("path %q accepted", bad)
-		}
-	}
-	if q, _ := mailTestRecipeFor("a;b$(x)", nil, ""); !strings.Contains(q, "'a;b$(x)'") {
-		t.Errorf("metacharacters not quoted: %q", q)
-	}
-}
-
-func TestShellWordAndRecipeRefusals(t *testing.T) {
-	if w, err := shellWord(""); err != nil || w != "''" {
-		t.Errorf("empty word: %q, %v", w, err)
-	}
-	if _, err := mailTestRecipeFor("c", nil, "a\nb@example.org"); err == nil || !strings.Contains(err.Error(), "address:") {
-		t.Errorf("address with a newline: %v", err)
-	}
-	f := smtpOK("tls")
-	startSMTP(t, f, "127.0.0.1")
-	cfg, files, err := mailTestConfig(t, "127.0.0.1", fakePort(f), "", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	cfg.Mail.unresolved = "bad\nname"
-	err = runMailTest(context.Background(), cfg, nil, files, "alice@example.org", time.Now(), &bytes.Buffer{})
-	if err == nil || !strings.Contains(err.Error(), "no recipe can be printed") || strings.Contains(err.Error(), "systemd-run") {
-		t.Errorf("%v, want a refusal that prints no recipe", err)
-	}
-}
-
 func TestScrubReplyHidesAPasswordStraddlingTheOldCut(t *testing.T) {
 	m := &mailBlock{Username: "bridge", password: mailTestPassword}
 	in := strings.Repeat("x", 510) + mailTestPassword
@@ -324,20 +273,6 @@ func TestMailTestNeedsAMailBlock(t *testing.T) {
 	err := runMailTest(context.Background(), g.s.cfg, nil, nil, "alice@example.org", time.Now(), &out)
 	if err == nil || !strings.Contains(err.Error(), "no mail block") {
 		t.Errorf("no mail block: %v", err)
-	}
-}
-
-func TestMailTestSystemdCredentialOutsideAUnit(t *testing.T) {
-	t.Setenv("CREDENTIALS_DIRECTORY", "")
-	cfg, files, err := mailTestConfig(t, "127.0.0.1", 465, "systemd-creds:smtp-password", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	files = []string{"/etc/authn-bridge"}
-	err = runMailTest(context.Background(), cfg, nil, files, "alice@example.org", time.Now(), &bytes.Buffer{})
-	want := "sudo systemd-run --pipe --wait -p User=authn-bridge -p LoadCredentialEncrypted=smtp-password:/etc/credstore.encrypted/smtp-password /usr/local/bin/authn-bridge mail-test --config /etc/authn-bridge"
-	if err == nil || !strings.Contains(err.Error(), want) {
-		t.Errorf("error %v, want the recipe %q", err, want)
 	}
 }
 
@@ -426,4 +361,29 @@ func FuzzMailAddr(f *testing.F) {
 			t.Fatalf("an accepted address %q cannot be put in a message: %v", s, err)
 		}
 	})
+}
+
+func TestScrubReplyHidesTheUserName(t *testing.T) {
+	m := &mailBlock{Username: "bridge-user", password: "pw-bridge-user-x"}
+	got := scrubReply("535 bridge-user rejected; pw-bridge-user-x", m)
+	if strings.Contains(got, "bridge-user") || strings.Contains(got, "-x") {
+		t.Errorf("the user name or a part of the password survived: %q", got)
+	}
+}
+
+// The command loads the configuration as the service does: a systemd
+// credential it cannot read is an error naming the unit line, never an empty
+// password sent to the server.
+func TestMailTestCommandRefusesAnUnreadableSystemdCredential(t *testing.T) {
+	t.Setenv("CREDENTIALS_DIRECTORY", "")
+	_, files, _ := mailTestConfig(t, "smtp.example.org", 465, "systemd-creds:smtp-password-absent-for-the-test", "")
+	var out bytes.Buffer
+	cmd := newMailTestCmd(&out, func() []string { return files })
+	cmd.SetArgs([]string{"postmaster@example.org"})
+	cmd.SetOut(&out)
+	cmd.SetErr(&out)
+	err := cmd.Execute()
+	if err == nil || !strings.Contains(err.Error(), "LoadCredentialEncrypted=smtp-password-absent-for-the-test") {
+		t.Errorf("an unreadable credential was not refused by name: %v", err)
+	}
 }
