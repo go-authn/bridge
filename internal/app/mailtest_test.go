@@ -375,6 +375,24 @@ func TestMailTestBoundsWhatTheServerSends(t *testing.T) {
 	}
 }
 
+// A limit hit after the greeting (here a 2 MiB refusal to MAIL FROM) is still
+// named, and the stage it happened in is kept.
+func TestMailTestBoundsALaterReplyAndKeepsTheStage(t *testing.T) {
+	f := smtpOK("tls")
+	f.reject = "MAIL FROM"
+	f.refusal = "550 " + strings.Repeat("y", 2<<20)
+	tc := startSMTP(t, f, "127.0.0.1")
+	cfg, files, err := mailTestConfig(t, "127.0.0.1", fakePort(f), "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Mail.Security = "tls"
+	err = runMailTest(context.Background(), cfg, tc, files, "alice@example.org", time.Now(), &bytes.Buffer{})
+	if err == nil || strings.Contains(err.Error(), "stage dial:") || !strings.Contains(err.Error(), "more than 1 MiB") {
+		t.Errorf("%v, want a later-stage refusal naming the limit", err)
+	}
+}
+
 // The cap is exact: left bytes are read, the next Read is the refusal (it must
 // not reach the connection, which would block here until the deadline), and the
 // cut that follows turns an apparent success into the named error.

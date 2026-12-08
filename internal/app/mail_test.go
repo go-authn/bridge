@@ -42,6 +42,7 @@ type fakeSMTP struct {
 	user, pw  string
 	reject    string // "MAIL FROM", "RCPT TO", "DATA" or "END": the step that is answered with a refusal
 
+	refusal    string // the reply to a refused MAIL FROM / RCPT TO, in place of "550 refused"
 	greet      string // a greeting line that replaces "220 ..." (the server then hangs up)
 	rejectRcpt string // a recipient (substring) whose RCPT TO is refused
 
@@ -209,7 +210,11 @@ func (f *fakeSMTP) serve(c net.Conn) {
 			}
 		case strings.HasPrefix(up, "MAIL FROM"), strings.HasPrefix(up, "RCPT TO"):
 			if f.reject != "" && strings.HasPrefix(up, f.reject) {
-				say("550 refused")
+				if f.refusal != "" {
+					say(f.refusal)
+				} else {
+					say("550 refused")
+				}
 				continue
 			}
 			if f.rejectRcpt != "" && strings.HasPrefix(up, "RCPT TO") && strings.Contains(up, strings.ToUpper(f.rejectRcpt)) {
