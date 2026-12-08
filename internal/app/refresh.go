@@ -159,11 +159,19 @@ func (s *server) rotate(w http.ResponseWriter, r *http.Request, client *clientBl
 	g.lastUsed = s.now()
 	s.refresh.put(hashToken(next), g, g.until)
 	s.families.update(g.family, func(j *[]string) { *j = append(*j, jti) })
-	if err := s.stillThere(client); err != nil {
+	if err := s.stillAnswers(client); err != nil {
 		s.logf("token: %v", err)
 		s.refresh.take(hashToken(next))
 		s.revokeFamily(g.family)
 		tokenError(w, http.StatusUnauthorized, "invalid_client", "client authentication failed")
+		return
+	}
+	// A logout between the take above and the put could not see this family.
+	if s.sessionEnded(g.who.sid) {
+		s.refresh.take(hashToken(next))
+		s.issued.take(jti)
+		s.revokeFamily(g.family)
+		tokenError(w, http.StatusBadRequest, "invalid_grant", "the session was ended")
 		return
 	}
 	resp["refresh_token"] = next

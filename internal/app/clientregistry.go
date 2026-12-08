@@ -114,7 +114,12 @@ func openRegistry(cfg *config, p *persister, now func() time.Time, logf func(str
 	if u, err := url.Parse(cfg.Issuer); err == nil {
 		host = u.Hostname()
 	}
-	r := &clientRegistry{km: km, sk: sk, audit: &clientAudit{key: ak, p: p, now: now}, filePath: cfg.registryFilePath(), ceiling: cfg.ClientRegistration, issuerHost: host, p: p, now: now, logf: logf}
+	r := &clientRegistry{km: km, sk: sk, filePath: cfg.registryFilePath(), ceiling: cfg.ClientRegistration, issuerHost: host, p: p, now: now, logf: logf}
+	r.audit = &clientAudit{key: ak, p: p, now: now, lease: func() *lease {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		return r.lease
+	}}
 	sn, err := r.read()
 	if err != nil {
 		return nil, fmt.Errorf("client registry: %w", err)
@@ -843,4 +848,28 @@ func (s *server) stillThere(c *clientBlock) error {
 		return fmt.Errorf("%w: %s: %v", errClientGone, c.ID, err)
 	}
 	return nil
+}
+
+// stillAnswers is stillThere for a block the client has just authenticated with:
+// it also asks that the secret it was given -- the current or the previous one of
+// the block -- still answers. A rotation that revokes ends the secret a leak
+// may have used (RFC 6749 6, OWASP ASVS V4): an exchange that authenticated with
+// it before the rotation must not hand out a token after it.
+func (s *server) stillAnswers(c *clientBlock) error {
+	if err := s.stillThere(c); err != nil {
+		return err
+	}
+	if c == nil || !c.stored || c.secretHash == "" {
+		return nil
+	}
+	cur, err := s.clients.lookup(c.ID)
+	if err != nil {
+		return fmt.Errorf("%w: %s: %v", errClientGone, c.ID, err)
+	}
+	for _, h := range []string{c.secretHash, c.secretHashPrev} {
+		if h != "" && (h == cur.secretHash || h == cur.secretHashPrev) {
+			return nil
+		}
+	}
+	return fmt.Errorf("%w: %s: its secret was replaced", errClientGone, c.ID)
 }

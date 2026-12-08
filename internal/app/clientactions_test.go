@@ -6,8 +6,11 @@ package app
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"regexp"
 	"strings"
 	"testing"
@@ -172,7 +175,7 @@ func TestARefusedActionChangesNothing(t *testing.T) {
 			if st == http.StatusOK {
 				t.Fatalf("accepted: %s", body)
 			}
-			if c.want != 0 && st != c.want && st != http.StatusBadRequest {
+			if st != c.want {
 				t.Errorf("status %d %s, want %d", st, body, c.want)
 			}
 			if after := e.state(); after != before {
@@ -317,12 +320,133 @@ func TestDisableAndDeleteEndWhatTheClientHolds(t *testing.T) {
 				}
 				return
 			}
-			// A disabled client can be enabled again, with a new secret.
+			// A disabled client can be enabled again.
 			res = e.must("enable", e.client, nil)
 			if res["status"] != clientActive {
 				t.Errorf("%v", res)
 			}
 		})
+	}
+}
+
+// A pending client leaves pending by approval, rejection or expiry only
+// (review of #160, findings 1): not by a disable followed by an enable.
+func TestAPendingClientCannotBeMadeActiveByDisableThenEnable(t *testing.T) {
+	e := newActionsEnv(t)
+	if err := e.reg.requarantine(e.client, "bob"); err != nil {
+		t.Fatal(err)
+	}
+	for _, action := range []string{"disable", "enable"} {
+		before := e.state()
+		if st, body, _ := e.act(action, e.client, nil); st == http.StatusOK {
+			t.Fatalf("%s of a pending client accepted: %s", action, body)
+		}
+		if after := e.state(); after != before {
+			t.Errorf("%s changed the state: %+v -> %+v", action, before, after)
+		}
+	}
+	if _, err := e.reg.lookup(e.client); !errors.Is(err, errClientPending) {
+		t.Errorf("the client is %v, want it still pending", err)
+	}
+}
+
+// The secret a client had when it was disabled does not answer again by way of a
+// rotation with an overlap (review of #160, finding 2).
+func TestADisabledClientsOldSecretDoesNotAnswerAgain(t *testing.T) {
+	e := newActionsEnv(t)
+	created := e.must("create", "", goodCreate())
+	id, old := created["id"].(string), created["secret"].(string)
+	e.must("disable", id, nil)
+	res := e.must("rotate", id, map[string]string{"overlap": "7d"})
+	fresh, _ := res["secret"].(string)
+	if res["overlap"] != "0" {
+		t.Errorf("a disabled client's rotation reports overlap %v", res["overlap"])
+	}
+	e.must("enable", id, nil)
+	b, err := e.reg.lookup(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := e.s.now()
+	if b.matchesSecret(e.reg.sk, old, now) {
+		t.Error("the secret of before the disable answers again")
+	}
+	if !b.matchesSecret(e.reg.sk, fresh, now) {
+		t.Error("the new secret does not answer")
+	}
+	// An enable clears a previous secret whatever put it there.
+	if err := e.reg.change(id, "bob", func(c *storedClient, _ time.Time) error {
+		c.Status, c.SecretHashPrev, c.SecretPrevUntil = clientDisabled, c.SecretHash, now.Add(time.Hour).Unix()
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	e.must("enable", id, nil)
+	if b, _ = e.reg.lookup(id); b.secretHashPrev != "" {
+		t.Error("an enable kept a previous secret")
+	}
+}
+
+// A rotation that revokes ends an exchange that authenticated with the old
+// secret before it (review of #160, finding 3); one that keeps an overlap does
+// not.
+func TestARevokingRotationEndsAnExchangeThatAuthenticatedBefore(t *testing.T) {
+	e := newActionsEnv(t)
+	id, _ := e.must("create", "", goodCreate())["id"].(string)
+	held, err := e.reg.lookup(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.must("rotate", id, map[string]string{"overlap": "1h"})
+	if err := e.s.stillAnswers(held); err != nil {
+		t.Errorf("an overlap rotation ended the exchange: %v", err)
+	}
+	e.must("rotate", id, map[string]string{"revoke": "1"})
+	if err := e.s.stillThere(held); err != nil {
+		t.Fatalf("stillThere: %v", err) // the gap: the client is active
+	}
+	if err := e.s.stillAnswers(held); !errors.Is(err, errClientGone) {
+		t.Errorf("stillAnswers: %v, want errClientGone", err)
+	}
+}
+
+// The refresh exchange is where the finding bites: it authenticated with the old
+// secret, the secret was replaced before its put, and no refresh token comes out.
+func TestARefreshThatAuthenticatedWithAReplacedSecretGetsNoToken(t *testing.T) {
+	r := newRegFixture(t)
+	c, _ := r.newClient(t, "Rotated app", "client_secret_basic")
+	held, err := r.reg.lookup(c.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	until := r.clock().Add(time.Hour)
+	rt, family := token(), token()
+	r.s.refresh.put(hashToken(rt), &refreshGrant{client: held, who: &person{subject: "s", idp: "i", username: "u"}, scopes: []string{"openid"}, family: family, until: until, created: r.clock()}, until)
+	r.s.families.put(family, []string{"j"}, until.Add(time.Hour))
+	// The rotation that revokes lands after the exchange authenticated and
+	// after revokeClient took its snapshot: modelled by the write alone.
+	fresh, _ := newClientSecret()
+	if err := r.reg.change(c.ID, "bob", func(row *storedClient, _ time.Time) error {
+		row.SecretHash, row.SecretHashPrev, row.SecretPrevUntil = hashClientSecret(r.reg.sk, c.ID, fresh), "", 0
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	form := url.Values{"grant_type": {"refresh_token"}, "refresh_token": {rt}}
+	req := httptest.NewRequest("POST", "/token", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	if err := req.ParseForm(); err != nil {
+		t.Fatal(err)
+	}
+	w := httptest.NewRecorder()
+	r.s.rotate(w, req, held)
+	if w.Code != http.StatusUnauthorized || strings.Contains(w.Body.String(), "refresh_token\":") {
+		t.Fatalf("%d %s, want 401 and no refresh token", w.Code, w.Body.String())
+	}
+	left := 0
+	r.s.refresh.each(func(string, *refreshGrant) { left++ })
+	if left != 0 {
+		t.Errorf("%d refresh grants left", left)
 	}
 }
 
@@ -334,8 +458,8 @@ func TestEnableOfAClientOutsideTheCeilingByASingleAdminIsRefused(t *testing.T) {
 	// The ceiling is tightened while it is disabled.
 	e.reg.ceiling.Accounts = []string{accountsFederated}
 	before := e.state()
-	if st, body, _ := e.act("enable", id, nil); st == http.StatusOK {
-		t.Fatalf("enabled: %s", body)
+	if st, body, _ := e.act("enable", id, nil); st != http.StatusForbidden && st != http.StatusUnprocessableEntity {
+		t.Fatalf("status %d, want a refusal for the ceiling: %s", st, body)
 	}
 	if after := e.state(); after != before {
 		t.Errorf("%+v -> %+v", before, after)

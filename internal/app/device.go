@@ -53,6 +53,14 @@ func (s *server) deviceAuthorization(w http.ResponseWriter, r *http.Request) {
 		tokenError(w, http.StatusBadRequest, "invalid_request", "the request could not be read")
 		return
 	}
+	// RFC 6749 3.2: a parameter MUST NOT be included more than once, as at the
+	// token endpoint.
+	for k := range r.PostForm {
+		if len(r.PostForm[k]) > 1 {
+			tokenError(w, http.StatusBadRequest, "invalid_request", k+" appears more than once")
+			return
+		}
+	}
 	client, ok := s.authenticateClient(r)
 	if !ok {
 		tokenError(w, http.StatusUnauthorized, "invalid_client", "client authentication failed")
