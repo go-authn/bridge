@@ -243,7 +243,17 @@ func pickAuth(advertised string) string {
 // the dial included, ends within mailTimeout.
 func (m *mailBlock) send(ctx context.Context, tc *tls.Config, to string, msg []byte) error {
 	_, err := m.sendReply(ctx, tc, to, msg)
-	return err
+	if err != nil {
+		// Every caller logs or prints this error, and its text can quote the
+		// server: scrub and bound it here, once, not at each call site.
+		stage := ""
+		var se *mailStageError
+		if errors.As(err, &se) {
+			stage = se.Stage
+		}
+		return stageErr(stage, errors.New(scrubReply(err.Error(), m)))
+	}
+	return nil
 }
 
 // The stages of one delivery, named in the error of a failed one so that
@@ -417,7 +427,10 @@ func (m *mailBlock) sendReply(ctx context.Context, tc *tls.Config, to string, ms
 		return "", stageErr(stageData, fmt.Errorf("DATA: %w", err))
 	}
 	code, text, err := c.Text.ReadResponse(250)
-	if err != nil {
+	// A reply cut at the limit can parse as a success (the read error is lost
+	// behind a partial line), and so can any earlier step: the limit having been
+	// hit anywhere in the session refuses the delivery.
+	if err = cc.cut(err); err != nil {
 		return "", stageErr(stageData, fmt.Errorf("DATA: %w", err))
 	}
 	c.Quit()

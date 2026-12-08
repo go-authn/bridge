@@ -120,20 +120,24 @@ func (m *mailBlock) testMail(ctx context.Context, tc *tls.Config, issuer, to str
 func scrubReply(s string, m *mailBlock) string {
 	if p := m.password; p != "" {
 		enc := base64.StdEncoding
+		// The AUTH PLAIN blob forms come first: each ends with (or contains)
+		// the form of the password alone, which would otherwise be replaced
+		// first and leave the user name's part of the blob unmatched.
+		blob := []byte("\x00" + m.Username + "\x00" + p)
 		for _, secret := range []string{
+			hex.EncodeToString(blob),
+			strings.ToUpper(hex.EncodeToString(blob)),
+			enc.EncodeToString(blob),
+			base64.RawStdEncoding.EncodeToString(blob),
+			base64.URLEncoding.EncodeToString(blob),
+			base64.RawURLEncoding.EncodeToString(blob),
 			p,
 			hex.EncodeToString([]byte(p)),
 			strings.ToUpper(hex.EncodeToString([]byte(p))),
-			hex.EncodeToString([]byte("\x00" + m.Username + "\x00" + p)),
-			strings.ToUpper(hex.EncodeToString([]byte("\x00" + m.Username + "\x00" + p))),
 			enc.EncodeToString([]byte(p)),
-			enc.EncodeToString([]byte("\x00" + m.Username + "\x00" + p)),
 			base64.RawStdEncoding.EncodeToString([]byte(p)),
-			base64.RawStdEncoding.EncodeToString([]byte("\x00" + m.Username + "\x00" + p)),
 			base64.URLEncoding.EncodeToString([]byte(p)),
 			base64.RawURLEncoding.EncodeToString([]byte(p)),
-			base64.URLEncoding.EncodeToString([]byte("\x00" + m.Username + "\x00" + p)),
-			base64.RawURLEncoding.EncodeToString([]byte("\x00" + m.Username + "\x00" + p)),
 		} {
 			s = strings.ReplaceAll(s, secret, "***")
 		}

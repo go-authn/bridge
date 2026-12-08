@@ -364,9 +364,11 @@ func TestScrubReplyHidesHexForms(t *testing.T) {
 		strings.ToUpper(hex.EncodeToString([]byte(mailTestPassword))),
 		hex.EncodeToString([]byte("\x00bridge\x00" + mailTestPassword)),
 		strings.ToUpper(hex.EncodeToString([]byte("\x00bridge\x00" + mailTestPassword))),
+		base64.StdEncoding.EncodeToString([]byte("\x00bridge\x00" + mailTestPassword)),
 	} {
-		if got := scrubReply("535 got "+blob, m); strings.Contains(got, blob) {
-			t.Errorf("hex form shown: %q", got)
+		// Exact output: nothing of the blob, not even the user name's part.
+		if got, want := scrubReply("535 got "+blob, m), "535 got ***"; got != want {
+			t.Errorf("scrubReply(%q) = %q, want %q", blob, got, want)
 		}
 	}
 }
@@ -407,6 +409,26 @@ func TestMailTestBoundsALaterReplyAndKeepsTheStage(t *testing.T) {
 	err = runMailTest(context.Background(), cfg, tc, files, "alice@example.org", time.Now(), &bytes.Buffer{})
 	if err == nil || strings.Contains(err.Error(), "stage dial:") || !strings.Contains(err.Error(), "more than 1 MiB") {
 		t.Errorf("%v, want a later-stage refusal naming the limit", err)
+	}
+}
+
+// The final reply, to the end of the message, is cut at the limit like the
+// others: a send whose acceptance cannot be read whole is a refusal, not a
+// success.
+func TestMailTestRefusesAFinalReplyCutAtTheLimit(t *testing.T) {
+	f := smtpOK("tls")
+	f.final = "250 " + strings.Repeat("z", 2<<20)
+	tc := startSMTP(t, f, "127.0.0.1")
+	cfg, files, err := mailTestConfig(t, "127.0.0.1", fakePort(f), "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Mail.Security = "tls"
+	err = noPanic(t, func() error {
+		return runMailTest(context.Background(), cfg, tc, files, "alice@example.org", time.Now(), &bytes.Buffer{})
+	})
+	if err == nil || !strings.Contains(err.Error(), "more than 1 MiB") || !strings.Contains(err.Error(), "stage DATA") {
+		t.Errorf("%v, want a data-stage refusal naming the limit", err)
 	}
 }
 

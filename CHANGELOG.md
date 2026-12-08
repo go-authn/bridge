@@ -10,9 +10,12 @@ v0.23.6 are described in their [GitHub releases](https://github.com/go-authn/bri
   greeting, every reply, the TLS handshake; `net/textproto` has no line limit),
   and a server that sends more is refused with a named error; a reply is
   scrubbed of the hex forms of the password too (and of the `AUTH PLAIN` blob),
-  as it already was of the base64 forms; the two invitation log lines that
-  printed a send error with `%v` scrub it as well; `FuzzScrubReply` has a
-  committed corpus.
+  as it already was of the base64 forms (the blob forms are matched before the
+  password's own, so the user name part of a blob is hidden too; spaced or
+  re-encoded variants are not recognised); every send error is scrubbed and
+  bounded at its source, so the invitation and notice log lines no longer carry
+  an echoed password or an unbounded reply; a final reply cut at the limit is a
+  refusal, not a success; `FuzzScrubReply` has a committed corpus.
 
 - Tests only (#168, #170, #169): the xmlsec1 judge skips only when xmlsec1
   says "key is not found", fails on any other error with its stderr, on empty
