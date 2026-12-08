@@ -464,6 +464,9 @@ func (r *clientRegistry) create(in newClientIn) (*storedClient, string, error) {
 		by := in.ApprovedBy
 		c.ApprovedBy = &by
 	}
+	if in.Status == clientPending {
+		c.markRequested(in.CreatedBy, in.Credential, now)
+	}
 	if in.Credential != "" {
 		c.CreatedWith = &struct {
 			Credential string `json:"credential"`
@@ -558,10 +561,39 @@ func (r *clientRegistry) setStatusIf(id, by, status string, want *[sha256.Size]b
 // requarantine sets a client back to pending and forgets who approved it: an
 // administrator must approve it again.
 func (r *clientRegistry) requarantine(id, by string) error {
-	return r.change(id, by, func(c *storedClient, _ time.Time) error {
+	return r.change(id, by, func(c *storedClient, now time.Time) error {
+		// A request already pending keeps its requester, its key and its clock:
+		// asking again would hand it to whoever asks last, and restart the seven
+		// days.
+		if c.Status == clientPending {
+			return errAlreadyPending
+		}
 		c.Status, c.ApprovedBy, c.Revived = clientPending, nil, true
+		c.markRequested(by, "", now)
 		return nil
 	})
+}
+
+// markRequested records who asks for the approval, with which key, and when. It
+// is called on the transition into pending and nowhere else.
+func (c *storedClient) markRequested(by, credential string, now time.Time) {
+	c.RequestedBy, c.RequestedWith, c.RequestedAt = by, credential, now.Unix()
+}
+
+// requester is who asked for the pending approval.
+func (c *storedClient) requester() string {
+	if c.RequestedBy != "" {
+		return c.RequestedBy
+	}
+	return c.UpdatedBy
+}
+
+// requestedAt is when the pending approval was asked for.
+func (c *storedClient) requestedAt() time.Time {
+	if c.RequestedAt != 0 {
+		return time.Unix(c.RequestedAt, 0)
+	}
+	return time.Unix(c.UpdatedAt, 0)
 }
 
 // pendingLifetime is how long a request waits for a second administrator
@@ -572,18 +604,27 @@ var (
 	errSelfApproval     = errors.New("a request cannot be approved or rejected by the administrator who made it, nor with the key it was made with")
 	errNeedsSecondAdmin = errors.New("outside the ceiling of the configuration file (redirect hosts, scopes, accounts) a client needs a second administrator to approve it, and this provider has only one: widen the ceiling or appoint a second administrator")
 	errNotPending       = errors.New("only a pending client can be approved or rejected")
+	errAlreadyPending   = errors.New("the client is already pending: its request keeps its requester and its clock")
+	errRequestExpired   = errors.New("the request waited longer than seven days and can no longer be approved: it ends at the next sweep")
+	errNotDue           = errors.New("the request is not due to end")
 )
 
 // checkOtherThanRequester is errSelfApproval when by, or the key it confirmed
-// with, is the requester's. The requester is the last to have changed the row
-// (the creator, the enabler, or the one who accepted a rollback); the row
-// records the key only for a creation.
+// with, is the requester's. The requester is the one recorded on the transition
+// into pending (RequestedBy, RequestedWith), which no later write replaces. A
+// request that never was approved is also the creator's, and the key it was
+// created with is the creator's.
 func checkOtherThanRequester(c *storedClient, by, credential string) error {
-	if by == c.UpdatedBy {
+	if by == c.requester() || (!c.Revived && by == c.CreatedBy) {
 		return errSelfApproval
 	}
-	if credential != "" && c.CreatedWith != nil && c.CreatedWith.Credential == credential {
-		return errSelfApproval
+	if credential != "" {
+		if c.RequestedWith == credential {
+			return errSelfApproval
+		}
+		if !c.Revived && c.CreatedWith != nil && c.CreatedWith.Credential == credential {
+			return errSelfApproval
+		}
 	}
 	return nil
 }
@@ -592,11 +633,19 @@ func checkOtherThanRequester(c *storedClient, by, credential string) error {
 // The ceiling is looked at again, so the row records whether the client is
 // inside it now, and the loader keeps an approved outside client active.
 func (r *clientRegistry) approveIf(id, by, credential string, want *[sha256.Size]byte) error {
-	return r.changeIf(id, by, want, func(c *storedClient, _ time.Time) error {
+	return r.changeIf(id, by, want, func(c *storedClient, now time.Time) error {
 		if c.Status != clientPending {
 			return errNotPending
 		}
 		if err := checkOtherThanRequester(c, by, credential); err != nil {
+			return err
+		}
+		// The seven days hold whether or not the sweep has run (fail closed).
+		if now.Sub(c.requestedAt()) >= pendingLifetime {
+			return errRequestExpired
+		}
+		// The policy rules are checked at approval as at creation (design 5.2).
+		if err := (&clientBlock{Accounts: c.Accounts}).checkAccounts(true); err != nil {
 			return err
 		}
 		rs, err := checkRedirectURIs(c.RedirectURIs, r.issuerHost)
@@ -614,10 +663,15 @@ func (r *clientRegistry) approveIf(id, by, credential string, want *[sha256.Size
 // enable that left the ceiling) goes back to disabled, so that ending a request
 // never destroys a client that was serving. With other set, the administrator
 // must not be the requester. It reports whether the row became a tombstone.
-func (r *clientRegistry) endPending(id, by, credential string, want *[sha256.Size]byte, other bool) (tombstone bool, err error) {
+func (r *clientRegistry) endPending(id, by, credential string, want *[sha256.Size]byte, other bool, due func(c *storedClient, now time.Time) bool) (tombstone bool, err error) {
 	err = r.changeIf(id, by, want, func(c *storedClient, now time.Time) error {
 		if c.Status != clientPending {
 			return errNotPending
+		}
+		// due is judged on the row under the lock, not on the snapshot that
+		// chose it: a request ended and made again in between is not due.
+		if due != nil && !due(c, now) {
+			return errNotDue
 		}
 		if other {
 			if err := checkOtherThanRequester(c, by, credential); err != nil {
@@ -648,30 +702,48 @@ func tombstoneRow(c *storedClient, by string, now time.Time) {
 type expiredRequest struct {
 	ID        string
 	Tombstone bool
+	// Orphaned is set when the request ended before its seven days because no
+	// administrator other than its requester is left to approve it.
+	Orphaned bool
 }
 
 // sweepActor is who the audit names for what the sweep does.
 const sweepActor = "(sweep)"
 
 // expirePending ends the requests that waited longer than pendingLifetime, by
-// the registry's clock. A process that does not hold the registry does nothing.
-func (r *clientRegistry) expirePending() []expiredRequest {
+// the registry's clock, and those nobody can approve any more: hasApprover says
+// whether an administrator other than the requester exists. A process that does
+// not hold the registry does nothing. The failures that are not a race with
+// another write (a row that changed or ended meanwhile) are returned.
+func (r *clientRegistry) expirePending(hasApprover func(requester string) bool) ([]expiredRequest, []error) {
 	now := r.now()
-	var due []string
+	due := func(c *storedClient, now time.Time) bool {
+		return now.Sub(c.requestedAt()) >= pendingLifetime || !hasApprover(c.requester())
+	}
+	var ids []string
 	for id, rc := range r.snap.Load().clients {
-		if rc.row != nil && rc.row.Status == clientPending && now.Sub(time.Unix(rc.row.UpdatedAt, 0)) >= pendingLifetime {
-			due = append(due, id)
+		if rc.row != nil && rc.row.Status == clientPending && due(rc.row, now) {
+			ids = append(ids, id)
 		}
 	}
-	slices.Sort(due)
+	slices.Sort(ids)
 	var out []expiredRequest
-	for _, id := range due {
-		tomb, err := r.endPending(id, sweepActor, "", nil, false)
-		if err == nil {
-			out = append(out, expiredRequest{id, tomb})
+	var fails []error
+	for _, id := range ids {
+		var orphan bool
+		tomb, err := r.endPending(id, sweepActor, "", nil, false, func(c *storedClient, now time.Time) bool {
+			orphan = now.Sub(c.requestedAt()) < pendingLifetime
+			return due(c, now)
+		})
+		switch {
+		case err == nil:
+			out = append(out, expiredRequest{id, tomb, orphan})
+		case errors.Is(err, errNotPending), errors.Is(err, errNotDue), errors.Is(err, errClientUnknown):
+		default:
+			fails = append(fails, fmt.Errorf("%s: %w", id, err))
 		}
 	}
-	return out
+	return out, fails
 }
 
 // remove turns a client into a tombstone, which holds no secret, key or URI: an
@@ -716,6 +788,7 @@ func (r *clientRegistry) acceptRollback(by string) error {
 		}
 		c := *rc.row
 		c.Status, c.ApprovedBy, c.UpdatedBy, c.UpdatedAt, c.Revived = clientPending, nil, by, now.Unix(), true
+		c.markRequested(by, "", now)
 		puts[id] = &c
 	}
 	// The generation moves past what the database and the file held, and the

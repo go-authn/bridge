@@ -128,6 +128,16 @@ type storedClient struct {
 	// instead of tombstoning it.
 	Revived bool `json:"revived,omitempty"`
 
+	// RequestedBy, RequestedWith and RequestedAt record who asked for the
+	// approval now pending, with which key, and when. They are written only on
+	// the transition into pending (a creation, an enable, a rollback accepted,
+	// a requarantine) and by no other write, so UpdatedBy cannot hand the
+	// request back to its author. A row without them (written before) falls
+	// back to UpdatedBy and UpdatedAt.
+	RequestedBy   string `json:"requested_by,omitempty"`
+	RequestedWith string `json:"requested_with,omitempty"`
+	RequestedAt   int64  `json:"requested_at,omitempty"`
+
 	WithinCeiling bool    `json:"within_ceiling"`
 	ApprovedBy    *string `json:"approved_by"`
 	CreatedBy     string  `json:"created_by"`

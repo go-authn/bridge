@@ -76,10 +76,13 @@ func TestACreateOutsideTheCeilingIsPendingAndNeverServed(t *testing.T) {
 		t.Fatalf("a pending client is served: %v", err)
 	}
 	// /token: the secret of a pending client is no credential.
-	form := url.Values{"grant_type": {"client_credentials"}, "client_id": {id}, "client_secret": {secret}}
-	res2 := e.postForm("/token", form)
-	if res2 == http.StatusOK {
-		t.Errorf("/token answered %d for a pending client", res2)
+	// A grant stored clients have (client_credentials is none of them): a served
+	// client with this bogus code answers invalid_grant (400), a pending one is
+	// not authenticated at all (invalid_client, 401).
+	form := url.Values{"grant_type": {"authorization_code"}, "code": {"bogus"}, "redirect_uri": {outsideRedirect},
+		"code_verifier": {strings.Repeat("a", 43)}, "client_id": {id}, "client_secret": {secret}}
+	if res2 := e.postForm("/token", form); res2 != http.StatusUnauthorized {
+		t.Errorf("/token answered %d for a pending client, want 401", res2)
 	}
 	// /authorize: no redirect to a login, no code.
 	v, ch := pkce()

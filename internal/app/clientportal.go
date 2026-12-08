@@ -262,7 +262,7 @@ func (s *server) accountClientDetail(w http.ResponseWriter, r *http.Request) {
 		pc = storedPortalClient(rc)
 		// Only another administrator than the requester is offered the approval;
 		// the gate refuses the requester anyway.
-		if who, _, found := s.sessionOf(r); found && rc.status == clientPending && who != rc.row.UpdatedBy && s.hasSecondAdmin() {
+		if who, _, found := s.sessionOf(r); found && rc.status == clientPending && who != rc.row.requester() && s.hasOtherAdmin(rc.row.requester()) {
 			pc.CanApprove = true
 		}
 	} else {

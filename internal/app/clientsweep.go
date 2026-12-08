@@ -20,8 +20,17 @@ func (s *server) sweepPendingClients() int {
 	if s.clients == nil || s.clients.ceiling == nil {
 		return 0
 	}
-	ended := s.clients.expirePending()
+	ended, fails := s.clients.expirePending(s.hasOtherAdmin)
+	for _, err := range fails {
+		s.logf("client request expiry failed: %v", err)
+		s.counters.inc("bridge_client_request_expiry_failures_total", "")
+	}
 	for _, e := range ended {
+		// Expiry ends what reject ends: the refresh families and tokens go too.
+		s.revokeClient(e.ID)
+		if e.Orphaned {
+			s.logf("client request %s expired: no administrator other than its requester is left to approve it", e.ID)
+		}
 		in := &gatedAction{Admin: sweepActor, Action: "expire", Client: e.ID}
 		s.recordClientChange(in)
 		s.counters.inc("bridge_client_requests_expired_total", "")
@@ -29,8 +38,10 @@ func (s *server) sweepPendingClients() int {
 	return len(ended)
 }
 
-// clientSweepLoop runs the sweep every hour until ctx ends.
+// clientSweepLoop sweeps once at start, then every hour, until ctx ends: a
+// provider restarted more often than hourly still expires its requests.
 func (s *server) clientSweepLoop(ctx context.Context) {
+	s.sweepPendingClients()
 	t := time.NewTicker(clientSweepEvery)
 	defer t.Stop()
 	for {

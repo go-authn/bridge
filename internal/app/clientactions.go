@@ -138,7 +138,7 @@ func registryFailure(err error) *actionError {
 		return &actionError{http.StatusNotFound, "no such client"}
 	case errors.Is(err, errRegistryReadOnly):
 		return &actionError{http.StatusServiceUnavailable, "this process does not hold the registry"}
-	case errors.Is(err, errSelfApproval), errors.Is(err, errNeedsSecondAdmin):
+	case errors.Is(err, errSelfApproval), errors.Is(err, errNeedsSecondAdmin), errors.Is(err, errRequestExpired):
 		return &actionError{http.StatusForbidden, err.Error()}
 	}
 	return &actionError{http.StatusUnprocessableEntity, err.Error()}
@@ -192,7 +192,7 @@ func runCreateClient(s *server, in *gatedAction) (any, *actionError) {
 	} else {
 		// Design 6.3: outside the ceiling the client is pending until a second
 		// administrator approves it. With one administrator nobody can: refused.
-		if !s.hasSecondAdmin() {
+		if !s.hasOtherAdmin(in.Admin) {
 			return nil, registryFailure(errNeedsSecondAdmin)
 		}
 		c.Status = clientPending
@@ -306,10 +306,11 @@ func runEnableClient(s *server, in *gatedAction) (any, *actionError) {
 			return err
 		}
 		if !s.clients.ceiling.withinCeiling(rs, c.Scopes, c.Accounts) {
-			if !s.hasSecondAdmin() {
+			if !s.hasOtherAdmin(in.Admin) {
 				return errNeedsSecondAdmin
 			}
 			c.Status, c.ApprovedBy, c.WithinCeiling, c.Revived = clientPending, nil, false, true
+			c.markRequested(in.Admin, in.Credential, now)
 			pending = true
 			return nil
 		}
@@ -339,10 +340,19 @@ func runDeleteClient(s *server, in *gatedAction) (any, *actionError) {
 	return map[string]any{"id": in.Client, "status": clientDeleted, "revoked": s.revokeClient(in.Client).view()}, nil
 }
 
-// hasSecondAdmin is whether the configuration names two administrators or more:
-// without a second one nobody can approve a request (design 6.3).
-func (s *server) hasSecondAdmin() bool {
-	return s.cfg.Local != nil && len(s.cfg.Local.adminSet) >= 2
+// hasOtherAdmin is whether the configuration names an administrator other than
+// requester: without one nobody can approve the request (design 6.3). A
+// requester that is no administrator (the command line) has every one as other.
+func (s *server) hasOtherAdmin(requester string) bool {
+	if s.cfg.Local == nil {
+		return false
+	}
+	for a := range s.cfg.Local.adminSet {
+		if a != requester {
+			return true
+		}
+	}
+	return false
 }
 
 // runApproveClient is the second administrator's approval of a pending client
@@ -361,7 +371,7 @@ func runApproveClient(s *server, in *gatedAction) (any, *actionError) {
 // administrator than the one who asked may reject (stricter than design 6.1,
 // which has no reject route: whoever asked uses delete or disable).
 func runRejectClient(s *server, in *gatedAction) (any, *actionError) {
-	_, err := s.clients.endPending(in.Client, in.Admin, in.Credential, in.ClientFP, true)
+	_, err := s.clients.endPending(in.Client, in.Admin, in.Credential, in.ClientFP, true, nil)
 	if err != nil {
 		return nil, registryFailure(err)
 	}
