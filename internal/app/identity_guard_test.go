@@ -341,20 +341,26 @@ func TestAMergePastTheCapStaysTwoRows(t *testing.T) {
 			if err := f.s.identities.observe(mk("a", 40)); err != nil {
 				t.Fatal(err)
 			}
-			if err := f.s.identities.observe(mk("b", 40)); err != nil {
+			noName := mk("b", 40)
+			noName.username = ""
+			if err := f.s.identities.observe(noName); err != nil {
 				t.Fatal(err)
 			}
-			gDisable(t, c, "nobody@"+idpScope, mode)
 			link := &person{subject: "a0", ids: []string{"a0", "b0"}, idp: idpEntity, username: "ua"}
 			if err := f.s.identities.observe(link); err != errIdentityTooMany {
 				t.Fatalf("the merge: %v, want %v", err, errIdentityTooMany)
 			}
-			why := gLogin(f, link)
-			if mode == guardStrict && why != refusalUnrecorded {
-				t.Errorf("strict: %q, want %q", why, refusalUnrecorded)
+			gLogin(f, link) // the login that asked for the merge is alerted
+			// The two rows are one person, apart for good. Disable her by the
+			// username of the first; the second is a row with no username.
+			gDisable(t, c, "ua", mode)
+			other := &person{subject: "b0", ids: []string{"b0"}, idp: idpEntity}
+			why := gLogin(f, other)
+			if mode == guardStrict && why != refusalUnlinked {
+				t.Errorf("strict, the row the merge left apart: %q, want %q", why, refusalUnlinked)
 			}
 			if mode == guardLinkedOnly && why != "" {
-				t.Errorf("linked-only: %q", why)
+				t.Errorf("linked-only, a row nothing links: %q", why)
 			}
 			if !strings.Contains(f.logs(&logs), "ALERT") {
 				t.Error("the refused merge is not alerted")
@@ -400,7 +406,11 @@ func TestTheAccountConsoleIsGuarded(t *testing.T) {
 	if st := confirm(bob); st != 200 {
 		t.Fatalf("bob before: %d", st)
 	}
-	if _, _, err := f.s.disablePersonAs(alice.eppn, "test", "test", time.Time{}, guardStrict); err != nil {
+	away := gPerson(t, f, otherIdP, map[string][]string{saml.EduPersonPrincipalName: {"jdoe@other-univ.example"}})
+	if why := gLogin(f, away); why != "" {
+		t.Fatal(why)
+	}
+	if _, _, err := f.s.disablePersonAs("jdoe@other-univ.example", "test", "test", time.Time{}, guardStrict); err != nil {
 		t.Fatal(err)
 	}
 	if st := confirm(assertionOpts{eptid: "opaque-newcomer"}); st != 403 {
@@ -409,7 +419,7 @@ func TestTheAccountConsoleIsGuarded(t *testing.T) {
 	if st := confirm(bob); st != 200 {
 		t.Errorf("bob, recorded: %d", st)
 	}
-	if _, err := f.s.setGuard(alice.eppn, guardLinkedOnly); err != nil {
+	if _, err := f.s.setGuard("jdoe@other-univ.example", guardLinkedOnly); err != nil {
 		t.Fatal(err)
 	}
 	if st := confirm(assertionOpts{eptid: "opaque-newcomer"}); st != 200 {
