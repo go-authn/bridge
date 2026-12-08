@@ -5,6 +5,17 @@ v0.23.6 are described in their [GitHub releases](https://github.com/go-authn/bri
 
 ## Unreleased
 
+- Administrators send the same test mail from the web, at `/account/mail-test`
+  (linked from the account page): same code and output as the CLI, same
+  authorization as the invitation page, POST with CSRF. No free recipient: only
+  `test_to` or the administrator's own address. One per minute and ten per hour
+  per administrator, ten per hour in all; each send is audited. The page never
+  shows the password or the user name.
+
+- `authn-bridge mail-test` is run as root: a `systemd-creds:` password is read
+  from `/etc/credstore.encrypted`, so it no longer refuses outside a unit nor
+  prints the `systemd-run` recipe (README, docs/install.md).
+
 ## v0.52.1 — 2026-12-07
 
 - Documentation and tests use generic example names (#165); text only, no
@@ -30,15 +41,8 @@ under "Unreleased" and cover them together.
   local-part at most 64, now enforced for every address the bridge sends to or
   from); a new optional `mail { test_to }` is used when none is given, is
   validated at load by the same function (a bad value fails `check`), and `check`
-  shows it as `test mail → ADDR`. Run it as root: a `systemd-creds:` password is
-  read from `/etc/credstore.encrypted` (README, docs/install.md).
-
-- Administrators send the same test mail from the web, at `/account/mail-test`
-  (linked from the account page): same code and output as the CLI, same
-  authorization as the invitation page, POST with CSRF. No free recipient: only
-  `test_to` or the administrator's own address. One per minute and ten per hour
-  per administrator, ten per hour in all; each send is audited. The page never
-  shows the password or the user name.
+  shows it as `test mail → ADDR`. With a `systemd-creds:` password outside a unit
+  it refuses and prints the `systemd-run` recipe (README, docs/install.md).
 
 - `/device_authorization` refuses a parameter sent more than once
   (`invalid_request`, RFC 6749 3.2), before it looks at the client, as `/token`
