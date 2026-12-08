@@ -128,6 +128,8 @@ func (s *server) finishLogin(w http.ResponseWriter, r *http.Request, l *login, w
 	if who.credential != "" {
 		by = " with passkey " + who.credential[:min(8, len(who.credential))]
 	}
+	// The login begins a session (session.go): what logout ends.
+	who.sid = token()
 	s.logf("login: %s via %s%s for %s from %s", orUnnamed(who.username), who.idp, by, l.client.ID, s.clientAddr(r))
 	s.counters.inc("bridge_logins_total", "ok")
 	if l.kind == "device" {

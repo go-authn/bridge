@@ -17,7 +17,7 @@ import (
 // `home` block and the federation's name. Every other unknown path stays 404.
 //
 //	home {
-//	  title = "Mésocentre de Saclay"             # optional, replaces the heading
+//	  title = "Example computing centre"         # optional, replaces the heading
 //	  link "Fileshare" { url = "https://files.example.org" }
 //	}
 type homeBlock struct {

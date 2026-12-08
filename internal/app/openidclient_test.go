@@ -60,7 +60,7 @@ client "oc" {
 	cmd := exec.CommandContext(t.Context(), node, "judge.mjs")
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), "JUDGE_CONFIG="+string(conf), "NODE_EXTRA_CA_CERTS="+ca)
-	cmd.Stderr = &testLog{t}
+	cmd.Stderr = &testLog{t: t}
 	in, _ := cmd.StdinPipe()
 	out, _ := cmd.StdoutPipe()
 	if err := cmd.Start(); err != nil {

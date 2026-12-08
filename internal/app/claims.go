@@ -48,6 +48,11 @@ type person struct {
 	// the passkey refuses them (localAccountGone). Empty for a federated person.
 	credential string
 
+	// sid is the session this login began (session.go): the ID tokens carry it,
+	// and logout ends everything bought under it. Empty for a person who did
+	// not log in through an application (the account page's step-up).
+	sid string
+
 	authTime time.Time
 	acr      string
 	// sessionEnd is when the IdP's session ends, if it said.

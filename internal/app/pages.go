@@ -35,6 +35,7 @@ func (s *server) discovery(w http.ResponseWriter, r *http.Request) {
 		"authorization_endpoint":                           i + "/authorize",
 		"token_endpoint":                                   i + "/token",
 		"userinfo_endpoint":                                i + "/userinfo",
+		"end_session_endpoint":                             i + "/logout",
 		"jwks_uri":                                         i + "/jwks",
 		"response_types_supported":                         []string{"code"},
 		"response_modes_supported":                         []string{"query"},
@@ -163,11 +164,13 @@ var pageTitles = map[string]string{
 	"accountopen":  "acct.title",
 	"localenroll":  "enroll.title",
 	"invite":       "inv.title",
+	"mailtest":     "mt.title",
 	"clients":      "cli.title",
 	"clientdetail": "cli.title",
 	"device":       "device.title",
 	"confirm":      "confirm.ttl",
 	"consent":      "consent.ttl",
+	"logout":       "logout.ttl",
 }
 
 // show executes a page, in the request's language, with what every page has:

@@ -101,6 +101,7 @@ func (s *server) accountRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/account/access/revoke", s.limited(s.accountAccessRevoke))
 	mux.HandleFunc("/account/signout", s.limited(s.accountSignOut))
 	mux.HandleFunc("/account/invite", s.limited(s.accountInvite))
+	mux.HandleFunc("/account/mail-test", s.limited(s.accountMailTest))
 	mux.HandleFunc("/account/clients", s.limited(s.accountClients))
 	mux.HandleFunc("/account/clients/", s.limited(s.accountClientDetail))
 	mux.HandleFunc("/account/clients/action/begin", s.limited(s.clientActionBegin))

@@ -42,6 +42,7 @@ type fakeSMTP struct {
 	user, pw  string
 	reject    string // "MAIL FROM", "RCPT TO", "DATA" or "END": the step that is answered with a refusal
 
+	greet      string // a greeting line that replaces "220 ..." (the server then hangs up)
 	rejectRcpt string // a recipient (substring) whose RCPT TO is refused
 
 	mu        sync.Mutex
@@ -134,6 +135,10 @@ func (f *fakeSMTP) serve(c net.Conn) {
 		l, err := r.ReadString('\n')
 		return strings.TrimRight(l, "\r\n"), err == nil
 	}
+	if f.greet != "" {
+		say(f.greet)
+		return
+	}
 	say("220 fake ESMTP")
 	for {
 		l, ok := line()
@@ -216,6 +221,9 @@ func (f *fakeSMTP) serve(c net.Conn) {
 			say("554 refused")
 		case up == "DATA":
 			say("354 go")
+			if f.reject == "HANGUP" {
+				return // closes without reading the message
+			}
 			var b strings.Builder
 			for {
 				d, ok := line()
@@ -292,8 +300,9 @@ func TestMailRefusesAServerWithoutASupportedMechanism(t *testing.T) {
 		f.auth = auth
 		tc := startSMTP(t, f, "127.0.0.1")
 		err := sendTest(f.block(t, "tls"), tc)
-		if err != errMailNoAuth {
-			t.Errorf("%s: %v, want errMailNoAuth itself", name, err)
+		var se *mailStageError
+		if !errors.Is(err, errMailNoAuth) || !errors.As(err, &se) || se.Stage != stageAuth {
+			t.Errorf("%s: %v, want errMailNoAuth at stage AUTH", name, err)
 		}
 		if f.saw("MAIL") || f.saw("AUTH") {
 			t.Errorf("%s: the client went on after refusing: %q", name, f.cmds)
