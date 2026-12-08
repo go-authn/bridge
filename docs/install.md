@@ -401,20 +401,32 @@ A failure exits non-zero and names the stage: `dial`, `TLS`, `AUTH`,
 `MAIL/RCPT` or `DATA`. The password is never printed, not even when the server
 echoes it back.
 
-A systemd credential exists only inside a unit, so from a shell `mail-test`
-refuses and prints this recipe: it runs the command in a transient unit that loads
-the sealed credential.
+Run it as root: with `password_from = "systemd-creds:smtp-password"` the sealed
+credential is read from `/etc/credstore.encrypted` (inside the unit, from
+`$CREDENTIALS_DIRECTORY`).
 
 ```sh
-sudo systemd-run --pipe --wait -p User=authn-bridge -p LoadCredentialEncrypted=smtp-password:/etc/credstore.encrypted/smtp-password /usr/local/bin/authn-bridge mail-test --config /etc/authn-bridge
+sudo authn-bridge mail-test --config /etc/authn-bridge
 ```
+
+An administrator can send the same test mail from the web: the account page
+links to `/account/mail-test`, which offers two buttons, one to `test_to` and
+one to the administrator's own address (no other recipient is accepted). It
+needs the same passkey step-up as the invitation page, a POST with the CSRF
+token, and is limited to one send per minute and ten per hour for each
+administrator, ten per hour in all. Every send is audited in the log. The page
+shows the server's reply, or the stage that failed, and `host:port`; it never
+shows the password or the user name.
 
 `authn-bridge check` shows the address on its mail line (`test mail → ...`).
 
 The service refuses to start if the credential is missing, and the error names
 the `LoadCredentialEncrypted=` line to check. `authn-bridge check`, run from a
-shell and not inside the unit, cannot read a credential, so it reports
-`credential smtp-password: resolved only inside the service` and does not fail.
+shell and not inside the unit, reads the credential only as root (from
+`/etc/credstore.encrypted`); as any other user it cannot, and reports
+`credential smtp-password: resolved only inside the service` without failing.
+`mail-test` has no such mode: it needs the credential and fails, naming the
+`LoadCredentialEncrypted=` line, if it cannot read it, so run it as root.
 
 On a host with a TPM2, use `--with-key=host+tpm2` with no `--tpm2-pcrs`: the key
 derives from the TPM2 chip and the host key file, and survives firmware and
