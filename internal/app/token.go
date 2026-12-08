@@ -230,7 +230,7 @@ func (s *server) exchangeCode(w http.ResponseWriter, r *http.Request, client *cl
 	rt, family := s.newRefresh(client, g.who, g.scopes, g.resources, jti)
 	// A stored client removed between issue and here: the refresh family is
 	// already taken back by newRefresh, and the answer is not a 200 (design 5.1).
-	if err := s.stillThere(client); err != nil {
+	if err := s.stillAnswers(client); err != nil {
 		if family != "" {
 			s.revokeFamily(family)
 		}

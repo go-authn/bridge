@@ -159,7 +159,7 @@ func (s *server) rotate(w http.ResponseWriter, r *http.Request, client *clientBl
 	g.lastUsed = s.now()
 	s.refresh.put(hashToken(next), g, g.until)
 	s.families.update(g.family, func(j *[]string) { *j = append(*j, jti) })
-	if err := s.stillThere(client); err != nil {
+	if err := s.stillAnswers(client); err != nil {
 		s.logf("token: %v", err)
 		s.refresh.take(hashToken(next))
 		s.revokeFamily(g.family)
