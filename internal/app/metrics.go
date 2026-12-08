@@ -61,6 +61,7 @@ var counterHelp = map[string][2]string{
 	"bridge_tokens_issued_total":       {"Token responses, by grant type.", "grant"},
 	"bridge_ssh_certificates_total":    {"SSH certificates signed.", ""},
 	"bridge_x509_certificates_total":   {"X.509 client certificates issued, for NFS.", ""},
+	"bridge_guard_refusals_total":      {"Logins refused by a strict disable because the record cannot link them to a person (not because they are the disabled one), by reason.", "reason"},
 	"bridge_state_rows_rejected_total": {"State rows the database refuses for good, given up (not persisted), by kind of operation.", "kind"},
 }
 

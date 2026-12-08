@@ -35,7 +35,10 @@ type identities struct {
 	rows *ttl[identityRow]
 
 	// wmu serialises the writers (observe, load), so that the database is
-	// written without mu held: closure never waits for a write.
+	// written without mu held: closure never waits for the writers' lock. It
+	// can still wait for the one row write in progress, as reading a row takes
+	// the lock of rows, which put holds across its write (store.go); a slow
+	// database slows a login by one write, not by a queue of them.
 	wmu sync.Mutex
 
 	mu     sync.Mutex
@@ -43,8 +46,11 @@ type identities struct {
 	groups map[string][]string // row key -> its lookup keys
 	size   map[string]int      // row key -> bytes it is counted at
 	bytes  int                 // sum of size
+	idpsOf map[string][]string // row key -> the IdPs it holds
+	perIdP map[string]int      // IdP -> rows that hold it
 
 	maxRows, maxBytes int // the bounds, a field so that a test can lower them
+	maxRowsPerIdP     int // rows one IdP may be in: one IdP cannot fill the table
 }
 
 // identityRow is one stored row: a person's identifiers and usernames (each
@@ -61,6 +67,10 @@ const (
 	// identifier is refused with errIdentityFull, never dropped without a word.
 	maxIdentityRows  = 1 << 20
 	maxIdentityBytes = 256 << 20
+	// maxIdentityRowsPerIdP bounds the rows one institution is in: an IdP that
+	// creates accounts without end (a self-registration one) fills its own
+	// share, and not the table everybody else's logins are recorded in.
+	maxIdentityRowsPerIdP = maxIdentityRows / 4
 	// maxIdentityIDs bounds one person's identifiers, and one assertion's.
 	maxIdentityIDs = 64
 	// maxIdentityLen bounds one identifier or username, in bytes.
@@ -72,6 +82,8 @@ const (
 var (
 	// errIdentityFull is the record at a bound: nothing more is recorded.
 	errIdentityFull = errors.New("identity record is full")
+	// errIdentityIdPFull is one institution at its share of the record.
+	errIdentityIdPFull = errors.New("identity record is full for this institution")
 	// errIdentityTooMany is a person with more than maxIdentityIDs identifiers.
 	errIdentityTooMany = errors.New("a person with too many identifiers")
 	// errIdentityTooLong is an identifier longer than maxIdentityLen.
@@ -84,9 +96,12 @@ func newIdentities(now func() time.Time) *identities {
 		byKey:  map[string]string{},
 		groups: map[string][]string{},
 		size:   map[string]int{},
+		idpsOf: map[string][]string{},
+		perIdP: map[string]int{},
 
-		maxRows:  maxIdentityRows,
-		maxBytes: maxIdentityBytes,
+		maxRows:       maxIdentityRows,
+		maxBytes:      maxIdentityBytes,
+		maxRowsPerIdP: maxIdentityRowsPerIdP,
 	}
 }
 
@@ -143,6 +158,24 @@ func (r *identities) setLocked(key string, row identityRow) {
 	r.groups[key] = ks
 	r.bytes += rowBytes(row) - r.size[key]
 	r.size[key] = rowBytes(row)
+	r.countIdPsLocked(key, row.IdPs)
+}
+
+// countIdPsLocked sets the IdPs key's row holds, in the per-IdP count.
+func (r *identities) countIdPsLocked(key string, idps []string) {
+	for _, i := range r.idpsOf[key] {
+		if r.perIdP[i]--; r.perIdP[i] <= 0 {
+			delete(r.perIdP, i)
+		}
+	}
+	if len(idps) == 0 {
+		delete(r.idpsOf, key)
+		return
+	}
+	r.idpsOf[key] = slices.Clone(idps)
+	for _, i := range idps {
+		r.perIdP[i]++
+	}
 }
 
 // dropLocked forgets key's row from the index. mu is held.
@@ -155,6 +188,7 @@ func (r *identities) dropLocked(key string) {
 	delete(r.groups, key)
 	r.bytes -= r.size[key]
 	delete(r.size, key)
+	r.countIdPsLocked(key, nil)
 }
 
 // persist writes the rows through to p, after reading what it holds, and
@@ -302,6 +336,7 @@ func (r *identities) observe(who *person) error {
 		}
 	}
 	nrows, nbytes := len(r.groups), r.bytes
+	idpRows := r.perIdP[who.idp]
 	r.mu.Unlock()
 
 	merged := union(append(parts, mine)...)
@@ -314,6 +349,18 @@ func (r *identities) observe(who *person) error {
 	}
 	if nrows-len(hit)+1 > r.maxRows || nbytes-oldSize+rowBytes(merged) > r.maxBytes {
 		return errIdentityFull
+	}
+	// A login that puts its IdP in a row that does not hold it yet is one more
+	// row for that IdP; at its share it is not recorded (the caller fails open
+	// or closed by the entries in force), and the others' logins still are.
+	if who.idp != "" && idpRows >= r.maxRowsPerIdP {
+		held := false
+		for _, p := range parts {
+			held = held || slices.Contains(p.IdPs, who.idp)
+		}
+		if !held {
+			return errIdentityIdPFull
+		}
 	}
 	target := "p-" + token()
 	if len(hit) > 0 {
@@ -376,12 +423,40 @@ func (r *identities) closure(who *person) (names, ids []string) {
 	return names, ids
 }
 
-// subjectsFor are the identifiers, and the IdPs, of the people recorded under
-// name: as a username, or (subsOf, when not nil) as a sub (subsOf says which
-// subs an identifier is known by). Nothing is hashed under a lock.
-func (r *identities) subjectsFor(name string, subsOf func(id string) []string) (ids, idps []string) {
+// namedAt says whether the record ties who to a username released by idp: some
+// row holding any identifier or username of who also holds one, scoped to idp.
+// Known by an opaque identifier alone is not enough (disable.go, loginRefused).
+func (r *identities) namedAt(who *person, idp string) bool {
+	if idp == "" {
+		return false
+	}
+	prefix := idp + "\x00"
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	seen := map[string]bool{}
+	for _, k := range who.identityKeys() {
+		g, ok := r.byKey[k]
+		if !ok || seen[g] {
+			continue
+		}
+		seen[g] = true
+		if e, ok := r.rows.get(g); ok {
+			for _, n := range e.Names {
+				if strings.HasPrefix(n, prefix) {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+// subjectsFor are the identifiers of the people recorded under name: as a
+// username, or (subsOf, when not nil) as a sub (subsOf says which subs an
+// identifier is known by). Nothing is hashed under a lock.
+func (r *identities) subjectsFor(name string, subsOf func(id string) []string) (ids []string) {
 	if name == "" {
-		return nil, nil
+		return nil
 	}
 	folded := oidc.ASCIILower(name)
 	var rows []identityRow
@@ -402,8 +477,7 @@ func (r *identities) subjectsFor(name string, subsOf func(id string) []string) (
 		}
 		if match {
 			ids = append(ids, row.IDs...)
-			idps = append(idps, row.IdPs...)
 		}
 	}
-	return ids, idps
+	return ids
 }

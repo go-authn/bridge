@@ -282,6 +282,7 @@ func newServer(cfg *config, log io.Writer) (*server, error) {
 	if err := s.persistStores(); err != nil {
 		return nil, err
 	}
+	s.warnUnlinkedEntries()
 	return s, nil
 }
 

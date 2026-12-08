@@ -5,6 +5,21 @@ v0.23.6 are described in their [GitHub releases](https://github.com/go-authn/bri
 
 ## Unreleased
 
+- Disabling a person now carries a guard mode, chosen at disable time
+  (`DisablePerson.guard`, default `strict`, the constant `defaultGuardMode`) and
+  changeable with the new `SetGuard` RPC, pre-upgrade entries included.
+  `strict` also refuses a login the identifier record cannot tie to a username
+  its own institution released (new, forgotten and opaque-id-only users too);
+  `linked-only` refuses only what the record links to the person. A refusal by
+  the guard has its own log line (`guard: refused ...`) and metric
+  `bridge_guard_refusals_total{reason}`. A disable that links nothing returns a
+  warning (`DisablePersonResponse.warnings`) and is logged, and start-up logs
+  strict entries that list no identifier. One institution may hold at most a
+  quarter of the identifier rows. Known limits: linked-only cannot refuse a row
+  nothing links; a merge past 64 identifiers leaves two rows; the admin socket
+  and local accounts are not guarded; identifiers are kept for 100 years
+  (`identityForever`), with no expiry for a person who has no entry in force.
+
 - `/device_authorization` refuses a parameter sent more than once
   (`invalid_request`, RFC 6749 3.2), before it looks at the client, as `/token`
   does. A `private_key_jwt` assertion whose `aud` is missing or empty is now

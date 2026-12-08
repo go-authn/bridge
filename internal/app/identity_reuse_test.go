@@ -132,7 +132,7 @@ func TestIdentifiersSeenLaterAreRecordedForThePerson(t *testing.T) {
 	if _, err := f.s.revokePerson(alice.eppn); err != nil {
 		t.Fatal(err)
 	}
-	if got, idps := f.s.entrySubjects(alice.eppn); len(got) != 3 || len(idps) != 1 {
+	if got := f.s.entrySubjects(alice.eppn); len(got) != 3 {
 		t.Fatalf("entrySubjects after the tokens are gone: %q, want eppn, subject-id and targeted ID", got)
 	}
 	if _, err := c.DisablePerson(t.Context(), &adminv1.DisablePersonRequest{Username: alice.eppn, Reason: "test"}); err != nil {
@@ -169,11 +169,13 @@ func TestUnknownIdentityAtAGuardedIdPIsRefused(t *testing.T) {
 			t.Fatalf("nobody disabled: %s", got)
 		}
 	}
-	if _, err := c.DisablePerson(t.Context(), &adminv1.DisablePersonRequest{Username: alice.eppn, Reason: "test"}); err != nil {
+	if _, err := c.DisablePerson(t.Context(), &adminv1.DisablePersonRequest{Username: alice.eppn, Reason: "test", Guard: guardStrict}); err != nil {
 		t.Fatal(err)
 	}
 	runOutcomes(t, f, []outcomeCase{
-		{"recorded, not the disabled one", known, outIn},
+		// Recorded, but with no username its own institution released: strict
+		// cannot tell it from the disabled person's other identifier.
+		{"recorded without a username", known, outRefused},
 		{"never recorded, with a username", bob, outRefused},
 		{"never recorded, without one", assertionOpts{subjectID: "NEWBIE@" + idpScope}, outRefused},
 	})
@@ -310,12 +312,6 @@ func TestTheSameUsernameAtTwoIdPsIsTwoPeople(t *testing.T) {
 	if f.s.disabledPerson(b, now) {
 		t.Error("B, who has A's username at another institution, is disabled")
 	}
-	if people, _ := f.s.disabled.list(now); len(people) != 1 || len(people[0].IdPs) != 1 || people[0].IdPs[0] != idpEntity {
-		t.Errorf("the entry guards %+v, want A's institution only", people)
-	}
-	if f.s.disabled.guards(otherIdP, now) || !f.s.disabled.guards(idpEntity, now) {
-		t.Error("the guard is not scoped to the institutions of the person")
-	}
 }
 
 // The bounds are errors, never a silent drop: past 64 identifiers, past the
@@ -400,8 +396,9 @@ func TestLoadMergesRowsThatShareAnIdentifier(t *testing.T) {
 	}
 }
 
-// A lookup never waits for a write: closure answers while a writer holds the
-// writers' lock, which is held across the database.
+// A lookup never queues behind the writers: closure answers while a writer
+// holds the writers' lock (wmu), which is held across the database. (It may
+// wait for the one row write in progress, never for the writers' queue.)
 func TestClosureDoesNotWaitForAWriter(t *testing.T) {
 	r := newIdentities(time.Now)
 	r.wmu.Lock()
@@ -460,13 +457,13 @@ func TestIdentityRecordEdges(t *testing.T) {
 	if r.known(&person{username: "u", idp: "i"}) {
 		t.Error("a login with no subject was recorded")
 	}
-	if ids, idps := r.subjectsFor("", nil); ids != nil || idps != nil {
-		t.Errorf("subjectsFor an empty name: %q %q", ids, idps)
+	if ids := r.subjectsFor("", nil); ids != nil {
+		t.Errorf("subjectsFor an empty name: %q", ids)
 	}
 	if err := r.observe(&person{subject: "s", username: "U", idp: "i"}); err != nil {
 		t.Fatal(err)
 	}
-	if ids, _ := r.subjectsFor("", func(string) []string { return []string{""} }); ids != nil {
+	if ids := r.subjectsFor("", func(string) []string { return []string{""} }); ids != nil {
 		t.Errorf("subjectsFor an empty name: %q", ids)
 	}
 	names, ids := r.closure(&person{subject: "s", idp: "i"})
@@ -604,16 +601,15 @@ func TestIdentityWritesThatFail(t *testing.T) {
 	}
 }
 
-// What is live under an identifier the record has never seen leaves the entry
-// guarding every institution: nothing says where that identifier belongs.
-func TestAnEntryWithAnUnrecordedLiveIdentifierGuardsEveryIdP(t *testing.T) {
+// What is live under an identifier the record has never seen is still listed
+// in the entry: the entry lists both identifiers.
+func TestAnEntryListsAnUnrecordedLiveIdentifier(t *testing.T) {
 	f, _, _ := disableFixture(t, false)
 	if err := f.s.identities.observe(&person{subject: "s1", username: "carol", idp: idpEntity}); err != nil {
 		t.Fatal(err)
 	}
 	f.s.issued.put("jti-x", issuedToken{subject: "s-unrecorded", username: "carol", idp: idpEntity}, f.s.now().Add(time.Hour))
-	ids, idps := f.s.entrySubjects("carol")
-	if len(ids) != 2 || idps != nil {
-		t.Errorf("entrySubjects: %q, %q; want both identifiers and no IdPs", ids, idps)
+	if ids := f.s.entrySubjects("carol"); len(ids) != 2 {
+		t.Errorf("entrySubjects: %q; want both identifiers", ids)
 	}
 }
