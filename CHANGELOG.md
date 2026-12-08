@@ -5,6 +5,19 @@ v0.23.6 are described in their [GitHub releases](https://github.com/go-authn/bri
 
 ## Unreleased
 
+- Client registration, step 6 part (b1): the findings deferred from the 6a
+  review. A stale WebAuthn assertion no longer LOWERS a passkey's stored
+  signature counter: the gate refuses when the row's counter is not the one the
+  assertion was verified against (it was 1048576 -> 2 with the action run). A
+  begin that is refused leaves the administrator's earlier prompt in place,
+  and one that replaces it on a full table is accepted. A configured client ID
+  `.`, `..` or longer than 256 bytes is refused at load (the listing could not
+  link to it). Conditional writes of the state table compare bytes on MySQL
+  (`v = CAST(? AS BINARY)`; the `BINARY` operator is deprecated since MySQL
+  8.0.27). The two login paths (the OIDC login and the account step-up) now
+  store the counter the same way: a counter that moved while the assertion was
+  being verified refuses the login, and a key removed meanwhile does too.
+
 - Administrators send the same test mail from the web, at `/account/mail-test`
   (linked from the account page): same code and output as the CLI, same
   authorization as the invitation page, POST with CSRF. No free recipient: only
