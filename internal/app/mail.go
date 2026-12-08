@@ -251,10 +251,20 @@ func (m *mailBlock) send(ctx context.Context, tc *tls.Config, to string, msg []b
 		if errors.As(err, &se) {
 			stage = se.Stage
 		}
-		return stageErr(stage, errors.New(scrubReply(err.Error(), m)))
+		return stageErr(stage, &scrubbedError{msg: scrubReply(err.Error(), m), err: err})
 	}
 	return nil
 }
+
+// scrubbedError prints the scrubbed text of an error and still answers
+// errors.Is and errors.As for the error it replaces.
+type scrubbedError struct {
+	msg string
+	err error
+}
+
+func (e *scrubbedError) Error() string { return e.msg }
+func (e *scrubbedError) Unwrap() error { return e.err }
 
 // The stages of one delivery, named in the error of a failed one so that
 // `authn-bridge mail-test` can say where it stopped.

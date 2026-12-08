@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strconv"
 	"strings"
 	"time"
 
@@ -113,6 +114,12 @@ func (m *mailBlock) testMail(ctx context.Context, tc *tls.Config, issuer, to str
 	return scrubReply(reply, m), "", nil
 }
 
+// quotedInner is s as strconv.Quote writes it, without the enclosing quotes.
+func quotedInner(s string) string {
+	q := strconv.Quote(s)
+	return q[1 : len(q)-1]
+}
+
 // scrubReply makes text from a server (or an error that quotes one) safe to
 // print: the password, and the base64 and hex forms a server could echo back,
 // are replaced, and what is not printable ASCII (RFC 5321 4.2 textstring) is
@@ -132,6 +139,9 @@ func scrubReply(s string, m *mailBlock) string {
 			base64.URLEncoding.EncodeToString(blob),
 			base64.RawURLEncoding.EncodeToString(blob),
 			p,
+			// net/textproto formats a reply with %q: a password holding a quote,
+			// a backslash or a control character is then printed escaped.
+			quotedInner(p),
 			hex.EncodeToString([]byte(p)),
 			strings.ToUpper(hex.EncodeToString([]byte(p))),
 			enc.EncodeToString([]byte(p)),
@@ -145,6 +155,7 @@ func scrubReply(s string, m *mailBlock) string {
 	// The user name goes after the password: a password that contains it must
 	// still be matched whole.
 	if u := m.Username; u != "" {
+		s = strings.ReplaceAll(s, quotedInner(u), "***")
 		s = strings.ReplaceAll(s, u, "***")
 	}
 	s = strings.Map(func(r rune) rune {

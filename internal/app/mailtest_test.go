@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/textproto"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -370,6 +371,16 @@ func TestScrubReplyHidesHexForms(t *testing.T) {
 		if got, want := scrubReply("535 got "+blob, m), "535 got ***"; got != want {
 			t.Errorf("scrubReply(%q) = %q, want %q", blob, got, want)
 		}
+	}
+}
+
+// textproto prints a reply with %q: a password with a quote or a backslash
+// is echoed escaped, and is still hidden.
+func TestScrubReplyHidesAPasswordTheErrorTextEscaped(t *testing.T) {
+	m := &mailBlock{Username: "bridge", password: `s3"cr\et-pw`}
+	err := &textproto.Error{Code: 535, Msg: "no good for " + m.password}
+	if got, want := scrubReply(err.Error(), m), `535 "no good for ***"`; got != want {
+		t.Errorf("%q, want %q (raw %q)", got, want, err.Error())
 	}
 }
 

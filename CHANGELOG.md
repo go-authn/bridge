@@ -12,7 +12,8 @@ v0.23.6 are described in their [GitHub releases](https://github.com/go-authn/bri
   scrubbed of the hex forms of the password too (and of the `AUTH PLAIN` blob),
   as it already was of the base64 forms (the blob forms are matched before the
   password's own, so the user name part of a blob is hidden too; spaced or
-  re-encoded variants are not recognised); every send error is scrubbed and
+  re-encoded variants are not recognised; the escaped form `net/textproto`
+  prints for a password with a quote or a backslash is); every send error is scrubbed and
   bounded at its source, so the invitation and notice log lines no longer carry
   an echoed password or an unbounded reply; a final reply cut at the limit is a
   refusal, not a success; `FuzzScrubReply` has a committed corpus.
