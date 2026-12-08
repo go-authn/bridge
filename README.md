@@ -457,10 +457,20 @@ mail {
   server's final reply. The recipient is the address given (exactly one bare
   address) or `test_to`; with neither it refuses. A failure exits non-zero and
   names the stage (`dial`, `TLS`, `AUTH`, `MAIL/RCPT`, `DATA`); the password is
-  never printed. With `password_from = "systemd-creds:..."` it must run inside a
-  unit, so from a shell it refuses and gives the recipe:
-  `sudo systemd-run --pipe --wait -p User=authn-bridge -p LoadCredentialEncrypted=smtp-password:/etc/credstore.encrypted/smtp-password /usr/local/bin/authn-bridge mail-test --config /etc/authn-bridge`
+  never printed. With `password_from = "systemd-creds:..."` run it as root: the
+  credential is read from `/etc/credstore.encrypted` (or from
+  `$CREDENTIALS_DIRECTORY` inside the unit), e.g.
+  `sudo authn-bridge mail-test --config /etc/authn-bridge`
   (see [docs/install.md](docs/install.md)).
+- **Testing it from the web: `/account/mail-test`.** An administrator (the people
+  who may invite, with a fresh passkey step-up) sends the same test mail from
+  the account page, through the same code. There is no free recipient: the page
+  offers `test_to` and the administrator's own address, as two buttons, and
+  refuses anything else. It is a POST with the CSRF token, limited to one per
+  minute and ten per hour for each administrator and ten per hour in all. Each
+  send is audited in the log (who, from where, to whom, the SMTP reply). The page
+  shows the server's reply or the failed stage, and `host:port`; never the
+  password or the user name.
 
 - **Who is told.** The `mail` of the account in the local accounts file, as
   the bridge knows it. Never an address taken from the request. It needs a
