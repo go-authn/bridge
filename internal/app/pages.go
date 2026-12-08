@@ -164,6 +164,7 @@ var pageTitles = map[string]string{
 	"accountopen":  "acct.title",
 	"localenroll":  "enroll.title",
 	"invite":       "inv.title",
+	"mailtest":     "mt.title",
 	"clients":      "cli.title",
 	"clientdetail": "cli.title",
 	"device":       "device.title",
