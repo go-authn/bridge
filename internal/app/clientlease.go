@@ -103,7 +103,7 @@ func acquireLease(p *persister, now func() time.Time) (*lease, error) {
 	}
 	// Stale: take it over, naming the value found.
 	res, err := p.b.db.Exec(`UPDATE bridge_state SET v = `+p.b.arg(1)+`, expires = `+p.b.arg(2)+
-		` WHERE kind = `+p.b.arg(3)+` AND k = `+p.b.arg(4)+` AND v = `+p.b.arg(5), string(l.mine), v.Until, leaseKind, leaseKey, cur)
+		` WHERE kind = `+p.b.arg(3)+` AND k = `+p.b.arg(4)+` AND `+p.b.vIs(5), string(l.mine), v.Until, leaseKind, leaseKey, cur)
 	if err != nil {
 		return nil, err
 	}
@@ -123,7 +123,7 @@ func (l *lease) renew() error {
 	v.Beat, v.Until = t.Unix(), t.Add(leaseTTL).Unix()
 	next := leaseBytes(v)
 	res, err := l.p.b.db.Exec(`UPDATE bridge_state SET v = `+l.p.b.arg(1)+`, expires = `+l.p.b.arg(2)+
-		` WHERE kind = `+l.p.b.arg(3)+` AND k = `+l.p.b.arg(4)+` AND v = `+l.p.b.arg(5), string(next), v.Until, leaseKind, leaseKey, string(l.mine))
+		` WHERE kind = `+l.p.b.arg(3)+` AND k = `+l.p.b.arg(4)+` AND `+l.p.b.vIs(5), string(next), v.Until, leaseKind, leaseKey, string(l.mine))
 	if err != nil {
 		return err
 	}
@@ -167,7 +167,7 @@ func (l *lease) fence(tx *sql.Tx) error {
 		l.fenceHook()
 	}
 	res, err := tx.Exec(`UPDATE bridge_state SET expires = CASE WHEN expires % 2 = 0 THEN expires + 1 ELSE expires - 1 END WHERE kind = `+
-		l.p.b.arg(1)+` AND k = `+l.p.b.arg(2)+` AND v = `+l.p.b.arg(3), leaseKind, leaseKey, string(l.mine))
+		l.p.b.arg(1)+` AND k = `+l.p.b.arg(2)+` AND `+l.p.b.vIs(3), leaseKind, leaseKey, string(l.mine))
 	if err != nil {
 		return err
 	}
@@ -199,6 +199,6 @@ func (l *lease) run(ctx context.Context, logf func(string, ...any)) {
 func (l *lease) release() {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.p.b.db.Exec(`DELETE FROM bridge_state WHERE kind = `+l.p.b.arg(1)+` AND k = `+l.p.b.arg(2)+` AND v = `+l.p.b.arg(3), leaseKind, leaseKey, string(l.mine))
+	l.p.b.db.Exec(`DELETE FROM bridge_state WHERE kind = `+l.p.b.arg(1)+` AND k = `+l.p.b.arg(2)+` AND `+l.p.b.vIs(3), leaseKind, leaseKey, string(l.mine))
 	l.lost.Store(true)
 }
