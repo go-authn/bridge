@@ -35,6 +35,14 @@ func gPerson(t *testing.T, f *fixture, idp string, attrs map[string][]string) *p
 	return p
 }
 
+// gLogInto sends the server's log to into, under the lock the server logs
+// under: the metrics goroutine of the fixture is already running.
+func gLogInto(f *fixture, into *bytes.Buffer) {
+	f.s.logMu.Lock()
+	defer f.s.logMu.Unlock()
+	f.s.log = into
+}
+
 // gLogin is the end of a login: "" when it is let in.
 func gLogin(f *fixture, p *person) string { return f.s.loginRefused(p) }
 
@@ -337,7 +345,7 @@ func TestAMergePastTheCapStaysTwoRows(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			f, c, _ := disableFixture(t, false)
 			var logs bytes.Buffer
-			f.s.log = &logs
+			gLogInto(f, &logs)
 			if err := f.s.identities.observe(mk("a", 40)); err != nil {
 				t.Fatal(err)
 			}
@@ -374,7 +382,7 @@ func TestAMergePastTheCapStaysTwoRows(t *testing.T) {
 func TestAGuardRefusalIsNamedCountedAndLogged(t *testing.T) {
 	f, c, _ := disableFixture(t, false)
 	var logs bytes.Buffer
-	f.s.log = &logs
+	gLogInto(f, &logs)
 	gDisable(t, c, alice.eppn, guardStrict)
 	stranger := gPerson(t, f, idpEntity, map[string][]string{saml.SubjectID: {"stranger@" + idpScope}})
 	if why := gLogin(f, stranger); why != refusalUnlinked {
@@ -433,7 +441,7 @@ func TestADisableThatLinksNothingWarns(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			f, c, _ := disableFixture(t, false)
 			var logs bytes.Buffer
-			f.s.log = &logs
+			gLogInto(f, &logs)
 			gSeen(t, f, alice)
 			r := gDisable(t, c, "ghost@"+idpScope, mode)
 			if len(r.Warnings) != 1 || !strings.Contains(r.Warnings[0], mode) {
@@ -453,7 +461,7 @@ func TestADisableThatLinksNothingWarns(t *testing.T) {
 func TestStartUpNamesTheStrictEntriesThatLinkNothing(t *testing.T) {
 	f, _, _ := disableFixture(t, false)
 	var logs bytes.Buffer
-	f.s.log = &logs
+	gLogInto(f, &logs)
 	now := f.s.now()
 	for k, e := range map[string]disabledEntry{
 		"strict-empty@x":  {Since: now, Mode: guardStrict},
