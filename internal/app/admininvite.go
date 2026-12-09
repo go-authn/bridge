@@ -272,7 +272,7 @@ func (s *server) inviteLocal(req inviteRequest, admin, addr string) (int, string
 		cancel()
 	}
 	if err != nil {
-		s.logf("account: audit: invite: %s's invitation of %s (%s) could not be mailed: %v", admin, req.Login, req.Mail, err)
+		s.logf("account: audit: invite: %s's invitation of %s (%s) could not be mailed: %s", admin, req.Login, req.Mail, scrubReply(err.Error(), m))
 		undo()
 		return http.StatusBadGateway, "The invitation could not be mailed: nothing was created. Try again later."
 	}
@@ -314,7 +314,7 @@ func (s *server) notifyAdmins(admin string, req inviteRequest, addr string) {
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 			defer cancel()
 			if err := m.send(ctx, s.mailTLS, to, msg); err != nil {
-				s.logf("account: invite: notice to administrator %s failed: %v", a, err)
+				s.logf("account: invite: notice to administrator %s failed: %s", a, scrubReply(err.Error(), m))
 			}
 		}()
 	}
