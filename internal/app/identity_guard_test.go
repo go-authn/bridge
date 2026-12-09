@@ -527,3 +527,33 @@ func TestAnInstitutionAtItsShareUnderBothModes(t *testing.T) {
 		})
 	}
 }
+
+// A login that names no institution is tied to no username released by one.
+func TestNoInstitutionIsNamedAtNoInstitution(t *testing.T) {
+	r := newIdentities(time.Now)
+	p := &person{subject: "s", username: "u", idp: ""}
+	if err := r.observe(p); err != nil {
+		t.Fatal(err)
+	}
+	if r.namedAt(p, "") {
+		t.Error("a username with no institution was read as released by one")
+	}
+}
+
+// Changing the guard of an entry the file cannot be written for is an error,
+// and the entry keeps its mode.
+func TestSetGuardSaysWhenItCannotSave(t *testing.T) {
+	f, _, file := disableFixture(t, false)
+	if _, _, err := f.s.disablePersonAs("alice@"+idpScope, "test", "test", time.Time{}, guardStrict); err != nil {
+		t.Fatal(err)
+	}
+	f.s.disabled.mu.Lock()
+	f.s.disabled.path = filepath.Join(file, "under-a-file.json")
+	f.s.disabled.mu.Unlock()
+	if ok, err := f.s.setGuard("alice@"+idpScope, guardLinkedOnly); err == nil || ok {
+		t.Errorf("a guard change that was not saved: %v, %v", ok, err)
+	}
+	if e, _ := f.s.disabled.get("alice@"+idpScope, time.Now()); e.guardMode() != guardStrict {
+		t.Errorf("the mode changed though nothing was saved: %q", e.guardMode())
+	}
+}
