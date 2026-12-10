@@ -278,18 +278,6 @@ func (p *person) identityKeys() []string {
 	return out
 }
 
-// known says whether any identifier or username of who has been recorded.
-func (r *identities) known(who *person) bool {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	for _, k := range who.identityKeys() {
-		if _, ok := r.byKey[k]; ok {
-			return true
-		}
-	}
-	return false
-}
-
 // observe records that all of who's identifiers are one person. It returns an
 // error, and records nothing, when the person would pass a bound; the caller
 // decides what that costs (disable.go, loginRefused).

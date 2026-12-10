@@ -406,7 +406,7 @@ func TestClosureDoesNotWaitForAWriter(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		r.closure(&person{subject: "s", username: "u", idp: "i"})
-		r.known(&person{subject: "s"})
+		recorded(r, &person{subject: "s"})
 		close(done)
 	}()
 	select {
@@ -454,7 +454,7 @@ func TestIdentityRecordEdges(t *testing.T) {
 	if err := r.observe(&person{username: "u", idp: "i"}); err != nil {
 		t.Fatal(err)
 	}
-	if r.known(&person{username: "u", idp: "i"}) {
+	if recorded(r, &person{username: "u", idp: "i"}) {
 		t.Error("a login with no subject was recorded")
 	}
 	if ids := r.subjectsFor("", nil); ids != nil {
@@ -596,9 +596,21 @@ func TestIdentityWritesThatFail(t *testing.T) {
 	if err := r.observe(b); !errors.Is(err, errFull) {
 		t.Errorf("a row the table refuses: %v", err)
 	}
-	if r.known(b) {
+	if recorded(r, b) {
 		t.Error("a refused row was indexed")
 	}
+}
+
+// recorded says whether any identifier or username of who is in the record.
+func recorded(r *identities, who *person) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, k := range who.identityKeys() {
+		if _, ok := r.byKey[k]; ok {
+			return true
+		}
+	}
+	return false
 }
 
 // What is live under an identifier the record has never seen is still listed

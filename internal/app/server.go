@@ -134,6 +134,11 @@ type server struct {
 
 	logMu sync.Mutex
 
+	// guardLogMu guards guardLogged, when each guard refusal was last logged
+	// by IdP and reason (guardRefusal): one line a window, not one a login.
+	guardLogMu  sync.Mutex
+	guardLogged map[string]time.Time
+
 	fedState fedState
 	counters counters
 	started  time.Time

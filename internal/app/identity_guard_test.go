@@ -77,10 +77,14 @@ func containsStr(l []string, s string) bool {
 	return false
 }
 
-// The entry made without a mode is the default, one constant.
+// The default for a NEW entry is one constant; an entry stored with no mode
+// (written before the field) is linked-only, never the default.
 func TestTheDefaultModeIsOneConstant(t *testing.T) {
-	if got := (disabledEntry{}).guardMode(); got != defaultGuardMode {
-		t.Errorf("an entry with no mode is %q, the default is %q", got, defaultGuardMode)
+	if got := (disabledEntry{}).guardMode(); got != guardLinkedOnly {
+		t.Errorf("an entry with no mode is %q, want %q", got, guardLinkedOnly)
+	}
+	if defaultGuardMode != guardStrict {
+		t.Errorf("the default for new entries is %q", defaultGuardMode)
 	}
 	if !validGuardMode(defaultGuardMode) || validGuardMode("") || validGuardMode("loose") {
 		t.Error("only strict and linked-only are modes")
@@ -268,20 +272,17 @@ func TestAnEntryFromBeforeTheFieldTakesTheDefaultAndCanBeSwitched(t *testing.T) 
 	f.s.disabled = d
 	f.s.identities = newIdentities(f.s.now)
 	list, err := c.ListDisabled(t.Context(), &adminv1.ListDisabledRequest{})
-	if err != nil || len(list.People) != 1 || list.People[0].Guard != defaultGuardMode {
-		t.Fatalf("listed %+v, %v: want the default %q", list, err, defaultGuardMode)
+	if err != nil || len(list.People) != 1 || list.People[0].Guard != guardLinkedOnly {
+		t.Fatalf("listed %+v, %v: want %q", list, err, guardLinkedOnly)
 	}
-	if got := outcome(t, f, assertionOpts{eptid: "opaque-alice"}); (defaultGuardMode == guardStrict) != (got == outRefused) {
-		t.Errorf("an eptid under the default mode: %s", got)
-	}
+	runOutcomes(t, f, []outcomeCase{
+		{"legacy entry: an eptid", assertionOpts{eptid: "opaque-alice"}, outIn},
+		{"legacy entry: her subject-id, listed in the entry", assertionOpts{subjectID: alice.subjectID}, outRefused},
+	})
 	r, err := c.SetGuard(t.Context(), &adminv1.SetGuardRequest{Username: alice.eppn, Guard: guardLinkedOnly})
 	if err != nil || !r.Found {
 		t.Fatalf("SetGuard: %v, %v", r, err)
 	}
-	runOutcomes(t, f, []outcomeCase{
-		{"linked-only: an eptid", assertionOpts{eptid: "opaque-alice"}, outIn},
-		{"linked-only: her subject-id, listed in the entry", assertionOpts{subjectID: alice.subjectID}, outRefused},
-	})
 	d2, err := loadDisabled(file)
 	if err != nil {
 		t.Fatal(err)
@@ -427,7 +428,7 @@ func TestTheAccountConsoleIsGuarded(t *testing.T) {
 	if st := confirm(bob); st != 200 {
 		t.Errorf("bob, recorded: %d", st)
 	}
-	if _, err := f.s.setGuard("jdoe@other-univ.example", guardLinkedOnly); err != nil {
+	if _, err := f.s.setGuard("jdoe@other-univ.example", guardLinkedOnly, "test"); err != nil {
 		t.Fatal(err)
 	}
 	if st := confirm(assertionOpts{eptid: "opaque-newcomer"}); st != 200 {
@@ -467,6 +468,7 @@ func TestStartUpNamesTheStrictEntriesThatLinkNothing(t *testing.T) {
 		"strict-empty@x":  {Since: now, Mode: guardStrict},
 		"linked-empty@x":  {Since: now, Mode: guardLinkedOnly},
 		"strict-listed@x": {Since: now, Mode: guardStrict, Subjects: []string{"i!s"}},
+		"legacy@x":        {Since: now, Subjects: []string{"i!s"}},
 	} {
 		if err := f.s.disabled.set(false, k, e, now); err != nil {
 			t.Fatal(err)
@@ -476,6 +478,9 @@ func TestStartUpNamesTheStrictEntriesThatLinkNothing(t *testing.T) {
 	out := f.logs(&logs)
 	if !strings.Contains(out, "strict-empty@x") {
 		t.Errorf("strict-empty@x is not named: %q", out)
+	}
+	if !strings.Contains(out, "ALERT") || !strings.Contains(out, "legacy@x") || !strings.Contains(out, "SetGuard") {
+		t.Errorf("the entry from before the field is not alerted: %q", out)
 	}
 	for _, not := range []string{"linked-empty@x", "strict-listed@x"} {
 		if strings.Contains(out, not) {
@@ -558,7 +563,7 @@ func TestSetGuardSaysWhenItCannotSave(t *testing.T) {
 	f.s.disabled.mu.Lock()
 	f.s.disabled.path = filepath.Join(file, "under-a-file.json")
 	f.s.disabled.mu.Unlock()
-	if ok, err := f.s.setGuard("alice@"+idpScope, guardLinkedOnly); err == nil || ok {
+	if ok, err := f.s.setGuard("alice@"+idpScope, guardLinkedOnly, "test"); err == nil || ok {
 		t.Errorf("a guard change that was not saved: %v, %v", ok, err)
 	}
 	if e, _ := f.s.disabled.get("alice@"+idpScope, time.Now()); e.guardMode() != guardStrict {
