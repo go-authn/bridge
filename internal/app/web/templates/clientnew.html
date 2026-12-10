@@ -1,0 +1,27 @@
+{{define "clientnew"}}{{template "head" .}}
+<div id="cg" data-csrf="{{.CSRF}}" data-waiting="{{t "cg.waiting"}}" data-cancelled="{{t "cg.cancelled"}}" data-failed="{{t "cg.failed"}}" data-unsupported="{{t "cg.unsupported"}}" data-done="{{t "cg.done"}}">
+<section class="surface p-6 sm:p-8" aria-labelledby="t">
+<h1 id="t" class="text-2xl font-semibold tracking-tight">{{t "cg.new"}}</h1>
+<p class="mt-4">{{t "cg.new.p"}}</p>
+<form data-gate data-action="create" data-after="../clients" class="mt-6 space-y-4" autocomplete="off">
+<div><label class="label" for="f-name">{{t "cg.name"}}</label><input id="f-name" name="name" type="text" maxlength="{{.MaxName}}" required class="input w-full"></div>
+<div><label class="label" for="f-auth">{{t "cg.auth"}}</label><select id="f-auth" name="auth" required class="input w-full">{{range .Auths}}<option value="{{.}}">{{.}}</option>{{end}}</select></div>
+<div><label class="label" for="f-redirects">{{t "cg.redirects"}}</label><textarea id="f-redirects" name="redirect_uris" rows="3" required class="input w-full" spellcheck="false"></textarea></div>
+<div><label class="label" for="f-scopes">{{t "cg.scopes"}}</label><input id="f-scopes" name="scopes" type="text" value="openid" class="input w-full" spellcheck="false"></div>
+<div><label class="label" for="f-accounts">{{t "cg.accounts"}}</label><input id="f-accounts" name="accounts" type="text" required class="input w-full" spellcheck="false"></div>
+<div><label class="label" for="f-jwks">{{t "cg.jwks"}}</label><textarea id="f-jwks" name="jwks" rows="4" class="input w-full" spellcheck="false"></textarea></div>
+<div><label class="label" for="f-refresh">{{t "cg.refresh"}}</label><input id="f-refresh" name="refresh_lifetime" type="text" class="input w-full" spellcheck="false"></div>
+<p><button type="submit" class="btn">{{t "cg.create"}}</button></p>
+</form>
+<p id="cg-status" role="status" aria-live="polite" class="muted mt-3 min-h-[1.25rem]"></p>
+</section>
+<section id="cg-secret-box" class="surface p-6 sm:p-8" hidden aria-labelledby="h-secret">
+<h2 id="h-secret" class="text-lg font-semibold">{{t "cg.secret.h"}}</h2>
+<p class="mt-2">{{t "cli.id"}} <code id="cg-secret-id"></code></p>
+<p class="mt-2"><code id="cg-secret" class="break-all"></code></p>
+<p class="mt-2 font-semibold">{{t "cg.secret.p"}}</p>
+</section>
+</div>
+<p class="mt-2"><a href="../clients" class="btn-outline">{{t "cli.back"}}</a></p>
+<script src="gate.js"></script>
+{{template "foot" .}}{{end}}

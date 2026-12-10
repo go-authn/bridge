@@ -283,6 +283,7 @@ func newServer(cfg *config, log io.Writer) (*server, error) {
 		if s.clients, err = openRegistry(cfg, s.state, now, s.logf); err != nil {
 			return nil, err
 		}
+		s.clientActs = defaultClientActions()
 	}
 	if err := s.persistStores(); err != nil {
 		return nil, err

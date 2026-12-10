@@ -266,5 +266,20 @@ func (s *server) accountClientDetail(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	hist, broken := s.clientHistory(id)
-	s.render(w, http.StatusOK, "clientdetail", map[string]any{"CSRF": csrf, "C": pc, "History": hist, "ChainBroken": broken})
+	// The page runs the gate script (same origin), so it may fetch from it.
+	pageHeadersScript(w, "'self'")
+	w.WriteHeader(http.StatusOK)
+	s.show(w, "clientdetail", map[string]any{"CSRF": csrf, "C": pc, "History": hist, "ChainBroken": broken})
+}
+
+// accountClientNew is /account/clients/new: the form of the create action. The
+// form itself does nothing; the gate script asks for the key and finishes.
+func (s *server) accountClientNew(w http.ResponseWriter, r *http.Request) {
+	csrf, ok := s.clientsEntry(w, r)
+	if !ok {
+		return
+	}
+	pageHeadersScript(w, "'self'")
+	w.WriteHeader(http.StatusOK)
+	s.show(w, "clientnew", map[string]any{"CSRF": csrf, "MaxName": maxClientNameBytes, "Auths": storedAuths})
 }

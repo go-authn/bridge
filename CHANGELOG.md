@@ -5,6 +5,20 @@ v0.23.6 are described in their [GitHub releases](https://github.com/go-authn/bri
 
 ## Unreleased
 
+- Client registration, step 6c: the portal can create, rotate, disable, enable
+  and delete a stored client (`/account/clients/new`, and forms on
+  `/account/clients/<id>`), each through the per-action WebAuthn gate, the audit,
+  the notice, the hourly limit, the conditional write and the ceiling. Pages in
+  seven languages, one same-origin script, the same CSP plus `connect-src
+  'self'`. The secret of a creation or a rotation is shown once and is in no log,
+  audit row, notice or URL. Where design #142 is open the stricter choice was
+  taken: a creation outside the ceiling is refused (403) instead of made
+  pending; an enable of a client now outside the ceiling is refused; a rotation
+  of a `private_key_jwt` or `none` client is refused; `auth` and `accounts` have
+  no default; a rotation with revoke has no overlap. Deferred: the second
+  administrator's approval and the 7-day pending sweep (design step 6 bundles
+  them with the pending state) and editing a client (design 6.1 has no edit
+  route). The client list page no longer says "read only".
 - Client registration, step 6 part (b2): every client change by an
   administrator is now audited, notified and rate-limited. A hash-chained,
   HMAC-signed audit record is stored per change (admin, action, client, name,
