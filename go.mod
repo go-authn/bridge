@@ -13,7 +13,7 @@ require (
 	github.com/go-authn/oidc v0.8.0
 	github.com/go-authn/revocation v0.7.1
 	github.com/go-authn/saml v0.9.0
-	github.com/go-authn/secretsource v0.14.0
+	github.com/go-authn/secretsource v0.14.1
 	github.com/go-authn/servercert v0.7.1
 	github.com/go-authn/sshcert v0.1.10
 	github.com/go-authn/webauthn v0.5.0
@@ -56,7 +56,7 @@ require (
 	github.com/ebitengine/purego v0.11.2 // indirect
 	github.com/go-authn/harden v0.2.0 // indirect
 	github.com/go-authn/ldap v0.15.0 // indirect
-	github.com/go-authn/sdcreds v0.5.0 // indirect
+	github.com/go-authn/sdcreds v0.6.0 // indirect
 	github.com/go-freedesktop/secretservice v0.4.0 // indirect
 	github.com/go-json-experiment/json v0.0.0-20260213210345-44df1a37e875 // indirect
 	github.com/go-logr/logr v1.4.4 // indirect

@@ -53,10 +53,10 @@ github.com/go-authn/revocation v0.7.1 h1:SOfOvteWLoZdmltp46VaGxSGUU9kCBCr2LtcuXO
 github.com/go-authn/revocation v0.7.1/go.mod h1:6nQHsWl5f0M8UrQJCX6Aehx5oDbVKhRettsobMzlS7A=
 github.com/go-authn/saml v0.9.0 h1:qtUVF5iAszJbxb+mwbqUu7SzXK/kO/BCzr8y3vA0Vns=
 github.com/go-authn/saml v0.9.0/go.mod h1:Gx3HgtLYRwaPTbU+YhEpFkPEvju4pLhvSnb3+hjoXVU=
-github.com/go-authn/sdcreds v0.5.0 h1:beVNJ4/bJB1+WcZAuRcemciLUeL9j2qGjSkS6F+R6eE=
-github.com/go-authn/sdcreds v0.5.0/go.mod h1:DLKMot0AbZBEO767oFCuUTJghRovBm55JDLgUKht9ho=
-github.com/go-authn/secretsource v0.14.0 h1:q7kPVZYHj3/KJhcgVvCVrb/psjkGcIxMzY7GD0zXeOw=
-github.com/go-authn/secretsource v0.14.0/go.mod h1:jGy64nBIiY24BSzCbK+S7GMSlMLXkNEyICdFyXAedkA=
+github.com/go-authn/sdcreds v0.6.0 h1:9PBwOV1Jbvkfl0iqcTqn+yr7MhXbawV3bgLvb7tWw7M=
+github.com/go-authn/sdcreds v0.6.0/go.mod h1:DLKMot0AbZBEO767oFCuUTJghRovBm55JDLgUKht9ho=
+github.com/go-authn/secretsource v0.14.1 h1:O0uTo/D9EGyKZeo/WbGs2guwGvggssaK18AG8hQNBec=
+github.com/go-authn/secretsource v0.14.1/go.mod h1:eHJp0/2iVth/AjiSwkb2Zzavmo5/cMlpw5ul/LppkEk=
 github.com/go-authn/servercert v0.7.1 h1:s1s1Jc20bzqwSHJ1YglNWjATPs2sr4EdHrE2Uxlmocc=
 github.com/go-authn/servercert v0.7.1/go.mod h1:lv46o9W84qj9CrvYiQuk0mgpXgykWtaeS8KC80nobJs=
 github.com/go-authn/sshcert v0.1.10 h1:LA8QUAFams5dbOXGis78Lkih327p2wSKIbrbBjK9xh0=
