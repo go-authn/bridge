@@ -109,8 +109,17 @@ pending.`,
 			Args:  cobra.ExactArgs(1),
 			RunE: func(cmd *cobra.Command, args []string) error {
 				return with(cmd, true, func(r *clientRegistry, by string) error {
+					// As at the gate: never a change over a chain that cannot take
+					// its record, and the record once the change is made.
+					if err := r.audit.writable(); err != nil {
+						return err
+					}
+					name, scopes := r.describeBefore(args[0])
 					if err := do(r, args[0], by); err != nil {
 						return err
+					}
+					if err := r.auditCLI(by, use, args[0], name, scopes); err != nil {
+						return fmt.Errorf("the change was made, but its audit record could not be stored: %w", err)
 					}
 					fmt.Fprintf(cmd.ErrOrStderr(), "%s: %s, by %s\n", use, shown(args[0]), by)
 					return nil
@@ -135,6 +144,10 @@ pending.`,
 			return with(cmd, true, func(r *clientRegistry, by string) error {
 				if err := r.acceptRollback(by); err != nil {
 					return err
+				}
+				// No check of the chain first: this is the way out of a rollback.
+				if err := r.auditCLI(by, "accept-rollback", "", "", ""); err != nil {
+					return fmt.Errorf("the change was made, but its audit record could not be stored: %w", err)
 				}
 				fmt.Fprintf(cmd.ErrOrStderr(), "accept-rollback: by %s\n", by)
 				return nil

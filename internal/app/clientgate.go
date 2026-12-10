@@ -537,6 +537,10 @@ func (s *server) clientActionFinish(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "the audit log cannot be extended; nothing was changed", http.StatusServiceUnavailable)
 		return
 	}
+	// Until its record is written the registry is ahead of the chain, which is not
+	// a fault: the chain is not compared with the registry meanwhile (busy).
+	s.clients.audit.busy.Add(1)
+	defer s.clients.audit.busy.Add(-1)
 	// The mutation is counted when it is authorised, whatever Run answers: the
 	// limit bounds what one administrator's key can attempt in an hour.
 	in.Digest = hex.EncodeToString(cer.act.digest)

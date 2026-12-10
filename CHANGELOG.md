@@ -15,7 +15,14 @@ v0.23.6 are described in their [GitHub releases](https://github.com/go-authn/bri
   row, so a row deleted at the start or the end, or the whole chain, is seen.
   A chain with anything wrong is never written over: the next change is
   refused (503, before the action runs) until an operator repairs it; a row
-  whose MAC fails keeps the place its key gives, not the one its text claims.
+  whose MAC fails keeps the place its key gives, not the one its text claims
+  (and its claimed sequence number never moves the "seen" mark). A replayed
+  earlier head with the newest rows deleted is reported through two checks:
+  the registry generation the newest rows recorded (also after a restart) and
+  the newest head this process has seen; the offline commands disable, delete,
+  requarantine and accept-rollback now write a record (`cli:<user>`); the
+  clients list shows the broken-chain alert; a limit of one row no longer
+  panics. Residuals are in the README.
   If the audit record of a change that already ran cannot be stored, the
   administrator gets a 500 that says the change was made, not a 200 with a
   warning. A stored change count that does not decode refuses with its own

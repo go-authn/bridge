@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -99,6 +100,18 @@ type clientAudit struct {
 	now func() time.Time
 	// lease is the lease the writes are fenced by (nil: none, or not held).
 	lease func() *lease
+	// gen is the registry's current generation (nil: not bound to a registry). The
+	// chain's tail is bound to it: a row records the generation its change produced,
+	// so a chain that ends below the registry's generation lost its newest records,
+	// or a change was made without one.
+	gen func() uint64
+	// busy counts the gated changes between their check and their record: the
+	// registry is then ahead of the chain for a moment, which is not a fault.
+	busy atomic.Int32
+	// high is the newest anchor this process has verified or written: an anchor
+	// behind it is a replay (the registry generation cannot see a replay of
+	// records of changes that left the registry as it was).
+	high uint64
 }
 
 func auditSeqKey(seq uint64) string { return fmt.Sprintf("%020d", seq) }
@@ -106,7 +119,10 @@ func auditSeqKey(seq uint64) string { return fmt.Sprintf("%020d", seq) }
 // chainLocked returns the chain in order, each row checked: its MAC, its place,
 // the MAC it chains to, and the anchor. problem is what is wrong with the chain as
 // a whole ("" when nothing); a row's place is its key, never what its text says.
-func (a *clientAudit) chainLocked() (out []auditEntry, problem string, err error) {
+//
+// checkGen asks for the tail to be compared with the registry's generation: append
+// does not ask, because the change it records has already moved the registry.
+func (a *clientAudit) chainLocked(checkGen bool) (out []auditEntry, problem string, err error) {
 	rows, _, err := a.p.load(clientAuditKind, a.now())
 	if err != nil {
 		return nil, "", err
@@ -123,8 +139,11 @@ func (a *clientAudit) chainLocked() (out []auditEntry, problem string, err error
 			problem = "the anchor of the audit chain does not match its MAC"
 		case json.Unmarshal(raw, h) != nil || h.First == 0 || h.Seq < h.First:
 			problem = "the anchor of the audit chain is not readable"
+		case h.Seq < a.high:
+			problem = "the anchor of the audit chain is older than one seen before: an earlier copy was put back"
 		default:
 			head = h
+			a.high = h.Seq
 		}
 	}
 	keys := make([]string, 0, len(rows))
@@ -165,6 +184,8 @@ func (a *clientAudit) chainLocked() (out []auditEntry, problem string, err error
 		}
 		if perr == nil {
 			e.Seq = place // never the number the text claims
+		} else {
+			e.Seq = 0 // a key that is no number gives the text no number to claim
 		}
 		prevMAC, prevSeq = e.MAC, e.Seq
 		out = append(out, e)
@@ -174,13 +195,26 @@ func (a *clientAudit) chainLocked() (out []auditEntry, problem string, err error
 			problem = "records are missing at the end of the audit chain"
 		}
 	}
+	// The tail against the registry: the newest sound row says which generation of
+	// the registry it produced, and the registry is not allowed to be past it.
+	if checkGen && head != nil && problem == "" && a.gen != nil && a.busy.Load() == 0 {
+		var newest uint64
+		for _, e := range out {
+			if e.Broken == "" {
+				newest = max(newest, e.Generation)
+			}
+		}
+		if cur := a.gen(); cur > newest {
+			problem = "the registry has changed since the newest record of the audit chain: records are missing at its end, or a change was made without one"
+		}
+	}
 	return out, problem, nil
 }
 
 // readLocked is the chain for the page: when the chain as a whole is wrong, a last
 // entry says so.
 func (a *clientAudit) readLocked() ([]auditEntry, error) {
-	es, problem, err := a.chainLocked()
+	es, problem, err := a.chainLocked(true)
 	if err != nil {
 		return nil, err
 	}
@@ -200,8 +234,8 @@ func (a *clientAudit) entries() ([]auditEntry, error) {
 // repaired by writing over it.
 var errAuditChain = errors.New("the audit log cannot be extended: its chain is damaged")
 
-func (a *clientAudit) extendableLocked() ([]auditEntry, error) {
-	have, problem, err := a.chainLocked()
+func (a *clientAudit) extendableLocked(checkGen bool) ([]auditEntry, error) {
+	have, problem, err := a.chainLocked(checkGen)
 	if err != nil {
 		return nil, err
 	}
@@ -221,7 +255,7 @@ func (a *clientAudit) extendableLocked() ([]auditEntry, error) {
 func (a *clientAudit) writable() error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	_, err := a.extendableLocked()
+	_, err := a.extendableLocked(true)
 	return err
 }
 
@@ -230,7 +264,7 @@ func (a *clientAudit) writable() error {
 func (a *clientAudit) append(row *auditRow) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	have, err := a.extendableLocked()
+	have, err := a.extendableLocked(false)
 	if err != nil {
 		return err
 	}
@@ -244,8 +278,10 @@ func (a *clientAudit) append(row *auditRow) error {
 		}
 		row.Seq, row.Prev = last.Seq+1, last.MAC
 		first = have[0].Seq
-		if n >= maxAuditRows {
+		if n >= maxAuditRows && n >= 2 {
 			first = have[1].Seq
+		} else if n >= maxAuditRows {
+			first = row.Seq // a bound of one: only the new row stays
 		}
 	}
 	key := auditSeqKey(row.Seq)
@@ -275,6 +311,7 @@ func (a *clientAudit) append(row *auditRow) error {
 	}, l); err != nil {
 		return err
 	}
+	a.high = max(a.high, row.Seq)
 	if n > 0 && n >= maxAuditRows {
 		a.p.del(clientAuditKind, auditSeqKey(have[0].Seq))
 	}
@@ -357,16 +394,19 @@ func (a *clientAudit) markSeen(admin string, seq uint64) error {
 
 // unseen is how many changes by other administrators the administrator has not
 // been shown, and the last sequence number.
-func (a *clientAudit) unseen(admin string) (n int, last uint64, err error) {
+func (a *clientAudit) unseen(admin string) (n int, last uint64, broken bool, err error) {
 	es, err := a.entries()
 	if err != nil {
-		return 0, 0, err
+		return 0, 0, false, err
 	}
 	seen, err := a.seen(admin)
 	if err != nil {
-		return 0, 0, err
+		return 0, 0, false, err
 	}
 	for _, e := range es {
+		if e.Broken != "" {
+			broken = true
+		}
 		if e.Seq > last {
 			last = e.Seq
 		}
@@ -374,7 +414,29 @@ func (a *clientAudit) unseen(admin string) (n int, last uint64, err error) {
 			n++
 		}
 	}
-	return n, last, nil
+	return n, last, broken, nil
+}
+
+// intact says whether the chain reads as sound, for a page that does not count.
+func (a *clientAudit) intact() (bool, error) {
+	es, err := a.entries()
+	if err != nil {
+		return false, err
+	}
+	for _, e := range es {
+		if e.Broken != "" {
+			return false, nil
+		}
+	}
+	return true, nil
+}
+
+// auditCLI is the row an offline command leaves (the registry lease is held, no
+// provider runs): who, what, and the generation the change produced.
+func (r *clientRegistry) auditCLI(by, action, id, name, scopes string) error {
+	_, _, gen := r.describe(id)
+	return r.audit.append(&auditRow{Admin: by, Action: action, Client: id, Name: name, Scopes: scopes,
+		Credential: "cli", Addr: "cli", Generation: gen})
 }
 
 // describe is the name, the scopes and the generation the audit line of a

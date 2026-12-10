@@ -177,25 +177,29 @@ func (s *server) accountClients(w http.ResponseWriter, r *http.Request) {
 	}
 	// With two administrators or more, the changes the other ones made since this
 	// one last looked are said first (design 6.5); the count is then reset.
-	banner := 0
+	banner, chainBroken := 0, false
 	if sess, _, found := s.sessionOf(r); found && len(s.cfg.Local.adminSet) >= 2 {
-		n, last, err := s.clients.audit.unseen(sess)
+		n, last, broke, err := s.clients.audit.unseen(sess)
 		if err != nil {
 			s.logf("account: audit: client list: reading the audit log for %s: %v", sess, err)
 			// Nothing is not "no changes": say that the count is unknown.
 			warnings = append([]string{"changes by other administrators could not be checked: the audit log could not be read"}, warnings...)
 		} else {
-			banner = n
-			if last > 0 {
+			banner, chainBroken = n, broke
+			// A chain with anything wrong does not move the mark: its numbers are
+			// not to be trusted with it.
+			if last > 0 && !broke {
 				if err := s.clients.audit.markSeen(sess, last); err != nil {
 					s.logf("account: audit: client list: remembering what %s saw: %v", sess, err)
 				}
 			}
 		}
+	} else if ok, err := s.clients.audit.intact(); err == nil {
+		chainBroken = !ok
 	}
 	s.render(w, http.StatusOK, "clients", map[string]any{
 		"CSRF": csrf, "Configured": configured, "Stored": stored, "Quarantined": quarantined, "Warnings": warnings,
-		"Degraded": portalText(s.clients.degraded(), portalTextMax), "Banner": banner,
+		"Degraded": portalText(s.clients.degraded(), portalTextMax), "Banner": banner, "ChainBroken": chainBroken,
 	})
 }
 

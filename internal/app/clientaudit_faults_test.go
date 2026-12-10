@@ -41,7 +41,7 @@ func TestAnAuditStoreThatCannotBeReadSaysSoEverywhere(t *testing.T) {
 	if _, err := a.seen("alice"); err == nil {
 		t.Error("seen: no error")
 	}
-	if _, _, err := a.unseen("alice"); err == nil {
+	if _, _, _, err := a.unseen("alice"); err == nil {
 		t.Error("unseen: no error")
 	}
 }
@@ -63,7 +63,7 @@ func TestAnUnreadableChainIsNeitherExtendedNorCounted(t *testing.T) {
 	if err := e.reg.audit.append(&auditRow{Admin: "alice"}); err == nil {
 		t.Error("append went on over a chain it could not read")
 	}
-	if _, _, err := e.reg.audit.unseen("alice"); err == nil {
+	if _, _, _, err := e.reg.audit.unseen("alice"); err == nil {
 		t.Error("unseen went on over a chain it could not read")
 	}
 }
@@ -71,7 +71,7 @@ func TestAnUnreadableChainIsNeitherExtendedNorCounted(t *testing.T) {
 func TestAnUnreadableSeenMarkIsNotReadAsNothingSeen(t *testing.T) {
 	e := newGateEnv(t)
 	e.poison(clientAuditSeenKind)
-	if _, _, err := e.reg.audit.unseen("alice"); err == nil {
+	if _, _, _, err := e.reg.audit.unseen("alice"); err == nil {
 		t.Error("unseen read an unreadable mark as zero")
 	}
 }

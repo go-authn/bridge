@@ -114,7 +114,7 @@ func openRegistry(cfg *config, p *persister, now func() time.Time, logf func(str
 		host = u.Hostname()
 	}
 	r := &clientRegistry{km: km, sk: sk, filePath: cfg.registryFilePath(), ceiling: cfg.ClientRegistration, issuerHost: host, p: p, now: now, logf: logf}
-	r.audit = &clientAudit{key: ak, p: p, now: now, lease: func() *lease {
+	r.audit = &clientAudit{key: ak, p: p, now: now, gen: func() uint64 { return r.snap.Load().gen }, lease: func() *lease {
 		r.mu.Lock()
 		defer r.mu.Unlock()
 		return r.lease

@@ -726,7 +726,23 @@ previous record, so a deleted or changed record shows on the client's page
 ("the audit log's chain is broken"); the newest 5000 are kept and 50 shown. A
 signed head record (first and last sequence number, MAC of the newest record),
 written in the same transaction as each record, anchors the chain: records
-deleted at either end, or all of them, are shown too. Deleting the records AND
+deleted at either end, or all of them, are shown too. Two checks cover an
+earlier signed head put back with the newest records removed (a replay).
+First, each record carries the registry generation its change produced, so a
+chain that ends below the registry's current generation is reported ("the
+registry has changed since the newest record of the audit chain"), also after a
+restart; the same check shows a change made without a record. Second, the
+process remembers the newest head it verified or wrote and reports an older one.
+Not covered: that second check is lost at a restart, and the first does not see
+a replay that hides only records of actions that left the registry unchanged.
+Whoever can rewrite both the registry file and the audit rows and head remains
+the documented residual. A change whose record could not be stored leaves the
+chain behind the registry, and further changes are then refused like for any
+damaged chain. The offline `clients disable`, `delete`, `requarantine` and
+`accept-rollback` commands write a record too (administrator `cli:<user>`,
+credential and address `cli`); they refuse a damaged chain, except
+`accept-rollback`, the way out of a rollback. The clients list shows the
+broken-chain alert as the client's page does. Deleting the records AND
 the head leaves what looks like a fresh chain, which only the logs reveal. A
 chain with anything wrong is never extended or written over: client changes are
 refused (503, nothing changed) until an operator repairs the state table. An
