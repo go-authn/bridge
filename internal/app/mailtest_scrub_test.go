@@ -105,3 +105,63 @@ func TestScrubReplyHidesTheUserNameEncoded(t *testing.T) {
 		}
 	}
 }
+
+// A line break followed by a reply code is dropped to join a wrapped echo; that
+// must not eat the bytes of a secret that itself looks like a reply code.
+func TestScrubReplyKeepsHidingASecretThatLooksLikeAReplyCodeAfterALineBreak(t *testing.T) {
+	m := &mailBlock{Username: "123-4567", password: "123-456-789"}
+	for _, in := range []string{"535-unknown user\n123-4567", "535-bad\n123-456-789"} {
+		got := scrubReply(in, m)
+		if strings.Contains(got, "123-") || strings.Contains(got, "4567") || strings.Contains(got, "789") {
+			t.Errorf("scrubReply(%q) = %q leaks", in, got)
+		}
+	}
+}
+
+// A server may fold the case of what it echoes.
+func TestScrubReplyHidesAnEchoWhoseCaseWasChanged(t *testing.T) {
+	m := &mailBlock{Username: "Alice.Admin@Example.org", password: "Tr0ub4dor&3-horse"}
+	for _, in := range []string{
+		"550 no user alice.admin@example.org here",
+		"535 bad TR0UB4DOR&3-HORSE here",
+	} {
+		got := scrubReply(in, m)
+		if strings.Contains(strings.ToLower(got), "alice.admin") || strings.Contains(strings.ToLower(got), "tr0ub4dor") {
+			t.Errorf("scrubReply(%q) = %q leaks", in, got)
+		}
+	}
+}
+
+// A base64 echo of a secret that follows one or two other bytes is not aligned
+// as the base64 of the secret alone.
+func TestScrubReplyHidesBase64OfASecretAtEveryAlignment(t *testing.T) {
+	const pw = "s3cret-pw-ends-here"
+	m := &mailBlock{Username: "bridge", password: pw}
+	for _, pre := range []string{"x", "xy", "xyz"} {
+		for _, enc := range []*base64.Encoding{base64.StdEncoding, base64.RawStdEncoding, base64.URLEncoding, base64.RawURLEncoding} {
+			e := enc.EncodeToString([]byte(pre + pw))
+			got := scrubReply("535 echo "+e+" end", m)
+			// what is left of the encoded password must be shorter than a partial echo
+			if strings.Contains(got, e[4:len(e)-4]) {
+				t.Errorf("scrubReply left the base64 of %q+pw in %q", pre, got)
+			}
+		}
+	}
+}
+
+// Separated hex, percent and backslash-x dumps of a secret.
+func TestScrubReplyHidesSeparatedAndPercentEncodedEchoes(t *testing.T) {
+	const pw = "s3cret-pw-ends-here"
+	m := &mailBlock{Username: "bridge", password: pw}
+	var sp, co, pc, bx []string
+	for _, c := range []byte(pw) {
+		h := hex.EncodeToString([]byte{c})
+		sp, co, pc, bx = append(sp, h), append(co, h), append(pc, "%"+h), append(bx, "\\x"+h)
+	}
+	for _, e := range []string{strings.Join(sp, " "), strings.Join(co, ":"), strings.Join(pc, ""), strings.Join(bx, "")} {
+		got := scrubReply("535 echo "+e+" end", m)
+		if got != "535 echo *** end" {
+			t.Errorf("scrubReply of %q = %q", e, got)
+		}
+	}
+}
