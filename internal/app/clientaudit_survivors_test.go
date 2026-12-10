@@ -46,7 +46,7 @@ func TestTheLastSequenceNumberIsNotWrappedAround(t *testing.T) {
 		t.Fatal(err)
 	}
 	// One valid row at the largest sequence number, and its anchor.
-	row := &auditRow{V: clientAuditV, Seq: math.MaxUint64, At: 1, Admin: "alice"}
+	row := &auditRow{V: clientAuditV, Seq: math.MaxUint64, At: 1, Admin: "alice", Generation: a.gen()}
 	key := auditSeqKey(row.Seq)
 	raw, mac, err := signRowMAC(a.key, clientAuditKind, key, row, func(m string) { row.MAC = m })
 	if err != nil {
