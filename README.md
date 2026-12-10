@@ -579,15 +579,32 @@ client_registration {
   reserved_names = ["IT Security"]
   max_clients    = 500                        # default 500, at most 100000
   review_after   = "8760h"                    # default one year
+  notify_to      = ["audit@example.org"]      # required, at most 16
+  # single_admin_within_ceiling = true        # explicit opt-in, see below
 }
 ```
+
+**Always two administrators.** Every creation, and every widening, stays
+pending until an administrator other than the requester approves it. A
+provider with a single administrator therefore refuses the request; the
+start-up check refuses fewer than two `admins` unless
+`single_admin_within_ceiling = true`, the explicit opt-in to the older
+shortcut (a request inside the ceiling is active at once, the others stay
+pending). Appoint the second administrator before enabling registration in
+production.
+
+**`notify_to`** is required: bare mail addresses (no display name, no
+duplicates, at most 16), told of every request, approval, rotation, disabling,
+enabling and deletion in addition to the other administrators. An address that
+is also an administrator's is mailed once. It needs the `mail` block, and a
+notice that cannot be sent is reported as a warning, like an administrator's.
 
 The block is the **ceiling** of what a client registered from the web can ever
 be. A web session cannot edit the configuration file, so the ceiling holds even
 if an administrator's key or session is stolen. **Absent, the feature is off.**
-It is refused without a `state` block, without `local { admins }`, and without
-either a `mail` block or at least two admins (somebody other than the registering
-administrator must be told). `redirect_hosts` entries are exact hosts or
+It is refused without a `state` block, without `local { admins }`, without a
+`mail` block, without `notify_to`, and with fewer than two admins unless
+`single_admin_within_ceiling = true`. `redirect_hosts` entries are exact hosts or
 `.suffix` entries that match on a label boundary; a suffix that is a public
 suffix (`.org`, `.github.io`) is refused. Only `openid`, `profile`, `email`,
 `eduperson` and `groups` can be listed: the scopes that open the bridge's own

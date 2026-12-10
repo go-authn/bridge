@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 )
@@ -453,19 +454,39 @@ func (s *server) notifyClientChange(in *gatedAction, name, scopes string, gen ui
 		}
 	}
 	slices.Sort(others)
-	failed := 0
-	results := make(chan error, len(others))
-	sent := 0
+	// The notify_to addresses are told too, once each: an address that is also an
+	// administrator's is mailed a single time.
+	type recipient struct{ who, to string }
+	var rcpts []recipient
+	told := map[string]bool{}
 	for _, a := range others {
 		to := s.localMail(a)
+		if m, err := mailAddr(to); err == nil {
+			told[strings.ToLower(m)] = true
+		}
+		rcpts = append(rcpts, recipient{"administrator " + a, to})
+	}
+	if cr := s.cfg.ClientRegistration; cr != nil {
+		for _, to := range cr.NotifyTo {
+			if k := strings.ToLower(to); !told[k] {
+				told[k] = true
+				rcpts = append(rcpts, recipient{"notify_to address " + to, to})
+			}
+		}
+	}
+	failed := 0
+	results := make(chan error, len(rcpts))
+	sent := 0
+	for _, rc := range rcpts {
+		a, to := rc.who, rc.to
 		if _, err := mailAddr(to); err != nil {
-			s.logf("account: client: administrator %s is UNREACHABLE: no usable mail address, not told of %s %s", a, in.Admin, in.Action)
+			s.logf("account: client: %s is UNREACHABLE: no usable mail address, not told of %s %s", a, in.Admin, in.Action)
 			failed++
 			continue
 		}
 		msg, err := buildMessage(m.From, to, "Client change at "+textField(s.cfg.Issuer), now, body)
 		if err != nil {
-			s.logf("account: client: notice to administrator %s: %v", a, err)
+			s.logf("account: client: notice to %s: %v", a, err)
 			failed++
 			continue
 		}
@@ -477,7 +498,7 @@ func (s *server) notifyClientChange(in *gatedAction, name, scopes string, gen ui
 			defer cancel()
 			err := m.send(ctx, s.mailTLS, to, msg)
 			if err != nil {
-				s.logf("account: client: notice to administrator %s failed: %v", a, err)
+				s.logf("account: client: notice to %s failed: %v", a, err)
 			}
 			results <- err
 		}()

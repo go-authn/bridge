@@ -215,8 +215,9 @@ func TestReviewA5_TheSeedsOfFuzzRegistryRowsReachAServedClient(t *testing.T) {
 		seeds = append(seeds, []byte(s))
 	}
 	km := make([]byte, 32)
-	cfg := regConfig(false, "alice", "bob")
+	cfg := regConfig(true, "alice", "bob")
 	blk := &clientRegistrationBlock{RedirectHosts: []string{"app.example.org"}}
+	lenient(blk)
 	if err := blk.check(cfg); err != nil {
 		t.Fatal(err)
 	}

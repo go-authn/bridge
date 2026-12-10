@@ -38,7 +38,7 @@ type gateEnv struct {
 func newGateEnv(t *testing.T) *gateEnv {
 	t.Helper()
 	e := &gateEnv{adminEnv: newAdminEnv(t)}
-	blk := &clientRegistrationBlock{RedirectHosts: []string{"app.example.org"}}
+	blk := &clientRegistrationBlock{RedirectHosts: []string{"app.example.org"}, NotifyTo: []string{"bob@mesocentre.example"}}
 	if err := blk.check(e.s.cfg); err != nil {
 		t.Fatal(err)
 	}

@@ -187,11 +187,12 @@ func runCreateClient(s *server, in *gatedAction) (any, *actionError) {
 		return nil, &actionError{http.StatusUnprocessableEntity, err.Error()}
 	}
 	c.CreatedBy, c.Credential, c.AAGUID = in.Admin, in.Credential, in.AAGUID
-	if r.ceiling.withinCeiling(rs, c.Scopes, c.Accounts) {
+	if s.cfg.ClientRegistration.SingleAdminWithinCeiling && r.ceiling.withinCeiling(rs, c.Scopes, c.Accounts) {
 		c.Status, c.ApprovedBy = clientActive, in.Admin
 	} else {
-		// Design 6.3: outside the ceiling the client is pending until a second
-		// administrator approves it. With one administrator nobody can: refused.
+		// Always two administrators: unless the configuration opted into the
+		// shortcut, every creation is pending until a different administrator
+		// approves it. With one administrator nobody can: refused.
 		if !s.hasOtherAdmin(in.Admin) {
 			return nil, registryFailure(errNeedsSecondAdmin)
 		}
