@@ -43,6 +43,18 @@ func (e *gateEnv) actBy(b bobGate, action, client string) (int, string) {
 	return e.finish(b.sess, b.key, "bob", h, ch, webauthntest.Options{}, nil)
 }
 
+// makeActive is the default path to a client that works: alice asks, and bob, a
+// different administrator, approves. It returns what the creation returned.
+func (e *gateEnv) makeActive(params map[string]string) map[string]any {
+	e.t.Helper()
+	res := e.must("create", "", params)
+	id, _ := res["id"].(string)
+	if st, body := e.actBy(e.bob(), "approve", id); st != http.StatusOK {
+		e.t.Fatalf("bob's approval of %s: %d %s", id, st, body)
+	}
+	return res
+}
+
 // pendingClient is a request of alice outside the ceiling, made through the gate.
 func (e *gateEnv) pendingClient() string {
 	e.t.Helper()
@@ -196,7 +208,7 @@ func TestAnApprovedClientOutsideTheCeilingStaysActiveAfterARestart(t *testing.T)
 
 func TestEnablingAClientThatNoLongerFitsMakesItPending(t *testing.T) {
 	e := newActionsEnv(t)
-	res := e.must("create", "", goodCreate())
+	res := e.makeActive(goodCreate())
 	id := res["id"].(string)
 	e.must("disable", id, nil)
 	e.reg.ceiling.Accounts = []string{accountsFederated}
@@ -226,7 +238,7 @@ func TestAPendingRequestEndsAfterSevenDays(t *testing.T) {
 	e := newActionsEnv(t)
 	fresh := e.pendingClient()
 	// A formerly live client sent back to pending by an enable.
-	live := e.must("create", "", with(goodCreate(), "name", "Live one"))["id"].(string)
+	live := e.makeActive(with(goodCreate(), "name", "Live one"))["id"].(string)
 	e.must("disable", live, nil)
 	e.reg.ceiling.Accounts = []string{accountsFederated}
 	e.must("enable", live, nil)
