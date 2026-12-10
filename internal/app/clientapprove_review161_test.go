@@ -84,6 +84,7 @@ func TestTheCreatorApprovesARevivedRequestAnotherAdministratorMade(t *testing.T)
 	if id == "" {
 		t.Fatal("no client of bob")
 	}
+	e.must("approve", id, nil)                           // bob's create is pending; alice is the other administrator
 	e.reg.ceiling.Accounts = []string{accountsFederated} // tightened
 	e.must("disable", id, nil)
 	if res := e.must("enable", id, nil); res["status"] != clientPending {
@@ -101,7 +102,7 @@ func TestTheCreatorApprovesARevivedRequestAnotherAdministratorMade(t *testing.T)
 // enable: the key is recorded on every request.
 func TestTheKeyAnEnableWasMadeWithCannotApproveIt(t *testing.T) {
 	e := newActionsEnv(t)
-	id := e.must("create", "", goodCreate())["id"].(string)
+	id := e.makeActive(goodCreate())["id"].(string)
 	e.must("disable", id, nil)
 	e.reg.ceiling.Accounts = []string{accountsFederated}
 	if res := e.must("enable", id, nil); res["status"] != clientPending {
@@ -159,7 +160,7 @@ func TestARequestNobodyCanApproveAnyMoreEndsAtTheNextSweep(t *testing.T) {
 // administrator other than the requester exists.
 func TestAnEnableOutsideTheCeilingIsRefusedWithoutAnotherAdministrator(t *testing.T) {
 	e := newActionsEnv(t)
-	id := e.must("create", "", goodCreate())["id"].(string)
+	id := e.makeActive(goodCreate())["id"].(string)
 	e.must("disable", id, nil)
 	e.reg.ceiling.Accounts = []string{accountsFederated}
 	e.s.cfg.Local.adminSet = map[string]bool{"alice": true}
@@ -198,7 +199,7 @@ func TestExpiryRevokesWhatTheClientHolds(t *testing.T) {
 // tombstone it.
 func TestRejectingARevivedRequestDisablesTheClient(t *testing.T) {
 	e := newActionsEnv(t)
-	id := e.must("create", "", goodCreate())["id"].(string)
+	id := e.makeActive(goodCreate())["id"].(string)
 	e.must("disable", id, nil)
 	e.reg.ceiling.Accounts = []string{accountsFederated}
 	e.must("enable", id, nil)

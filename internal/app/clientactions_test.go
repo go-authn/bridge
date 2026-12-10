@@ -111,9 +111,9 @@ func TestCreateMakesAStoredClientAndShowsItsSecretOnce(t *testing.T) {
 	if !strings.HasPrefix(id, "bc-") || secret == "" || res["name"] != "Notebook two" {
 		t.Fatalf("the result: %v", res)
 	}
-	b, err := e.reg.lookup(id)
-	if err != nil || b.Name != "Notebook two" {
-		t.Fatalf("the client is not stored: %v %v", b, err)
+	// By default the new client waits for a second administrator.
+	if _, err := e.reg.lookup(id); err == nil || !strings.Contains(err.Error(), "waiting for approval") {
+		t.Fatalf("the client is not stored as pending: %v", err)
 	}
 	// The secret is in the answer and nowhere else.
 	rows, _ := e.reg.audit.entries()
@@ -131,6 +131,12 @@ func TestCreateMakesAStoredClientAndShowsItsSecretOnce(t *testing.T) {
 	}
 	if m := e.sent(); len(m) != 1 || !strings.Contains(m[0].body, "create") {
 		t.Errorf("the notice: %+v", m)
+	}
+	if st, body := e.actBy(e.bob(), "approve", id); st != http.StatusOK {
+		t.Fatalf("bob: %d %s", st, body)
+	}
+	if b, err := e.reg.lookup(id); err != nil || b.Name != "Notebook two" {
+		t.Fatalf("the approved client is not stored: %v %v", b, err)
 	}
 	// A client of kind none has no secret to show.
 	res = e.must("create", "", with(goodCreate(), "name", "Public app", "auth", "none"))
@@ -248,7 +254,7 @@ func TestTheLimitStopsTheActionsOfThePortal(t *testing.T) {
 
 func TestAClientThatChangedSinceBeginIsNotRotated(t *testing.T) {
 	e := newActionsEnv(t)
-	id, _ := e.must("create", "", goodCreate())["id"].(string)
+	id, _ := e.makeActive(goodCreate())["id"].(string)
 	st, h, ch := e.begin(e.sess, map[string]any{"action": "rotate", "client": id, "params": map[string]string{}})
 	if st != http.StatusOK {
 		t.Fatal(st, h)
@@ -268,7 +274,7 @@ func TestAClientThatChangedSinceBeginIsNotRotated(t *testing.T) {
 
 func TestRotateGivesANewSecretAndTheOldOneEndsWithNoOverlap(t *testing.T) {
 	e := newActionsEnv(t)
-	created := e.must("create", "", goodCreate())
+	created := e.makeActive(goodCreate())
 	id, old := created["id"].(string), created["secret"].(string)
 	fp0, _ := e.reg.fingerprint(id)
 	res := e.must("rotate", id, map[string]string{"overlap": "24h"})
@@ -354,7 +360,7 @@ func TestAPendingClientCannotBeMadeActiveByDisableThenEnable(t *testing.T) {
 // rotation with an overlap (review of #160, finding 2).
 func TestADisabledClientsOldSecretDoesNotAnswerAgain(t *testing.T) {
 	e := newActionsEnv(t)
-	created := e.must("create", "", goodCreate())
+	created := e.makeActive(goodCreate())
 	id, old := created["id"].(string), created["secret"].(string)
 	e.must("disable", id, nil)
 	res := e.must("rotate", id, map[string]string{"overlap": "7d"})
@@ -392,7 +398,7 @@ func TestADisabledClientsOldSecretDoesNotAnswerAgain(t *testing.T) {
 // not.
 func TestARevokingRotationEndsAnExchangeThatAuthenticatedBefore(t *testing.T) {
 	e := newActionsEnv(t)
-	id, _ := e.must("create", "", goodCreate())["id"].(string)
+	id, _ := e.makeActive(goodCreate())["id"].(string)
 	held, err := e.reg.lookup(id)
 	if err != nil {
 		t.Fatal(err)
@@ -452,7 +458,7 @@ func TestARefreshThatAuthenticatedWithAReplacedSecretGetsNoToken(t *testing.T) {
 
 func TestEnableOfAClientOutsideTheCeilingByASingleAdminIsRefused(t *testing.T) {
 	e := newActionsEnv(t)
-	id, _ := e.must("create", "", goodCreate())["id"].(string)
+	id, _ := e.makeActive(goodCreate())["id"].(string)
 	e.must("disable", id, nil)
 	e.s.cfg.Local.adminSet = map[string]bool{"alice": true}
 	// The ceiling is tightened while it is disabled.
