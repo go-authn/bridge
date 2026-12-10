@@ -244,7 +244,9 @@ func (s *disabledList) setPerson(key string, e disabledEntry, now time.Time) (di
 	old, had := s.People[key]
 	if e.Mode == "" {
 		if had && old.inForce(now) {
-			e.Mode = old.guardMode()
+			// As stored, not as read: an entry from before the field stays one
+			// (it still acts linked-only, and start-up still says to switch it).
+			e.Mode = old.Mode
 		} else {
 			e.Mode = defaultGuardMode
 		}
