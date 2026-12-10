@@ -9,9 +9,9 @@ import (
 // The keys the guard-log throttle holds are bounded: a hostile institution
 // cannot grow them, and a full table drops a log line, never a refusal.
 func TestTheGuardLogThrottleKeysAreBounded(t *testing.T) {
-	f, _, _ := disableFixture(t, false)
+	// A server of its own: a fixture's clock is read by its serving goroutines.
 	cur := time.Now()
-	f.s.now = func() time.Time { return cur }
+	f := struct{ s *server }{&server{now: func() time.Time { return cur }}}
 	for i := 0; i < guardLogKeys; i++ {
 		if !f.s.guardLogDue(fmt.Sprintf("idp%d", i)) {
 			t.Fatalf("key %d was not due", i)
