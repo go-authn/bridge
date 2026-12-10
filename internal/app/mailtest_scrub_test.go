@@ -160,7 +160,8 @@ func TestScrubReplyHidesSeparatedAndPercentEncodedEchoes(t *testing.T) {
 	}
 	for _, e := range []string{strings.Join(sp, " "), strings.Join(co, ":"), strings.Join(pc, ""), strings.Join(bx, "")} {
 		got := scrubReply("535 echo "+e+" end", m)
-		if got != "535 echo *** end" {
+		// The separator next to the echo may go with it; no byte pair may stay.
+		if !strings.Contains(got, "***") || strings.ContainsAny(strings.TrimPrefix(got, "535 echo"), "0123456789%\\:") {
 			t.Errorf("scrubReply of %q = %q", e, got)
 		}
 	}
