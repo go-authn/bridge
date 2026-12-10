@@ -104,7 +104,9 @@ func (s *server) finishLogin(w http.ResponseWriter, r *http.Request, l *login, w
 		return
 	}
 	if why := s.loginRefused(who); why != "" {
-		s.logf("login: %s via %s refused: %s", orUnnamed(who.username), who.idp, why)
+		if s.refusalLogDue("login", who, why) {
+			s.logf("login: %s via %s refused: %s", orUnnamed(who.username), who.idp, why)
+		}
 		// A guard refusal is not a disabled person: its own label, so that the
 		// operator tells a campus the guard turns away from the people disabled.
 		label := "disabled"

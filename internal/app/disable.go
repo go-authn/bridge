@@ -439,6 +439,18 @@ func (s *server) guardRefusal(who *person, reason string, err error) string {
 	return reason
 }
 
+// refusalLogDue says whether the line that says a login (site: "login" or
+// "account") was refused is to be written. A refusal by the guard is one a
+// whole campus can meet at once, and guardRefusal has said it: its second line,
+// at the login that ends it, is written once per window as the first is. A
+// person who is disabled is logged every time, as before.
+func (s *server) refusalLogDue(site string, who *person, why string) bool {
+	if why != refusalUnlinked && why != refusalUnrecorded {
+		return true
+	}
+	return s.guardLogDue(site + "\x00" + who.idp + "\x00" + why)
+}
+
 // guardLogWindow is the least time between two log lines for the same IdP and
 // reason; guardLogKeys bounds the keys held (a hostile IdP cannot grow them).
 const (
