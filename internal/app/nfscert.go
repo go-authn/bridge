@@ -21,7 +21,7 @@ import (
 	"text/template"
 	"time"
 
-	"github.com/spf13/cobra"
+	"github.com/go-hamadryad/hamadryad/cobra"
 )
 
 // `authn-bridge nfs-cert` gets an X.509 client certificate for NFS over TLS: it
