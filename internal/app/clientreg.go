@@ -27,6 +27,7 @@ const (
 	defaultMaxClients  = 500
 	maxMaxClients      = 100000
 	defaultReviewAfter = 8760 * time.Hour // a year
+	maxNotifyTo        = 16
 	maxReservedNames   = 256
 	maxReservedNameLen = 64
 )
@@ -69,6 +70,18 @@ type clientRegistrationBlock struct {
 	// must confirm it again: "8760h" (a year) by default.
 	ReviewAfter string `hcl:"review_after,optional"`
 
+	// NotifyTo are the mail addresses told of every change to a stored client
+	// (request, approval, rotation, disabling, enabling, deletion), in addition
+	// to the administrators: the people who answer for the registry and who are
+	// not necessarily its administrators. Required.
+	NotifyTo []string `hcl:"notify_to,optional"`
+
+	// SingleAdminWithinCeiling is the explicit opt-in to the old shortcut: a
+	// client inside the ceiling is active at its creation, with one
+	// administrator. Absent (false), every creation waits for a different
+	// administrator to approve it, and the provider needs two administrators.
+	SingleAdminWithinCeiling bool `hcl:"single_admin_within_ceiling,optional"`
+
 	hosts       hostCeiling
 	reviewAfter time.Duration
 }
@@ -87,8 +100,32 @@ func (b *clientRegistrationBlock) check(c *config) error {
 	// A notification sink (design 6.5): a silent registration by one key is
 	// what the second pair of eyes is for. With mail, every other administrator
 	// is told; with two administrators, the other sees it at the next step-up.
-	if c.Mail == nil && len(c.Local.adminSet) < 2 {
-		return errors.New("needs a mail block or at least two admins: somebody other than the registering administrator must be told")
+	// Always two administrators: a creation or a widening waits for a different
+	// one, unless single_admin_within_ceiling is set explicitly.
+	if len(c.Local.adminSet) < 2 && !b.SingleAdminWithinCeiling {
+		return errors.New("needs at least two admins: a client is approved by an administrator other than the one who asked (single_admin_within_ceiling = true keeps the old shortcut for requests inside the ceiling)")
+	}
+	// notify_to: addresses told of every change besides the administrators.
+	if len(b.NotifyTo) == 0 {
+		return errors.New("notify_to is required: at least one address told of every client change, besides the administrators")
+	}
+	if c.Mail == nil {
+		return errors.New("notify_to needs a mail block to send the notices")
+	}
+	if len(b.NotifyTo) > maxNotifyTo {
+		return fmt.Errorf("notify_to: %d addresses, at most %d", len(b.NotifyTo), maxNotifyTo)
+	}
+	seenTo := map[string]bool{}
+	for i, a := range b.NotifyTo {
+		m, err := mailAddr(a)
+		if err != nil || m != a {
+			return fmt.Errorf("notify_to[%d]: %q is not a bare mail address", i, a)
+		}
+		k := strings.ToLower(a)
+		if seenTo[k] {
+			return fmt.Errorf("notify_to: %q is listed twice", a)
+		}
+		seenTo[k] = true
 	}
 	var err error
 	if b.hosts, err = newHostCeiling(b.RedirectHosts); err != nil {

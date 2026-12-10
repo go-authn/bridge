@@ -35,8 +35,7 @@ func TestTheCeilingBlockIsChecked(t *testing.T) {
 		want string
 	}{
 		{"ok", regConfig(true, "alice"), clientRegistrationBlock{RedirectHosts: []string{"app.example.org", ".apps.example.org"}}, ""},
-		{"two admins, no mail", regConfig(false, "alice", "bob"), clientRegistrationBlock{RedirectHosts: []string{"app.example.org"}}, ""},
-		{"one admin, no mail", regConfig(false, "alice"), clientRegistrationBlock{RedirectHosts: []string{"app.example.org"}}, "mail block or at least two admins"},
+		{"one admin, no mail", regConfig(false, "alice"), clientRegistrationBlock{RedirectHosts: []string{"app.example.org"}}, "mail block"},
 		{"no admins", regConfig(true), clientRegistrationBlock{RedirectHosts: []string{"app.example.org"}}, "admins"},
 		{"no state", &config{Local: &localBlock{adminSet: map[string]bool{"a": true}}, Mail: &mailBlock{}}, clientRegistrationBlock{RedirectHosts: []string{"app.example.org"}}, "state"},
 		{"no hosts", regConfig(true, "alice"), clientRegistrationBlock{}, "redirect_hosts"},
@@ -51,7 +50,8 @@ func TestTheCeilingBlockIsChecked(t *testing.T) {
 		{"review_after", regConfig(true, "alice"), clientRegistrationBlock{RedirectHosts: []string{"a.example.org"}, ReviewAfter: "soon"}, "review_after"},
 	} {
 		b := c.b
-		err := b.check(c.cfg)
+		lenient(&b)
+		err := b.check(twoAdmins(c.cfg))
 		switch {
 		case c.want == "" && err != nil:
 			t.Errorf("%s: %v", c.name, err)
@@ -61,9 +61,28 @@ func TestTheCeilingBlockIsChecked(t *testing.T) {
 	}
 }
 
+// lenient gives a block the setting step 6e made required, so that a test of
+// something else is not about it: notify_to. It never sets the single-admin
+// opt-in: that is for the tests of the shortcut alone.
+func lenient(b *clientRegistrationBlock) {
+	if b.NotifyTo == nil {
+		b.NotifyTo = []string{auditAddr}
+	}
+}
+
+// twoAdmins gives a configuration that has exactly one administrator a second
+// one, so that a test of something else meets the default two-admin rule.
+func twoAdmins(c *config) *config {
+	if c.Local != nil && len(c.Local.adminSet) == 1 {
+		c.Local.adminSet["bob"] = true
+	}
+	return c
+}
+
 func TestTheCeilingDecidesWhatNeedsASecondAdmin(t *testing.T) {
 	b := clientRegistrationBlock{RedirectHosts: []string{"app.example.org", ".apps.example.org"}}
-	if err := b.check(regConfig(true, "alice")); err != nil {
+	lenient(&b)
+	if err := b.check(regConfig(true, "alice", "bob")); err != nil {
 		t.Fatal(err)
 	}
 	ru := func(raw string) redirectURI {
@@ -370,7 +389,8 @@ func rowsOf(t *testing.T, km []byte, cs ...*storedClient) map[string][]byte {
 
 func ceilingForTest(t *testing.T) *clientRegistrationBlock {
 	b := &clientRegistrationBlock{RedirectHosts: []string{"app.example.org"}, Scopes: []string{"openid", "email", "profile"}}
-	if err := b.check(regConfig(true, "alice")); err != nil {
+	lenient(b)
+	if err := b.check(regConfig(true, "alice", "bob")); err != nil {
 		t.Fatal(err)
 	}
 	return b
@@ -700,7 +720,8 @@ func TestTheCeilingRefusesWhatIsOutOfBounds(t *testing.T) {
 		"an empty scope": {RedirectHosts: []string{"a.example.org"}, Scopes: []string{}},
 	} {
 		b := b
-		if err := b.check(regConfig(true, "alice")); err == nil {
+		lenient(&b)
+		if err := b.check(regConfig(true, "alice", "bob")); err == nil {
 			t.Errorf("%s: accepted", name)
 		}
 	}
@@ -712,7 +733,8 @@ func TestTheCeilingRefusesWhatIsOutOfBounds(t *testing.T) {
 		t.Error("the bound is 32 scopes")
 	}
 	b := clientRegistrationBlock{RedirectHosts: []string{"app.example.org"}, Accounts: []string{"local"}}
-	if err := b.check(regConfig(true, "alice")); err != nil {
+	lenient(&b)
+	if err := b.check(regConfig(true, "alice", "bob")); err != nil {
 		t.Fatal(err)
 	}
 	r, _ := checkRedirectURI("https://app.example.org/cb", "")
