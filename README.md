@@ -457,7 +457,9 @@ mail {
   server's final reply. The recipient is the address given (exactly one bare
   address) or `test_to`; with neither it refuses. A failure exits non-zero and
   names the stage (`dial`, `TLS`, `AUTH`, `MAIL/RCPT`, `DATA`); the password is
-  never printed. With `password_from = "systemd-creds:..."` run it as root: the
+  never printed, in clear, base64 or hex, even when the server echoes it; a server
+  that sends more than 1 MiB in one session is refused. With
+  `password_from = "systemd-creds:..."` run it as root: the
   credential is read from `/etc/credstore.encrypted` (or from
   `$CREDENTIALS_DIRECTORY` inside the unit), e.g.
   `sudo authn-bridge mail-test --config /etc/authn-bridge`
@@ -567,9 +569,10 @@ tighter) and write its directory (the file is replaced by a rename). Under
 ## Registering clients from the web: `client_registration` (foundation)
 
 Design: [go-authn/bridge#142](https://github.com/go-authn/bridge/pull/142).
-This release holds the **configuration side** only. Nothing in the web portal
-registers a client yet, and the stored-client loader (below) is not wired to the
-server: it arrives with the registry in a later release. What you can set now:
+The stored-client loader is wired to the server: a client stored by the portal
+is served by `/authorize` and `/token` once it is active. The portal can create,
+rotate, disable, enable and delete a client; approval of a request outside the
+ceiling arrives in a later release. What you can set:
 
 ```hcl
 client_registration {
