@@ -48,6 +48,9 @@ type identities struct {
 	bytes  int                 // sum of size
 	idpsOf map[string][]string // row key -> the IdPs it holds
 	perIdP map[string]int      // IdP -> rows that hold it
+	// bytesOfIdP is the bytes of the rows that hold an IdP: a row held by two
+	// IdPs counts for both. An IdP is held to a quarter of maxBytes.
+	bytesOfIdP map[string]int
 
 	maxRows, maxBytes int // the bounds, a field so that a test can lower them
 	maxRowsPerIdP     int // rows one IdP may be in: one IdP cannot fill the table
@@ -98,6 +101,8 @@ func newIdentities(now func() time.Time) *identities {
 		size:   map[string]int{},
 		idpsOf: map[string][]string{},
 		perIdP: map[string]int{},
+
+		bytesOfIdP: map[string]int{},
 
 		maxRows:       maxIdentityRows,
 		maxBytes:      maxIdentityBytes,
@@ -156,16 +161,21 @@ func (r *identities) setLocked(key string, row identityRow) {
 		r.byKey[k] = key
 	}
 	r.groups[key] = ks
-	r.bytes += rowBytes(row) - r.size[key]
-	r.size[key] = rowBytes(row)
-	r.countIdPsLocked(key, row.IdPs)
+	old, size := r.size[key], rowBytes(row)
+	r.bytes += size - old
+	r.size[key] = size
+	r.countIdPsLocked(key, row.IdPs, old, size)
 }
 
-// countIdPsLocked sets the IdPs key's row holds, in the per-IdP count.
-func (r *identities) countIdPsLocked(key string, idps []string) {
+// countIdPsLocked sets the IdPs key's row holds, in the per-IdP counts of rows
+// and of bytes: the row was counted at oldSize and is now at size.
+func (r *identities) countIdPsLocked(key string, idps []string, oldSize, size int) {
 	for _, i := range r.idpsOf[key] {
 		if r.perIdP[i]--; r.perIdP[i] <= 0 {
 			delete(r.perIdP, i)
+		}
+		if r.bytesOfIdP[i] -= oldSize; r.bytesOfIdP[i] <= 0 {
+			delete(r.bytesOfIdP, i)
 		}
 	}
 	if len(idps) == 0 {
@@ -175,6 +185,7 @@ func (r *identities) countIdPsLocked(key string, idps []string) {
 	r.idpsOf[key] = slices.Clone(idps)
 	for _, i := range idps {
 		r.perIdP[i]++
+		r.bytesOfIdP[i] += size
 	}
 }
 
@@ -186,9 +197,10 @@ func (r *identities) dropLocked(key string) {
 		}
 	}
 	delete(r.groups, key)
-	r.bytes -= r.size[key]
+	old := r.size[key]
+	r.bytes -= old
 	delete(r.size, key)
-	r.countIdPsLocked(key, nil)
+	r.countIdPsLocked(key, nil, old, 0)
 }
 
 // persist writes the rows through to p, after reading what it holds, and
@@ -325,6 +337,12 @@ func (r *identities) observe(who *person) error {
 	}
 	nrows, nbytes := len(r.groups), r.bytes
 	idpRows := r.perIdP[who.idp]
+	idpBytes := r.bytesOfIdP[who.idp]
+	for _, g := range hit {
+		if slices.Contains(r.idpsOf[g], who.idp) {
+			idpBytes -= r.size[g] // merged into the row that replaces them
+		}
+	}
 	r.mu.Unlock()
 
 	merged := union(append(parts, mine)...)
@@ -341,6 +359,11 @@ func (r *identities) observe(who *person) error {
 	// A login that puts its IdP in a row that does not hold it yet is one more
 	// row for that IdP; at its share it is not recorded (the caller fails open
 	// or closed by the entries in force), and the others' logins still are.
+	// The same for bytes: an IdP that sends few rows of the largest size is held
+	// to a quarter of the bound as one that sends many of the smallest is.
+	if who.idp != "" && idpBytes+rowBytes(merged) > r.maxBytes/4 {
+		return errIdentityIdPFull
+	}
 	if who.idp != "" && idpRows >= r.maxRowsPerIdP {
 		held := false
 		for _, p := range parts {

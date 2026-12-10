@@ -23,8 +23,8 @@ v0.23.6 are described in their [GitHub releases](https://github.com/go-authn/bri
   `guard_refused` label apart from `disabled`. A disable that links nothing returns a
   warning (`DisablePersonResponse.warnings`) and is logged, and start-up logs
   strict entries that list no identifier. One institution may hold at most a
-  quarter of the identifier rows (rows, not bytes: the share does not bound the
-  memory one institution can use). Known limits: linked-only cannot refuse a row
+  quarter of the identifier rows and a quarter of their bytes, so that neither
+  many small rows nor a few large ones fill the record for the others. Known limits: linked-only cannot refuse a row
   nothing links; a merge past 64 identifiers leaves two rows; the admin socket
   and local accounts are not guarded; identifiers are kept for 100 years
   (`identityForever`), with no expiry for a person who has no entry in force.
