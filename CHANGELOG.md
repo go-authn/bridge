@@ -6,16 +6,25 @@ v0.23.6 are described in their [GitHub releases](https://github.com/go-authn/bri
 ## Unreleased
 
 - Disabling a person now carries a guard mode, chosen at disable time
-  (`DisablePerson.guard`, default `strict`, the constant `defaultGuardMode`) and
-  changeable with the new `SetGuard` RPC, pre-upgrade entries included.
-  `strict` also refuses a login the identifier record cannot tie to a username
+  (`DisablePerson.guard`, default `strict` for a NEW entry, the constant
+  `defaultGuardMode`) and changeable with the new `SetGuard` RPC, which is
+  attributed in the log. UPGRADE: an entry written before the field loads as
+  `linked-only`, never `strict`, so an upgrade with an empty identifier record
+  locks nobody out; start-up logs an ALERT naming each such entry and how to
+  switch it with `SetGuard` once the record is populated. Disabling a person
+  again keeps the mode in force. `strict` also reaches grants already issued
+  (userinfo, refresh, Kerberos, SSH, account) to a row the record does not name,
+  after a restart too. `strict` also refuses a login the identifier record cannot tie to a username
   its own institution released (new, forgotten and opaque-id-only users too);
   `linked-only` refuses only what the record links to the person. A refusal by
-  the guard has its own log line (`guard: refused ...`) and metric
-  `bridge_guard_refusals_total{reason}`. A disable that links nothing returns a
+  the guard has its own log line (`guard: refused ...`, throttled to one per
+  minute per institution and reason) and metric
+  `bridge_guard_refusals_total{reason}`; `bridge_logins_total` has a
+  `guard_refused` label apart from `disabled`. A disable that links nothing returns a
   warning (`DisablePersonResponse.warnings`) and is logged, and start-up logs
   strict entries that list no identifier. One institution may hold at most a
-  quarter of the identifier rows. Known limits: linked-only cannot refuse a row
+  quarter of the identifier rows (rows, not bytes: the share does not bound the
+  memory one institution can use). Known limits: linked-only cannot refuse a row
   nothing links; a merge past 64 identifiers leaves two rows; the admin socket
   and local accounts are not guarded; identifiers are kept for 100 years
   (`identityForever`), with no expiry for a person who has no entry in force.
