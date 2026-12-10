@@ -462,7 +462,8 @@ mail {
   `password_from = "systemd-creds:..."` run it as root: the
   credential is read from `/etc/credstore.encrypted` (or from
   `$CREDENTIALS_DIRECTORY` inside the unit); the `systemd-creds` binary is needed
-  only for TPM2-with-PIN, public-key or user-scoped credentials, e.g.
+  only for public-key, user-scoped or null-key credentials, and for TPM2
+  credentials when no TPM can be opened in process, e.g.
   `sudo authn-bridge mail-test --config /etc/authn-bridge`
   (see [docs/install.md](docs/install.md)).
 - **Testing it from the web: `/account/mail-test`.** An administrator (the people

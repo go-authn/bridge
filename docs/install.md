@@ -404,10 +404,11 @@ one session is refused (`net/textproto` has no line limit of its own).
 
 Run it as root: with `password_from = "systemd-creds:smtp-password"` the sealed
 credential is read from `/etc/credstore.encrypted` (inside the unit, from
-`$CREDENTIALS_DIRECTORY`). Host-key and TPM2 credentials are decrypted in
-process; the `systemd-creds` binary is needed only for the credentials the
-library cannot open itself (sealed with a PIN, a public key or pcrlock, or
-user-scoped).
+`$CREDENTIALS_DIRECTORY`). Host-key credentials, and TPM2 credentials when
+the TPM can be opened in process, are decrypted in process; the
+`systemd-creds` binary is needed only for the credentials the library cannot
+open itself (sealed with a public key, user-scoped, or with a null key, and
+TPM2 credentials when no TPM can be opened in process).
 
 ```sh
 sudo authn-bridge mail-test --config /etc/authn-bridge
