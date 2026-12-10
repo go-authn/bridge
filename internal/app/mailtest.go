@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -131,6 +132,9 @@ func secretForms(s string) []string {
 		s,
 		quotedInner(s),
 		hex.EncodeToString([]byte(s)),
+		// What real encoders write: only the bytes that need it are escaped.
+		url.QueryEscape(s),
+		url.PathEscape(s),
 	}
 	// A hex dump with a separator, or percent / backslash-x escapes.
 	for _, f := range [...]struct{ prefix, sep string }{{"", " "}, {"", ":"}, {"", "-"}, {"", ","}, {"%", ""}, {"\\x", ""}} {

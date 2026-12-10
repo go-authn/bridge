@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"net/textproto"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -162,6 +163,19 @@ func TestScrubReplyHidesSeparatedAndPercentEncodedEchoes(t *testing.T) {
 		got := scrubReply("535 echo "+e+" end", m)
 		// The separator next to the echo may go with it; no byte pair may stay.
 		if !strings.Contains(got, "***") || strings.ContainsAny(strings.TrimPrefix(got, "535 echo"), "0123456789%\\:") {
+			t.Errorf("scrubReply of %q = %q", e, got)
+		}
+	}
+}
+
+// A URL encoder escapes only the bytes that need it, so the echo is not the
+// all-bytes %xx form.
+func TestScrubReplyHidesAURLEncodedSecretThatEscapesOnlySomeBytes(t *testing.T) {
+	const pw = "p@ss:w0rd!x#y"
+	m := &mailBlock{Username: "bridge", password: pw}
+	for _, e := range []string{url.QueryEscape(pw), url.PathEscape(pw)} {
+		got := scrubReply("535 echo "+e+" end", m)
+		if strings.Contains(got, "w0rd") || strings.Contains(got, "%40ss") || !strings.Contains(got, "***") {
 			t.Errorf("scrubReply of %q = %q", e, got)
 		}
 	}
