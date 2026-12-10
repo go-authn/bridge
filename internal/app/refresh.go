@@ -92,6 +92,14 @@ func (s *server) rotate(w http.ResponseWriter, r *http.Request, client *clientBl
 			tokenError(w, http.StatusBadRequest, "invalid_target", err.Error())
 			return
 		}
+		// A strict entry refuses a grant of somebody it does not name, and
+		// that is not the token's fault: refused before the token is taken,
+		// it is still good when the entry ends or is set linked-only.
+		if why := s.refused(peek.who); why == refusalUnlinked {
+			s.logf("token: %s: %s (%s via %s)", errDisabled, why, orUnnamed(peek.who.username), peek.who.idp)
+			tokenError(w, http.StatusBadRequest, "invalid_grant", "access has been disabled")
+			return
+		}
 	}
 	// Kept under their hashes (state.go): what the store holds is no token.
 	g, ok := s.refresh.take(hashToken(rt))

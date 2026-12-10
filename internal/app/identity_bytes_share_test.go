@@ -38,8 +38,11 @@ func TestOneInstitutionCannotFillTheBytesOfTheRecord(t *testing.T) {
 	if err != errIdentityIdPFull {
 		t.Fatalf("institution A, small rows: %v, want %v", err, errIdentityIdPFull)
 	}
-	if r.bytes > r.maxBytes/4+1000 {
+	if r.bytes > r.maxBytes/4 {
 		t.Errorf("A holds %d bytes, over its share of %d", r.bytes, r.maxBytes/4)
+	}
+	if r.bytes < r.maxBytes/4-200 { // refused only when the next row would not fit
+		t.Errorf("A holds %d bytes, well under its share of %d", r.bytes, r.maxBytes/4)
 	}
 	if err := r.observe(&person{subject: "B!new", username: "new", idp: "B"}); err != nil {
 		t.Errorf("a new person at B, with the record's bytes left: %v", err)

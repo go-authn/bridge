@@ -96,6 +96,9 @@ func (s *server) ready() bool { return s.fed.Metadata() != nil }
 type revoked struct {
 	families, tokens, logins int
 	certificates             int
+	// cut is, for a strict entry, the live grants it refuses without having
+	// ended them (disablePersonAs); 0 otherwise.
+	cut int
 }
 
 // revokePerson ends everything this provider still holds for somebody,

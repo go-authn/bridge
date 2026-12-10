@@ -204,6 +204,9 @@ func (a *adminServer) DisablePerson(ctx context.Context, req *adminv1.DisablePer
 	if w := e.unlinkedWarning(u); w != "" {
 		resp.Warnings = append(resp.Warnings, w)
 	}
+	if r.cut > 0 {
+		resp.Warnings = append(resp.Warnings, strictCutWarning(r.cut))
+	}
 	return resp, nil
 }
 

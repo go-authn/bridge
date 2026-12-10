@@ -24,7 +24,11 @@ v0.23.6 are described in their [GitHub releases](https://github.com/go-authn/bri
   warning (`DisablePersonResponse.warnings`) and is logged, and start-up logs
   strict entries that list no identifier. One institution may hold at most a
   quarter of the identifier rows and a quarter of their bytes, so that neither
-  many small rows nor a few large ones fill the record for the others. Known limits: linked-only cannot refuse a row
+  many small rows nor a few large ones fill the record for the others. A strict
+  entry refuses the live grants of people the record does not name, so
+  `DisablePerson` warns of how many it cuts; a refresh token so refused is not
+  spent and works again once the entry is linked-only or ends; disabling again
+  an entry written before the mode field keeps its start-up ALERT. Known limits: linked-only cannot refuse a row
   nothing links; a merge past 64 identifiers leaves two rows; the admin socket
   and local accounts are not guarded; identifiers are kept for 100 years
   (`identityForever`), with no expiry for a person who has no entry in force.

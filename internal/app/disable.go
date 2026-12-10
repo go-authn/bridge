@@ -520,7 +520,44 @@ func (s *server) disablePersonAs(username, reason, by string, until time.Time, m
 		s.logf("disabled %s: WARNING: %s", username, w)
 	}
 	r, err := s.revokePerson(username, e.Subjects...)
+	if e.guardMode() == guardStrict {
+		// After the revocation: what is counted is what the guard cuts that the
+		// entry did not name (a session bought before the record held anything).
+		r.cut = s.strictCut()
+		if r.cut > 0 {
+			s.logf("disabled %s: WARNING: %s", username, strictCutWarning(r.cut))
+		}
+	}
 	return e, r, err
+}
+
+// strictCut counts the live grants a strict entry refuses: the refresh and
+// access tokens held for a row the record does not tie to a username at its
+// own institution. A refresh token among them is kept (refresh.go decides the
+// guard before it takes the token), and works again if the entry is lifted or
+// set linked-only.
+func (s *server) strictCut() int {
+	n := 0
+	unnamed := func(who *person) bool {
+		return !s.isLocal(who) && !s.identities.namedAt(who, who.idp)
+	}
+	s.refresh.each(func(_ string, g *refreshGrant) {
+		if unnamed(g.who) {
+			n++
+		}
+	})
+	s.issued.each(func(_ string, it issuedToken) {
+		if it.idp != "" && unnamed(it.who()) {
+			n++
+		}
+	})
+	return n
+}
+
+// strictCutWarning is what the operator is told when a strict entry cuts live
+// grants of people it does not name.
+func strictCutWarning(n int) string {
+	return fmt.Sprintf("being strict, this entry refuses %d live grants (refresh and access tokens) of people the record does not tie to a username at their own institution, whom it does not name; they work again when the entry ends, or is set linked-only with SetGuard", n)
 }
 
 // unlinkedWarning says what an entry that links nothing does not do, or "".
