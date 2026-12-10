@@ -14,7 +14,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/spf13/cobra"
+	"github.com/go-hamadryad/hamadryad/cobra"
 )
 
 // mail-test sends ONE fixed mail through mailBlock.sendReply, the code the
