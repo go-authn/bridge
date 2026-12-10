@@ -120,44 +120,132 @@ func quotedInner(s string) string {
 	return q[1 : len(q)-1]
 }
 
+// minPartialEcho is the length from which a stretch of a secret's form, shown
+// alone, is taken for the secret (a shorter one would hide ordinary words).
+const minPartialEcho = 6
+
+// secretForms are the ways a server can echo s: as is, quoted as net/textproto
+// formats a reply (%q), in hex and in the four base64 alphabets.
+func secretForms(s string) []string {
+	enc := base64.StdEncoding
+	return []string{
+		s,
+		quotedInner(s),
+		hex.EncodeToString([]byte(s)),
+		strings.ToUpper(hex.EncodeToString([]byte(s))),
+		enc.EncodeToString([]byte(s)),
+		base64.RawStdEncoding.EncodeToString([]byte(s)),
+		base64.URLEncoding.EncodeToString([]byte(s)),
+		base64.RawURLEncoding.EncodeToString([]byte(s)),
+	}
+}
+
+// scrubNeedles returns what scrubReply hides: the forms to hide whole (the AUTH
+// PLAIN blob, the password, the user name) and, among them, those long enough
+// for a part of them to be hidden too.
+func scrubNeedles(m *mailBlock) (full, partial []string) {
+	add := func(forms []string) {
+		for _, f := range forms {
+			if f == "" {
+				continue
+			}
+			full = append(full, f)
+			if len(f) >= 2*minPartialEcho {
+				partial = append(partial, f)
+			}
+		}
+	}
+	if p := m.password; p != "" {
+		add(secretForms("\x00" + m.Username + "\x00" + p))
+		add(secretForms(p))
+	}
+	if u := m.Username; u != "" {
+		add(secretForms(u))
+	}
+	return full, partial
+}
+
+// joinReplyLines is s without its line breaks, each with the reply code and
+// separator ("535-", "535 ") that may follow it, and the offset in s of each
+// byte of the result.
+func joinReplyLines(s string) (string, []int) {
+	var b strings.Builder
+	at := make([]int, 0, len(s))
+	for i := 0; i < len(s); i++ {
+		if s[i] == '\n' || (s[i] == '\r' && i+1 < len(s) && s[i+1] == '\n') {
+			if s[i] == '\r' {
+				i++
+			}
+			if i+4 < len(s) && isDigit(s[i+1]) && isDigit(s[i+2]) && isDigit(s[i+3]) && (s[i+4] == '-' || s[i+4] == ' ') {
+				i += 4
+			}
+			continue
+		}
+		b.WriteByte(s[i])
+		at = append(at, i)
+	}
+	return b.String(), at
+}
+
+func isDigit(c byte) bool { return c >= '0' && c <= '9' }
+
 // scrubReply makes text from a server (or an error that quotes one) safe to
 // print: the password, and the base64 and hex forms a server could echo back,
 // are replaced, and what is not printable ASCII (RFC 5321 4.2 textstring) is
 // replaced by a space. The text is bounded.
 func scrubReply(s string, m *mailBlock) string {
-	if p := m.password; p != "" {
-		enc := base64.StdEncoding
-		// The AUTH PLAIN blob forms come first: each ends with (or contains)
-		// the form of the password alone, which would otherwise be replaced
-		// first and leave the user name's part of the blob unmatched.
-		blob := []byte("\x00" + m.Username + "\x00" + p)
-		for _, secret := range []string{
-			hex.EncodeToString(blob),
-			strings.ToUpper(hex.EncodeToString(blob)),
-			enc.EncodeToString(blob),
-			base64.RawStdEncoding.EncodeToString(blob),
-			base64.URLEncoding.EncodeToString(blob),
-			base64.RawURLEncoding.EncodeToString(blob),
-			p,
-			// net/textproto formats a reply with %q: a password holding a quote,
-			// a backslash or a control character is then printed escaped.
-			quotedInner(p),
-			hex.EncodeToString([]byte(p)),
-			strings.ToUpper(hex.EncodeToString([]byte(p))),
-			enc.EncodeToString([]byte(p)),
-			base64.RawStdEncoding.EncodeToString([]byte(p)),
-			base64.URLEncoding.EncodeToString([]byte(p)),
-			base64.RawURLEncoding.EncodeToString([]byte(p)),
-		} {
-			s = strings.ReplaceAll(s, secret, "***")
+	// Work on a bounded input: what is cut here would be cut below anyway.
+	if len(s) > 4*maxMailReply {
+		s = s[:4*maxMailReply]
+	}
+	full, partial := scrubNeedles(m)
+	// j is s without the line breaks (and the reply codes that continue a line,
+	// RFC 5321 4.2.1) a server can wrap an echo with; at[k] is where j[k] is in s.
+	j, at := joinReplyLines(s)
+	mark := make([]bool, len(s))
+	hide := func(a, b int) { // j[a:b]
+		for k := at[a]; k <= at[b-1]; k++ {
+			mark[k] = true
 		}
 	}
-	// The user name goes after the password: a password that contains it must
-	// still be matched whole.
-	if u := m.Username; u != "" {
-		s = strings.ReplaceAll(s, quotedInner(u), "***")
-		s = strings.ReplaceAll(s, u, "***")
+	for _, n := range full {
+		for from := 0; from < len(j); {
+			i := strings.Index(j[from:], n)
+			if i < 0 {
+				break
+			}
+			hide(from+i, from+i+len(n))
+			from += i + len(n)
+		}
 	}
+	// A server can cut its echo short, or the quoting of a neighbour can change
+	// how the end of the secret is written: any stretch of a secret's forms that
+	// is long enough to identify it is hidden too.
+	for _, n := range partial {
+		for i := 0; i+minPartialEcho <= len(j); i++ {
+			if !strings.Contains(n, j[i:i+minPartialEcho]) {
+				continue
+			}
+			l := minPartialEcho
+			for i+l < len(j) && strings.Contains(n, j[i:i+l+1]) {
+				l++
+			}
+			hide(i, i+l)
+			i += l - 1
+		}
+	}
+	var b strings.Builder
+	for k := 0; k < len(s); k++ {
+		if !mark[k] {
+			b.WriteByte(s[k])
+			continue
+		}
+		b.WriteString("***")
+		for k+1 < len(s) && mark[k+1] {
+			k++
+		}
+	}
+	s = b.String()
 	s = strings.Map(func(r rune) rune {
 		if r == '\t' || (r >= 0x20 && r < 0x7f) {
 			return r
