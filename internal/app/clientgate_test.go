@@ -29,6 +29,7 @@ const gateFinish = "/account/clients/action/finish"
 type gateEnv struct {
 	*adminEnv
 	reg    *clientRegistry
+	lease  *lease
 	client string // a stored client's ID
 	mu     sync.Mutex
 	ran    []gatedAction
@@ -54,7 +55,7 @@ func newGateEnv(t *testing.T) *gateEnv {
 		t.Fatal(err)
 	}
 	t.Cleanup(l.release)
-	e.s.clients, e.reg = reg, reg
+	e.s.clients, e.reg, e.lease = reg, reg, l
 	c, _, err := reg.create(newClientIn{Name: "Lab notebook", Auth: "none", RedirectURIs: []string{"https://app.example.org/cb"},
 		Scopes: []string{"openid"}, Accounts: []string{accountsLocal}, CreatedBy: "alice", Status: clientActive, ApprovedBy: "bob"})
 	if err != nil {

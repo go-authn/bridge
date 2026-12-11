@@ -21,7 +21,14 @@
 </section>
 <section class="surface p-5 sm:p-6" aria-labelledby="h-act">
 <h2 id="h-act" class="text-lg font-semibold">{{t "cg.actions"}}</h2>
-{{if or (eq .C.Auth "client_secret_basic") (eq .C.Auth "client_secret_post")}}<form data-gate data-action="rotate" data-client="{{.C.ID}}" class="mt-4 space-y-2">
+{{if eq .C.Status "pending"}}<p class="mt-4">{{t "cg.pending"}} {{t "cg.requestedby"}} {{.C.Requester}} · {{t "cg.expires"}} {{.C.Expires}}</p>
+{{if .C.CanApprove}}<form data-gate data-action="approve" data-client="{{.C.ID}}" data-confirm="{{t "cg.confirm.approve"}}" class="mt-4">
+<p><button type="submit" class="btn">{{t "cg.approve"}}</button></p>
+</form>
+<form data-gate data-action="reject" data-client="{{.C.ID}}" data-after="../clients" data-confirm="{{t "cg.confirm.reject"}}" class="mt-4">
+<p><button type="submit" class="btn-outline">{{t "cg.reject"}}</button></p>
+</form>{{else}}<p class="mt-2 muted">{{t "cg.waiting2"}}</p>{{end}}{{end}}
+{{if and (ne .C.Status "pending") (or (eq .C.Auth "client_secret_basic") (eq .C.Auth "client_secret_post"))}}<form data-gate data-action="rotate" data-client="{{.C.ID}}" class="mt-4 space-y-2">
 <div><label class="label" for="f-ov">{{t "cg.overlap"}}</label> <select id="f-ov" name="overlap" class="input"><option value="0">{{t "cg.ov.0"}}</option><option value="1h">{{t "cg.ov.1h"}}</option><option value="24h">{{t "cg.ov.24h"}}</option><option value="7d">{{t "cg.ov.7d"}}</option></select></div>
 <div><label><input type="checkbox" name="revoke" value="1"> {{t "cg.revoke"}}</label></div>
 <p><button type="submit" class="btn">{{t "cg.rotate"}}</button></p>

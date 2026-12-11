@@ -258,7 +258,10 @@ func serve(ctx context.Context, cfg *config, out io.Writer) error {
 		lctx, stopLease := context.WithCancel(ctx)
 		leaseDone := make(chan struct{})
 		go func() { l.run(lctx, s.logf); close(leaseDone) }()
-		defer func() { stopLease(); <-leaseDone }()
+		sweepDone := make(chan struct{})
+		go func() { s.clientSweepLoop(lctx); close(sweepDone) }()
+		// The sweep ends before the lease is released and the files close.
+		defer func() { stopLease(); <-sweepDone; <-leaseDone }()
 	}
 	// The metadata is fetched before listening: a provider that cannot
 	// name a single institution is one nobody can log in through, and it

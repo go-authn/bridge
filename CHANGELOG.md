@@ -5,6 +5,30 @@ v0.23.6 are described in their [GitHub releases](https://github.com/go-authn/bri
 
 ## Unreleased
 
+- Client registration, step 6d, review fixes (four-eyes, OWASP ASVS V4). The
+  requester is recorded once, on the transition into pending, and a later write
+  to a pending row cannot hand the request back to its author; approval checks
+  the request age itself (7 days) and that the requester is not the approver,
+  and re-checks the approver is still an administrator; a create is refused
+  with 403 unless another current administrator exists; a request nobody can
+  approve any more is ended by the sweep (audit row attributed to `(sweep)`);
+  expiry revokes what the client holds; the sweep runs once at start and its
+  loop is joined before the lease is released. Loader exception, unchanged: a
+  client approved outside the ceiling stays active when the ceiling is
+  tightened later.
+
+- Client registration, step 6d: second-administrator approval of stored
+  clients. A create or enable outside the ceiling becomes pending (403 when the
+  bridge has a single administrator); another administrator approves or rejects
+  it through the per-action WebAuthn gate; self-approval is refused; a request
+  left 7 days is ended by a sweep; a pending client is never served. Audit rows
+  for request, approve, reject and expire; pages in seven languages. Where the
+  design is silent the stricter option was taken: reject also needs a different
+  administrator; an expired request that once served is disabled, not deleted;
+  a pending client cannot be rotated and an enable into pending skips rotation;
+  expiry counts from the last update; "different credential" is checked against
+  the creation credential only, otherwise a different account is required.
+
 - Client registration, step 6c review fixes: disable refuses a pending client
   (it could be made active again with no approval by disable then enable);
   rotating a disabled client forces overlap 0 and enable clears any previous
@@ -12,6 +36,7 @@ v0.23.6 are described in their [GitHub releases](https://github.com/go-authn/bri
   refresh exchange that authenticated with a secret replaced before it finished
   (rotate with revoke) is refused and its family revoked. Tests: the refusal
   table now asserts each expected status.
+
 - Client registration, step 6c: the portal can create, rotate, disable, enable
   and delete a stored client (`/account/clients/new`, and forms on
   `/account/clients/<id>`), each through the per-action WebAuthn gate, the audit,

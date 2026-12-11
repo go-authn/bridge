@@ -68,6 +68,8 @@ type clientView struct {
 	Configured                  bool
 	WithinCeiling               bool
 	CreatedBy                   string
+	Requester, Expires          string // of a pending client: who asked, and when the request ends
+	CanApprove                  bool   // pending, and the viewer is not who asked
 	Created, LastUsed, Review   string
 	Auth                        string
 	Redirects, Scopes, Accounts []string
@@ -91,6 +93,10 @@ func storedPortalClient(rc *regClient) clientView {
 		WithinCeiling: row.WithinCeiling, CreatedBy: portalText(row.CreatedBy, 64),
 		Created: portalTime(row.CreatedAt), LastUsed: portalTime(row.LastUsed), Review: portalTime(row.ReviewAt),
 		Auth: portalText(row.Auth, 32),
+	}
+	if rc.status == clientPending {
+		pc.Requester = portalText(row.UpdatedBy, 64)
+		pc.Expires = portalTime(row.UpdatedAt + int64(pendingLifetime/time.Second))
 	}
 	if rc.block != nil {
 		pc.Redirects = portalTexts(rc.block.RedirectURIs, portalTextMax)
@@ -261,6 +267,11 @@ func (s *server) accountClientDetail(w http.ResponseWriter, r *http.Request) {
 		pc = configuredPortalClient(b)
 	} else if rc, ok := s.clients.snap.Load().clients[id]; ok && rc.status != clientDeleted && rc.row != nil {
 		pc = storedPortalClient(rc)
+		// Only another administrator than the requester is offered the approval;
+		// the gate refuses the requester anyway.
+		if who, _, found := s.sessionOf(r); found && rc.status == clientPending && who != rc.row.requester() && s.hasOtherAdmin(rc.row.requester()) {
+			pc.CanApprove = true
+		}
 	} else {
 		http.NotFound(w, r)
 		return
