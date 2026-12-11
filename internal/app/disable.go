@@ -574,18 +574,27 @@ func (e disabledEntry) unlinkedWarning(username string) string {
 }
 
 // setGuard changes the mode of the person entry in force, an entry made before
-// the field included. It says whether one was found.
-func (s *server) setGuard(username, mode, by string) (bool, error) {
+// the field included. It says whether one was found and, when the mode is
+// strict, how many live grants that refuses (strictCut), in the log and to the
+// caller as DisablePerson does.
+func (s *server) setGuard(username, mode, by string) (bool, int, error) {
 	if !validGuardMode(mode) {
-		return false, fmt.Errorf("%w: guard must be %q or %q", errBadDisable, guardStrict, guardLinkedOnly)
+		return false, 0, fmt.Errorf("%w: guard must be %q or %q", errBadDisable, guardStrict, guardLinkedOnly)
 	}
 	username = s.normUsername(username)
 	ok, err := s.disabled.setMode(username, mode, s.now())
 	if err != nil || !ok {
-		return false, err
+		return false, 0, err
 	}
 	s.logf("disabled %s: guard set to %s by %s", username, mode, by)
-	return true, nil
+	cut := 0
+	if mode == guardStrict {
+		cut = s.strictCut()
+		if cut > 0 {
+			s.logf("disabled %s: WARNING: %s", username, strictCutWarning(cut))
+		}
+	}
+	return true, cut, nil
 }
 
 // warnUnlinkedEntries logs, at start-up, what the operator has to decide:

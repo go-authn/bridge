@@ -1221,7 +1221,13 @@ func (x *SetGuardRequest) GetGuard() string {
 type SetGuardResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// found is false when no entry in force is under that username.
-	Found         bool `protobuf:"varint,1,opt,name=found,proto3" json:"found,omitempty"`
+	Found bool `protobuf:"varint,1,opt,name=found,proto3" json:"found,omitempty"`
+	// cut is how many live grants -- refresh tokens and access tokens -- the
+	// entry refuses from now on, because it is strict and the person they
+	// belong to is not named by the record. Zero for any other mode.
+	Cut int32 `protobuf:"varint,2,opt,name=cut,proto3" json:"cut,omitempty"`
+	// warnings are what the operator must read: the cut above, in words.
+	Warnings      []string `protobuf:"bytes,3,rep,name=warnings,proto3" json:"warnings,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1261,6 +1267,20 @@ func (x *SetGuardResponse) GetFound() bool {
 		return x.Found
 	}
 	return false
+}
+
+func (x *SetGuardResponse) GetCut() int32 {
+	if x != nil {
+		return x.Cut
+	}
+	return 0
+}
+
+func (x *SetGuardResponse) GetWarnings() []string {
+	if x != nil {
+		return x.Warnings
+	}
+	return nil
 }
 
 type EnablePersonRequest struct {
@@ -1728,9 +1748,11 @@ const file_bridge_admin_v1_admin_proto_rawDesc = "" +
 	"\bwarnings\x18\x03 \x03(\tR\bwarnings\"C\n" +
 	"\x0fSetGuardRequest\x12\x1a\n" +
 	"\busername\x18\x01 \x01(\tR\busername\x12\x14\n" +
-	"\x05guard\x18\x02 \x01(\tR\x05guard\"(\n" +
+	"\x05guard\x18\x02 \x01(\tR\x05guard\"V\n" +
 	"\x10SetGuardResponse\x12\x14\n" +
-	"\x05found\x18\x01 \x01(\bR\x05found\"1\n" +
+	"\x05found\x18\x01 \x01(\bR\x05found\x12\x10\n" +
+	"\x03cut\x18\x02 \x01(\x05R\x03cut\x12\x1a\n" +
+	"\bwarnings\x18\x03 \x03(\tR\bwarnings\"1\n" +
 	"\x13EnablePersonRequest\x12\x1a\n" +
 	"\busername\x18\x01 \x01(\tR\busername\"9\n" +
 	"\x14EnablePersonResponse\x12!\n" +

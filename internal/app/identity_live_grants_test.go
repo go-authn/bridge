@@ -97,3 +97,52 @@ func TestARefusalOfADisabledPersonIsLoggedEveryTime(t *testing.T) {
 		t.Fatalf("%d refusal lines for 3 refusals of a disabled person", n)
 	}
 }
+
+// Moving an entry to strict cuts the same grants a strict entry made strict
+// would, so it says so as DisablePerson does: in the answer and in the log.
+func TestSettingAnEntryStrictSaysHowManyLiveGrantsItCuts(t *testing.T) {
+	f, c, _ := disableFixture(t, false)
+	tok, err := f.deviceLogin(assertionOpts{eppn: bob.eppn})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.deviceLogin(assertionOpts{eppn: bob.eppn}); err != nil {
+		t.Fatal(err)
+	}
+	f.s.identities = newIdentities(f.s.now) // as after an upgrade: grants kept, record empty
+	gDisable(t, c, "nobody@"+idpScope, guardLinkedOnly)
+	if !f.userinfoWorks(tok) {
+		t.Fatal("a linked-only entry that names nobody refuses a grant")
+	}
+	var logs bytes.Buffer
+	gLogInto(f, &logs)
+
+	r, err := c.SetGuard(t.Context(), &adminv1.SetGuardRequest{Username: "nobody@" + idpScope, Guard: guardStrict})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.GetCut() != 4 { // two sessions, a refresh and an access token each
+		t.Fatalf("SetGuard strict reports %d grants cut, want 4", r.GetCut())
+	}
+	said := false
+	for _, w := range r.Warnings {
+		if strings.Contains(w, "refuses 4 live grants") {
+			said = true
+		}
+	}
+	if !said {
+		t.Fatalf("the answer does not warn of the cut: %q", r.Warnings)
+	}
+	if out := f.logs(&logs); !strings.Contains(out, "WARNING: being strict, this entry refuses 4 live grants") {
+		t.Fatalf("the cut is not logged: %s", out)
+	}
+
+	// Back to linked-only: nothing is cut, nothing is said.
+	r, err = c.SetGuard(t.Context(), &adminv1.SetGuardRequest{Username: "nobody@" + idpScope, Guard: guardLinkedOnly})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.GetCut() != 0 || len(r.Warnings) != 0 {
+		t.Fatalf("linked-only reports a cut: %d %q", r.GetCut(), r.Warnings)
+	}
+}

@@ -207,6 +207,12 @@ message SetGuardRequest {
 message SetGuardResponse {
   // found is false when no entry in force is under that username.
   bool found = 1;
+  // cut is how many live grants -- refresh tokens and access tokens -- the
+  // entry refuses from now on, because it is strict and the person they
+  // belong to is not named by the record. Zero for any other mode.
+  int32 cut = 2;
+  // warnings are what the operator must read: the cut above, in words.
+  repeated string warnings = 3;
 }
 
 message EnablePersonRequest {
