@@ -30,10 +30,8 @@ func TestTheCeilingBlockNeedsTwoAdminsAndNotifyTo(t *testing.T) {
 	}{
 		{"two admins, mail, notify_to", regConfig(true, "alice", "bob"), clientRegistrationBlock{RedirectHosts: host, NotifyTo: notify}, ""},
 		{"one admin is not enough by default", regConfig(true, "alice"), clientRegistrationBlock{RedirectHosts: host, NotifyTo: notify}, "at least two admins"},
-		{"one admin, the explicit opt-in", regConfig(true, "alice"), clientRegistrationBlock{RedirectHosts: host, NotifyTo: notify, SingleAdminWithinCeiling: true}, ""},
 		{"no notify_to", regConfig(true, "alice", "bob"), clientRegistrationBlock{RedirectHosts: host}, "notify_to"},
 		{"an empty notify_to", regConfig(true, "alice", "bob"), clientRegistrationBlock{RedirectHosts: host, NotifyTo: []string{}}, "notify_to"},
-		{"the opt-in does not lift notify_to", regConfig(true, "alice"), clientRegistrationBlock{RedirectHosts: host, SingleAdminWithinCeiling: true}, "notify_to"},
 		{"notify_to needs the mail block", regConfig(false, "alice", "bob"), clientRegistrationBlock{RedirectHosts: host, NotifyTo: notify}, "mail"},
 		{"not an address", regConfig(true, "alice", "bob"), clientRegistrationBlock{RedirectHosts: host, NotifyTo: []string{"not an address"}}, "notify_to"},
 		{"a display name is no address", regConfig(true, "alice", "bob"), clientRegistrationBlock{RedirectHosts: host, NotifyTo: []string{"Audit <audit@example.org>"}}, "notify_to"},
@@ -60,10 +58,9 @@ func manyAddrs(n int) []string {
 	return out
 }
 
-// strict puts the registry on its default policy: no shortcut, and notify_to.
+// strict sets the notify_to list of the registry.
 func (e *gateEnv) strict(notify ...string) {
 	e.t.Helper()
-	e.s.cfg.ClientRegistration.SingleAdminWithinCeiling = false
 	e.s.cfg.ClientRegistration.NotifyTo = notify
 }
 
@@ -92,18 +89,28 @@ func TestByDefaultEveryCreationWaitsForASecondAdministrator(t *testing.T) {
 	}
 }
 
-func TestTheShortcutNeedsTheExplicitOptIn(t *testing.T) {
+// The two-administrator rule has no opt-out: the attribute that used to lift it
+// for requests inside the ceiling is not part of the block, so a configuration
+// that still names it does not load.
+func TestTheSingleAdminOptOutDoesNotExist(t *testing.T) {
+	c := newConf(t)
+	block := "client_registration {\n  redirect_hosts = [\"app.example.org\"]\n  notify_to = [\"audit@example.org\"]\n  single_admin_within_ceiling = true\n}\n"
+	_, err := c.load(t, c.hcl(nil)+block)
+	if err == nil || !strings.Contains(err.Error(), "single_admin_within_ceiling") {
+		t.Fatalf("%v: the two-administrator rule must have no opt-out, and a configuration naming one must not load", err)
+	}
+}
+
+func TestEveryCreationWaitsInsideAndOutsideTheCeiling(t *testing.T) {
 	e := newActionsEnv(t)
 	e.strict(auditAddr)
-	e.s.cfg.ClientRegistration.SingleAdminWithinCeiling = true
-	res := e.must("create", "", goodCreate())
-	if res["status"] != clientActive {
-		t.Fatalf("with the opt-in a creation inside the ceiling is %v: %v", res["status"], res)
-	}
-	// Outside the ceiling the opt-in changes nothing.
-	out := e.must("create", "", with(goodCreate(), "name", "Outside", "redirect_uris", outsideRedirect))
-	if out["status"] != clientPending {
-		t.Errorf("outside the ceiling: %v", out)
+	for _, in := range []map[string]string{
+		goodCreate(),
+		with(goodCreate(), "name", "Outside", "redirect_uris", outsideRedirect),
+	} {
+		if res := e.must("create", "", in); res["status"] != clientPending {
+			t.Errorf("a creation is %v, want pending: %v", res["status"], res)
+		}
 	}
 }
 

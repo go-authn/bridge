@@ -76,12 +76,6 @@ type clientRegistrationBlock struct {
 	// not necessarily its administrators. Required.
 	NotifyTo []string `hcl:"notify_to,optional"`
 
-	// SingleAdminWithinCeiling is the explicit opt-in to the old shortcut: a
-	// client inside the ceiling is active at its creation, with one
-	// administrator. Absent (false), every creation waits for a different
-	// administrator to approve it, and the provider needs two administrators.
-	SingleAdminWithinCeiling bool `hcl:"single_admin_within_ceiling,optional"`
-
 	hosts       hostCeiling
 	reviewAfter time.Duration
 }
@@ -100,10 +94,10 @@ func (b *clientRegistrationBlock) check(c *config) error {
 	// A notification sink (design 6.5): a silent registration by one key is
 	// what the second pair of eyes is for. With mail, every other administrator
 	// is told; with two administrators, the other sees it at the next step-up.
-	// Always two administrators: a creation or a widening waits for a different
-	// one, unless single_admin_within_ceiling is set explicitly.
-	if len(c.Local.adminSet) < 2 && !b.SingleAdminWithinCeiling {
-		return errors.New("needs at least two admins: a client is approved by an administrator other than the one who asked (single_admin_within_ceiling = true keeps the old shortcut for requests inside the ceiling)")
+	// Always two administrators, with no opt-out: a creation or a widening
+	// waits for a different one.
+	if len(c.Local.adminSet) < 2 {
+		return errors.New("needs at least two admins: a client is approved by an administrator other than the one who asked")
 	}
 	// notify_to: addresses told of every change besides the administrators.
 	if len(b.NotifyTo) == 0 {

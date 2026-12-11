@@ -38,6 +38,12 @@ v0.23.6 are described in their [GitHub releases](https://github.com/go-authn/bri
   refresh exchange that authenticated with a secret replaced before it finished
   (rotate with revoke) is refused and its family revoked. Tests: the refusal
   table now asserts each expected status.
+- Client registration, step 6e: a `client_registration` ceiling block is
+  refused unless it names at least two administrators (`admins`) and a
+  `notify_to` recipient. Every stored-client create waits for a second
+  administrator, inside the ceiling as well as outside it; there is no
+  single-administrator opt-out (`single_admin_within_ceiling` is refused as an
+  unknown attribute).
 - Client registration, step 6d, review fixes (four-eyes, OWASP ASVS V4). The
   requester is recorded once, on the transition into pending, and a later write
   to a pending row cannot hand the request back to its author; approval checks

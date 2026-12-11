@@ -197,22 +197,17 @@ func runCreateClient(s *server, in *gatedAction) (any, *actionError) {
 	if err := (&clientBlock{Accounts: c.Accounts}).checkAccounts(true); err != nil {
 		return nil, &actionError{http.StatusUnprocessableEntity, err.Error()}
 	}
-	rs, err := checkRedirectURIs(c.RedirectURIs, r.issuerHost)
-	if err != nil {
+	if _, err := checkRedirectURIs(c.RedirectURIs, r.issuerHost); err != nil {
 		return nil, &actionError{http.StatusUnprocessableEntity, err.Error()}
 	}
 	c.CreatedBy, c.Credential, c.AAGUID = in.Admin, in.Credential, in.AAGUID
-	if s.cfg.ClientRegistration.SingleAdminWithinCeiling && r.ceiling.withinCeiling(rs, c.Scopes, c.Accounts) {
-		c.Status, c.ApprovedBy = clientActive, in.Admin
-	} else {
-		// Always two administrators: unless the configuration opted into the
-		// shortcut, every creation is pending until a different administrator
-		// approves it. With one administrator nobody can: refused.
-		if !s.hasOtherAdmin(in.Admin) {
-			return nil, registryFailure(errNeedsSecondAdmin)
-		}
-		c.Status = clientPending
+	// Always two administrators, with no opt-out: every creation is pending
+	// until a different administrator approves it. With one administrator
+	// nobody can: refused.
+	if !s.hasOtherAdmin(in.Admin) {
+		return nil, registryFailure(errNeedsSecondAdmin)
 	}
+	c.Status = clientPending
 	row, secret, err := r.create(c)
 	if err = in.storedAnyway(err); err != nil {
 		return nil, registryFailure(err)
