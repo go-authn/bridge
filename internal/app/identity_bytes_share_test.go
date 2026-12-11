@@ -53,3 +53,40 @@ func TestOneInstitutionCannotFillTheBytesOfTheRecord(t *testing.T) {
 		t.Errorf("a login of A already recorded: %v", err)
 	}
 }
+
+// Rows an institution already holds are replaced, not added to, when one login
+// joins them: near its share, a merge that frees what it replaces is recorded,
+// and the institution's byte count afterwards is that of the merged row alone.
+func TestAMergeOfRowsOfOneInstitutionIsHeldToWhatItAddsNotToWhatItReplaces(t *testing.T) {
+	r := newIdentities(time.Now)
+	r.maxBytes = 100_000 // a share of 25,000
+	fat := func(tag string) *person {
+		p := &person{subject: "A!" + tag, idp: "A", username: tag}
+		for i := 0; i < 20; i++ {
+			p.ids = append(p.ids, fmt.Sprintf("A!%s-%d-%s", tag, i, strings.Repeat("x", 480)))
+		}
+		return p
+	}
+	x, y := fat("x"), fat("y")
+	for _, p := range []*person{x, y} {
+		if err := r.observe(p); err != nil {
+			t.Fatalf("a row of %d bytes, to be under the share: %v", r.bytes, err)
+		}
+	}
+	before := r.bytesOfIdP["A"]
+	if before < r.maxBytes/4/2 || before > r.maxBytes/4 {
+		t.Fatalf("A holds %d bytes before the merge: the test needs it near its share of %d", before, r.maxBytes/4)
+	}
+	// One person, with an identifier of each row: the two rows become one.
+	join := &person{subject: "A!x", idp: "A", username: "x", ids: []string{x.ids[0], y.ids[0]}}
+	if err := r.observe(join); err != nil {
+		t.Fatalf("a merge that replaces two rows of A with one of the same size: %v", err)
+	}
+	after := r.bytesOfIdP["A"]
+	if after > before+200 || after < before-200 {
+		t.Errorf("A holds %d bytes after the merge, %d before: the replaced rows were not taken off", after, before)
+	}
+	if r.bytes != after {
+		t.Errorf("the record holds %d bytes, A alone %d", r.bytes, after)
+	}
+}

@@ -5,6 +5,13 @@ v0.23.6 are described in their [GitHub releases](https://github.com/go-authn/bri
 
 ## Unreleased
 
+- `SetGuard` to `strict` now says how many live grants the switch cuts, in
+  the answer (`SetGuardResponse.cut`, plus a warning) and in the log. The
+  refusal line of a kept refresh token is throttled like the login and account
+  ones, and a refresh from the wrong client is answered as any other wrong
+  client before the guard mode is looked at, so the answer no longer tells a
+  strict entry from a plain one. A merge of rows of one institution is held to
+  what it adds, with a test.
 - Disabling a person now carries a guard mode, chosen at disable time
   (`DisablePerson.guard`, default `strict` for a NEW entry, the constant
   `defaultGuardMode`) and changeable with the new `SetGuard` RPC, which is
