@@ -95,8 +95,15 @@ func (s *server) rotate(w http.ResponseWriter, r *http.Request, client *clientBl
 		// A strict entry refuses a grant of somebody it does not name, and
 		// that is not the token's fault: refused before the token is taken,
 		// it is still good when the entry ends or is set linked-only.
-		if why := s.refused(peek.who); why == refusalUnlinked {
-			s.logf("token: %s: %s (%s via %s)", errDisabled, why, orUnnamed(peek.who.username), peek.who.idp)
+		//
+		// Only for the client the grant was issued to: to any other the answer
+		// is the one below, the same as without a strict entry (the token is
+		// spent and its family revoked), or a wrong client could tell a live
+		// grant of a disabled person from a bogus token.
+		if why := s.refused(peek.who); why == refusalUnlinked && peek.client.ID == client.ID {
+			if s.refusalLogDue("token", peek.who, why) {
+				s.logf("token: %s: %s (%s via %s)", errDisabled, why, orUnnamed(peek.who.username), peek.who.idp)
+			}
 			tokenError(w, http.StatusBadRequest, "invalid_grant", "access has been disabled")
 			return
 		}
