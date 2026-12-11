@@ -579,6 +579,12 @@ func (r *clientRegistry) setStatus(id, by, status string) error {
 // changeIf takes it): a row that changed since is refused with errClientChanged.
 func (r *clientRegistry) setStatusIf(id, by, status string, want *[sha256.Size]byte) error {
 	return r.changeIf(id, by, want, func(c *storedClient, _ time.Time) error {
+		// A pending client leaves pending by approval, rejection, expiry or
+		// deletion only: a disabled pending row could be requarantined into a
+		// request with another requester, which its creator could then approve.
+		if c.Status == clientPending {
+			return errors.New("a pending client is not served; it is approved, rejected or deleted, not disabled")
+		}
 		c.Status = status
 		return nil
 	})

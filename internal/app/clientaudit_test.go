@@ -314,10 +314,10 @@ func TestADisableAndARemoveRefuseARowThatChanged(t *testing.T) {
 		t.Errorf("the row was written: %s", rc.row.Status)
 	}
 	now, _ := e.reg.fingerprint(e.client)
-	if err := e.reg.setStatusIf(e.client, "alice", clientDisabled, &now); err != nil {
-		t.Errorf("a disable of the row confirmed: %v", err)
+	// The row is pending now: confirmed or not, it is not disabled (step 6e).
+	if err := e.reg.setStatusIf(e.client, "alice", clientDisabled, &now); err == nil || !strings.Contains(err.Error(), "pending") {
+		t.Errorf("a disable of the pending row confirmed: %v", err)
 	}
-	now, _ = e.reg.fingerprint(e.client)
 	if err := e.reg.removeIf(e.client, "alice", &now); err != nil {
 		t.Errorf("a remove of the row confirmed: %v", err)
 	}

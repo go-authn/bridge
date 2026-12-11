@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // Client registration step 6 part (e): two administrators by default, and the
@@ -239,15 +240,32 @@ func (e *gateEnv) statusOf(t *testing.T, id string) string {
 	return rc.row.Status
 }
 
+// forceStatus writes a status past every action's rule, as a row from an older
+// version or an operator with the signing key could.
+func (e *gateEnv) forceStatus(t *testing.T, id, status string) {
+	t.Helper()
+	if err := e.reg.change(id, "test", func(c *storedClient, _ time.Time) error {
+		c.Status = status
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // Security review of 6e, finding 1: a pending client disabled from the command
 // line and enabled by its requester must not become active, inside the ceiling
 // as well: enable restores an approval, it never stands in for one.
 func TestEnablingANeverApprovedClientWaitsForASecondAdministrator(t *testing.T) {
 	e := newActionsEnv(t)
 	id := e.must("create", "", goodCreate())["id"].(string)
-	if err := e.reg.setStatus(id, "cli:root", clientDisabled); err != nil {
-		t.Fatal(err)
+	// The command line refuses to disable a pending row (the way in to a
+	// requarantine its creator could approve) ...
+	if err := e.reg.setStatus(id, "cli:root", clientDisabled); err == nil || !strings.Contains(err.Error(), "pending") {
+		t.Fatalf("a pending row was disabled: %v", err)
 	}
+	// ... and a never-approved disabled row, however it came to be, waits for
+	// a second administrator when it is enabled.
+	e.forceStatus(t, id, clientDisabled)
 	if res := e.must("enable", id, nil); res["status"] != clientPending {
 		t.Fatalf("the requester enabled a never-approved client: %v", res)
 	}
@@ -255,9 +273,7 @@ func TestEnablingANeverApprovedClientWaitsForASecondAdministrator(t *testing.T) 
 		t.Errorf("stored status %s, want pending", st)
 	}
 	e.s.cfg.Local.adminSet = map[string]bool{"alice": true}
-	if err := e.reg.setStatus(id, "cli:root", clientDisabled); err != nil {
-		t.Fatal(err)
-	}
+	e.forceStatus(t, id, clientDisabled)
 	if st, body, _ := e.act("enable", id, nil); st == http.StatusOK || !strings.Contains(body, "second administrator") {
 		t.Errorf("with one administrator: %d %s", st, body)
 	}
