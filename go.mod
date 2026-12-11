@@ -5,7 +5,7 @@ go 1.27.4
 require (
 	github.com/chromedp/cdproto v0.159.0
 	github.com/chromedp/chromedp v0.21.1
-	github.com/coreos/go-oidc/v3 v3.21.0
+	github.com/coreos/go-oidc/v3 v3.22.0
 	github.com/fxamacker/cbor/v2 v2.10.0
 	github.com/go-authn/directory v0.26.0
 	github.com/go-authn/fido v0.17.0
@@ -17,27 +17,27 @@ require (
 	github.com/go-authn/servercert v0.7.1
 	github.com/go-authn/sshcert v0.1.10
 	github.com/go-authn/webauthn v0.5.0
-	github.com/go-authn/wireguard v0.2.0
-	github.com/go-hamadryad/hamadryad v0.16.2
-	github.com/go-jose/go-jose/v4 v4.1.8
+	github.com/go-authn/wireguard v0.2.1
+	github.com/go-hamadryad/hamadryad v0.16.3
+	github.com/go-jose/go-jose/v4 v4.1.9
 	github.com/go-net-health/endpoint v0.1.0
-	github.com/go-sql-driver/mysql v1.10.1
+	github.com/go-sql-driver/mysql v1.11.0
 	github.com/grpc-transports/control v0.1.1
 	github.com/hashicorp/hcl/v2 v2.25.0
 	github.com/hstern/go-ssf v0.1.1
 	github.com/hstern/go-subjectid v0.2.0
-	github.com/jackc/pgx/v5 v5.12.0
-	github.com/openpubkey/openpubkey v0.30.0
-	github.com/pkg/sftp v1.13.12
+	github.com/jackc/pgx/v5 v5.13.0
+	github.com/openpubkey/openpubkey v0.30.1
+	github.com/pkg/sftp v1.13.13
 	github.com/prometheus/common v0.73.1
-	github.com/zclconf/go-cty v1.19.0
+	github.com/zclconf/go-cty v1.20.0
 	golang.org/x/crypto v0.59.0
 	golang.org/x/net v0.62.0
 	golang.org/x/oauth2 v0.37.0
 	golang.org/x/text v0.44.0
-	google.golang.org/grpc v1.85.0
+	google.golang.org/grpc v1.86.0
 	google.golang.org/protobuf v1.36.12
-	modernc.org/sqlite v1.61.1
+	modernc.org/sqlite v1.64.0
 )
 
 require (
@@ -103,17 +103,18 @@ require (
 	github.com/zitadel/oidc/v3 v3.51.8 // indirect
 	github.com/zitadel/schema v1.3.2 // indirect
 	go.opentelemetry.io/auto/sdk v1.2.1 // indirect
-	go.opentelemetry.io/otel v1.46.0 // indirect
-	go.opentelemetry.io/otel/metric v1.46.0 // indirect
-	go.opentelemetry.io/otel/trace v1.46.0 // indirect
+	go.opentelemetry.io/otel v1.47.0 // indirect
+	go.opentelemetry.io/otel/log v1.47.0 // indirect
+	go.opentelemetry.io/otel/metric v1.47.0 // indirect
+	go.opentelemetry.io/otel/trace v1.47.0 // indirect
 	go.yaml.in/yaml/v3 v3.0.5 // indirect
 	golang.org/x/exp v0.0.0-20231006140011-7918f672742d // indirect
 	golang.org/x/mod v0.42.0 // indirect
 	golang.org/x/sync v0.25.0 // indirect
 	golang.org/x/sys v0.50.0 // indirect
 	golang.org/x/tools v0.52.0 // indirect
-	google.golang.org/genproto/googleapis/rpc v0.0.0-20260817212433-ac3dfec99bb1 // indirect
-	modernc.org/libc v1.79.0 // indirect
+	google.golang.org/genproto/googleapis/rpc v0.0.0-20260921155816-b14227669459 // indirect
+	modernc.org/libc v1.80.1 // indirect
 	modernc.org/mathutil v1.7.1 // indirect
 	modernc.org/memory v1.12.1 // indirect
 )
