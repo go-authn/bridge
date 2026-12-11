@@ -16,7 +16,7 @@ import (
 	"time"
 
 	"github.com/go-authn/servercert"
-	"github.com/spf13/cobra"
+	"github.com/go-hamadryad/hamadryad/cobra"
 )
 
 // Name is the command's name: what it is installed as, and what its help

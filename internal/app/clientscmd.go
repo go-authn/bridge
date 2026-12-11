@@ -10,7 +10,7 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"github.com/spf13/cobra"
+	"github.com/go-hamadryad/hamadryad/cobra"
 )
 
 // `authn-bridge clients list|disable|delete|requarantine|accept-rollback`

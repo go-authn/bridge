@@ -1,6 +1,6 @@
 module github.com/go-authn/bridge
 
-go 1.27.4
+go 1.27.5
 
 require (
 	github.com/chromedp/cdproto v0.159.0
@@ -13,11 +13,12 @@ require (
 	github.com/go-authn/oidc v0.8.0
 	github.com/go-authn/revocation v0.7.1
 	github.com/go-authn/saml v0.9.0
-	github.com/go-authn/secretsource v0.9.0
+	github.com/go-authn/secretsource v0.14.1
 	github.com/go-authn/servercert v0.7.1
 	github.com/go-authn/sshcert v0.1.10
 	github.com/go-authn/webauthn v0.5.0
 	github.com/go-authn/wireguard v0.2.0
+	github.com/go-hamadryad/hamadryad v0.16.2
 	github.com/go-jose/go-jose/v4 v4.1.8
 	github.com/go-net-health/endpoint v0.1.0
 	github.com/go-sql-driver/mysql v1.10.1
@@ -29,10 +30,9 @@ require (
 	github.com/openpubkey/openpubkey v0.30.0
 	github.com/pkg/sftp v1.13.12
 	github.com/prometheus/common v0.73.1
-	github.com/spf13/cobra v1.10.2
 	github.com/zclconf/go-cty v1.19.0
-	golang.org/x/crypto v0.59.0
-	golang.org/x/net v0.62.0
+	golang.org/x/crypto v0.60.0
+	golang.org/x/net v0.64.0
 	golang.org/x/oauth2 v0.37.0
 	golang.org/x/text v0.44.0
 	google.golang.org/grpc v1.85.0
@@ -56,19 +56,22 @@ require (
 	github.com/ebitengine/purego v0.11.2 // indirect
 	github.com/go-authn/harden v0.2.0 // indirect
 	github.com/go-authn/ldap v0.15.0 // indirect
+	github.com/go-authn/sdcreds v0.6.0 // indirect
 	github.com/go-freedesktop/secretservice v0.4.0 // indirect
 	github.com/go-json-experiment/json v0.0.0-20260213210345-44df1a37e875 // indirect
 	github.com/go-logr/logr v1.4.4 // indirect
 	github.com/go-logr/stdr v1.2.2 // indirect
 	github.com/go-macos/keychain v0.3.1 // indirect
 	github.com/go-macos/objc v0.11.2 // indirect
+	github.com/go-tpm2/common v0.3.0 // indirect
+	github.com/go-tpm2/devtpm v0.4.0 // indirect
+	github.com/go-tpm2/tpm2 v0.13.0 // indirect
 	github.com/goccy/go-json v0.11.2 // indirect
 	github.com/godbus/dbus/v5 v5.2.4 // indirect
 	github.com/google/go-cmp v0.7.0 // indirect
 	github.com/google/uuid v1.6.0 // indirect
 	github.com/gorilla/securecookie v1.1.2 // indirect
 	github.com/hiddeco/sshsig v0.2.0 // indirect
-	github.com/inconshreveable/mousetrap v1.1.0 // indirect
 	github.com/jackc/pgpassfile v1.0.0 // indirect
 	github.com/jackc/pgservicefile v0.0.0-20240606120523-5a60cdf6a761 // indirect
 	github.com/jackc/puddle/v2 v2.2.3 // indirect
@@ -92,7 +95,6 @@ require (
 	github.com/remyoudompheng/bigfft v0.0.0-20230129092748-24d4a6f8daec // indirect
 	github.com/russellhaering/goxmldsig v1.6.1 // indirect
 	github.com/segmentio/asm v1.2.1 // indirect
-	github.com/spf13/pflag v1.0.9 // indirect
 	github.com/stretchr/testify v1.12.1 // indirect
 	github.com/valyala/fastjson v1.6.10 // indirect
 	github.com/x448/float16 v0.8.4 // indirect

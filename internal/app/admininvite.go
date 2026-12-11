@@ -13,8 +13,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/go-hamadryad/hamadryad/cobra"
 	"github.com/hashicorp/hcl/v2/hclwrite"
-	"github.com/spf13/cobra"
 	"github.com/zclconf/go-cty/cty"
 )
 
