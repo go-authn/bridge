@@ -580,6 +580,8 @@ func TestParseCreateParamsRefusesWhatItCannotRead(t *testing.T) {
 		"a negative refresh": with(goodCreate(), "refresh_lifetime", "-1h"),
 		"a huge refresh":     with(goodCreate(), "refresh_lifetime", "9999h"),
 		"a text refresh":     with(goodCreate(), "refresh_lifetime", "soon"),
+		"no redirect URI":    with(goodCreate(), "redirect_uris", ""),
+		"blank redirects":    with(goodCreate(), "redirect_uris", " \n\t\n"),
 		"too many redirects": with(goodCreate(), "redirect_uris", strings.Repeat("https://app.example.org/cb\n", maxRedirectURIs+1)),
 	} {
 		if _, err := parseCreateParams(p); err == nil {
