@@ -1,6 +1,6 @@
 module github.com/go-authn/bridge
 
-go 1.27.4
+go 1.27.5
 
 require (
 	github.com/chromedp/cdproto v0.159.0
@@ -31,8 +31,8 @@ require (
 	github.com/pkg/sftp v1.13.12
 	github.com/prometheus/common v0.73.1
 	github.com/zclconf/go-cty v1.19.0
-	golang.org/x/crypto v0.59.0
-	golang.org/x/net v0.62.0
+	golang.org/x/crypto v0.60.0
+	golang.org/x/net v0.64.0
 	golang.org/x/oauth2 v0.37.0
 	golang.org/x/text v0.44.0
 	google.golang.org/grpc v1.85.0
