@@ -194,7 +194,11 @@ func (s *server) accountClients(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		}
-	} else if ok, err := s.clients.audit.intact(); err == nil {
+	} else if ok, err := s.clients.audit.intact(); err != nil {
+		s.logf("account: audit: client list: reading the audit log: %v", err)
+		// An unreadable log is not an intact one.
+		warnings = append([]string{"the audit chain could not be checked: the audit log could not be read"}, warnings...)
+	} else {
 		chainBroken = !ok
 	}
 	s.render(w, http.StatusOK, "clients", map[string]any{
