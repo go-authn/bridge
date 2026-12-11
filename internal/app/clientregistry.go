@@ -628,7 +628,7 @@ const pendingLifetime = 7 * 24 * time.Hour
 
 var (
 	errSelfApproval     = errors.New("a request cannot be approved or rejected by the administrator who made it, nor with the key it was made with")
-	errNeedsSecondAdmin = errors.New("outside the ceiling of the configuration file (redirect hosts, scopes, accounts) a client needs a second administrator to approve it, and this provider has only one: widen the ceiling or appoint a second administrator")
+	errNeedsSecondAdmin = errors.New("a client needs a second administrator to approve it, and no other current administrator exists: appoint a second administrator")
 	errNotPending       = errors.New("only a pending client can be approved or rejected")
 	errAlreadyPending   = errors.New("the client is already pending: its request keeps its requester and its clock")
 	errRequestExpired   = errors.New("the request waited longer than seven days and can no longer be approved: it ends at the next sweep")

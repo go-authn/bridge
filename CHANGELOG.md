@@ -43,7 +43,10 @@ v0.23.6 are described in their [GitHub releases](https://github.com/go-authn/bri
   `notify_to` recipient. Every stored-client create waits for a second
   administrator, inside the ceiling as well as outside it; there is no
   single-administrator opt-out (`single_admin_within_ceiling` is refused as an
-  unknown attribute).
+  unknown attribute). Enable restores an approval and never stands in for one:
+  a disabled client no second administrator approved (a pending row disabled
+  from the command line, a rejected or expired request) becomes pending again
+  instead of active.
 - Client registration, step 6d, review fixes (four-eyes, OWASP ASVS V4). The
   requester is recorded once, on the transition into pending, and a later write
   to a pending row cannot hand the request back to its author; approval checks

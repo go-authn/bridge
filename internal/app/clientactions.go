@@ -319,24 +319,20 @@ func runEnableClient(s *server, in *gatedAction) (any, *actionError) {
 		if c.Status != clientDisabled {
 			return errors.New("only a disabled client can be enabled")
 		}
-		// A client that was pending when it was disabled (offline, by the command)
-		// was never approved: enabling it would be an approval with no second pair
-		// of eyes.
-		if c.ApprovedBy == nil {
-			return errors.New("this client was never approved: it cannot be enabled")
-		}
-		// The ceiling may have been tightened since: a client that no longer fits
-		// becomes pending (design 6.6) and needs a second administrator; with one
-		// administrator it is refused.
+		// Enable restores an approval, it never stands in for one. A client no
+		// second administrator approved (a disabled pending row, a rejected or
+		// expired request) becomes pending, and so does one the ceiling no longer
+		// holds (design 6.6); with one administrator it is refused.
 		rs, err := checkRedirectURIs(c.RedirectURIs, s.clients.issuerHost)
 		if err != nil {
 			return err
 		}
-		if !s.clients.ceiling.withinCeiling(rs, c.Scopes, c.Accounts) {
+		within := s.clients.ceiling.withinCeiling(rs, c.Scopes, c.Accounts)
+		if !within || c.ApprovedBy == nil || *c.ApprovedBy == "" {
 			if !s.hasOtherAdmin(in.Admin) {
 				return errNeedsSecondAdmin
 			}
-			c.Status, c.ApprovedBy, c.WithinCeiling, c.Revived = clientPending, nil, false, true
+			c.Status, c.ApprovedBy, c.WithinCeiling, c.Revived = clientPending, nil, within, true
 			c.markRequested(in.Admin, in.Credential, now)
 			pending = true
 			return nil

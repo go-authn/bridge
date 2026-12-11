@@ -228,3 +228,71 @@ func TestNoActionWidensAStoredClientWithoutAThoughtOutRule(t *testing.T) {
 		t.Errorf("the actions are %v, want %v: an action that edits a client has to be gated by a second administrator, then listed here", got, want)
 	}
 }
+
+// statusOf is the stored status of a client row.
+func (e *gateEnv) statusOf(t *testing.T, id string) string {
+	t.Helper()
+	rc := e.reg.snap.Load().clients[id]
+	if rc == nil || rc.row == nil {
+		t.Fatalf("no row for %s", id)
+	}
+	return rc.row.Status
+}
+
+// Security review of 6e, finding 1: a pending client disabled from the command
+// line and enabled by its requester must not become active, inside the ceiling
+// as well: enable restores an approval, it never stands in for one.
+func TestEnablingANeverApprovedClientWaitsForASecondAdministrator(t *testing.T) {
+	e := newActionsEnv(t)
+	id := e.must("create", "", goodCreate())["id"].(string)
+	if err := e.reg.setStatus(id, "cli:root", clientDisabled); err != nil {
+		t.Fatal(err)
+	}
+	if res := e.must("enable", id, nil); res["status"] != clientPending {
+		t.Fatalf("the requester enabled a never-approved client: %v", res)
+	}
+	if st := e.statusOf(t, id); st != clientPending {
+		t.Errorf("stored status %s, want pending", st)
+	}
+	e.s.cfg.Local.adminSet = map[string]bool{"alice": true}
+	if err := e.reg.setStatus(id, "cli:root", clientDisabled); err != nil {
+		t.Fatal(err)
+	}
+	if st, body, _ := e.act("enable", id, nil); st == http.StatusOK || !strings.Contains(body, "second administrator") {
+		t.Errorf("with one administrator: %d %s", st, body)
+	}
+	if st := e.statusOf(t, id); st != clientDisabled {
+		t.Errorf("a refused enable changed the row to %s", st)
+	}
+}
+
+// Security review of 6e, finding 2: a request a second administrator rejected
+// is not undone by the requester enabling the client once the ceiling holds it.
+func TestARejectedRequestIsNotUndoneByAnEnable(t *testing.T) {
+	e := newActionsEnv(t)
+	id := e.makeActive(goodCreate())["id"].(string)
+	e.must("disable", id, nil)
+	was := e.reg.ceiling.Accounts
+	e.reg.ceiling.Accounts = []string{accountsFederated}
+	if res := e.must("enable", id, nil); res["status"] != clientPending {
+		t.Fatalf("%v", res)
+	}
+	if st, body := e.actBy(e.bob(), "reject", id); st != http.StatusOK {
+		t.Fatalf("%d %s", st, body)
+	}
+	e.reg.ceiling.Accounts = was
+	if res := e.must("enable", id, nil); res["status"] != clientPending {
+		t.Fatalf("a rejected client came back active on one administrator's enable: %v", res)
+	}
+	if st, body := e.actBy(e.bob(), "approve", id); st != http.StatusOK {
+		t.Fatalf("bob approves: %d %s", st, body)
+	}
+	if st := e.statusOf(t, id); st != clientActive {
+		t.Errorf("after bob's approval: %s", st)
+	}
+	// An approved client goes off and on with one administrator.
+	e.must("disable", id, nil)
+	if res := e.must("enable", id, nil); res["status"] != clientActive {
+		t.Errorf("an approved client inside the ceiling: %v", res)
+	}
+}
