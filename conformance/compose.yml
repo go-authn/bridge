@@ -24,7 +24,7 @@ services:
         aliases: [localhost.emobix.co.uk]
     depends_on: [server]
   idp:
-    image: alpine:3.24
+    image: alpine:3.25
     volumes: ["./work:/work:ro"]
     command: ["/work/testidp", "-listen", ":8443", "-base", "https://idp:8443",
       "-tls-cert", "/work/idp-tls.crt", "-tls-key", "/work/idp-tls.key",
@@ -32,7 +32,7 @@ services:
       "-fed-key", "/work/fed.key", "-fed-cert", "/work/fed.crt",
       "-sp-metadata", "https://bridge:8443/saml/metadata"]
   bridge:
-    image: alpine:3.24
+    image: alpine:3.25
     volumes: ["./work:/work:ro", "bridgedata:/data"]
     command: ["/work/authn-bridge", "-c", "/work/bridge.hcl"]
     # the SSF queue, its state and the admin socket: written, so not in
