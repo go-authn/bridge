@@ -120,6 +120,11 @@ func (s *server) rotate(w http.ResponseWriter, r *http.Request, client *clientBl
 		tokenError(w, http.StatusBadRequest, "invalid_grant", "the refresh token is not valid")
 		return
 	}
+	// A copy: the grant the store held is also read, unlocked, by a request
+	// that looked at it before this one took it, and this request narrows the
+	// scopes and sets the client below.
+	own := *g
+	g = &own
 	// Retired at once, not after the new one is issued: a second request with
 	// the same token, between the two, found it neither alive nor retired
 	// and was refused without the family being revoked -- reuse unseen.
@@ -175,7 +180,14 @@ func (s *server) rotate(w http.ResponseWriter, r *http.Request, client *clientBl
 	next := token()
 	g.lastUsed = s.now()
 	s.refresh.put(hashToken(next), g, g.until)
-	s.families.update(g.family, func(j *[]string) { *j = append(*j, jti) })
+	// A family ended since it was read above -- a logout, an operator -- is gone
+	// here: nothing of this rotation stays, and no token goes out for it.
+	if !s.families.update(g.family, func(j *[]string) { *j = append(*j, jti) }) {
+		s.refresh.take(hashToken(next))
+		s.issued.take(jti)
+		tokenError(w, http.StatusBadRequest, "invalid_grant", "the refresh token was revoked")
+		return
+	}
 	if err := s.stillThere(client); err != nil {
 		s.logf("token: %v", err)
 		s.refresh.take(hashToken(next))
