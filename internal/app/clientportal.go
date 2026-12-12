@@ -175,10 +175,78 @@ func (s *server) accountClients(w http.ResponseWriter, r *http.Request) {
 		}
 		warnings = append(warnings, portalText(w, portalTextMax))
 	}
+	// With two administrators or more, the changes the other ones made since this
+	// one last looked are said first (design 6.5); the count is then reset.
+	banner, chainBroken := 0, false
+	if sess, _, found := s.sessionOf(r); found && len(s.cfg.Local.adminSet) >= 2 {
+		n, last, broke, err := s.clients.audit.unseen(sess)
+		if err != nil {
+			s.logf("account: audit: client list: reading the audit log for %s: %v", sess, err)
+			// Nothing is not "no changes": say that the count is unknown.
+			warnings = append([]string{"changes by other administrators could not be checked: the audit log could not be read"}, warnings...)
+		} else {
+			banner, chainBroken = n, broke
+			// A chain with anything wrong does not move the mark: its numbers are
+			// not to be trusted with it.
+			if last > 0 && !broke {
+				if err := s.clients.audit.markSeen(sess, last); err != nil {
+					s.logf("account: audit: client list: remembering what %s saw: %v", sess, err)
+				}
+			}
+		}
+	} else if ok, err := s.clients.audit.intact(); err != nil {
+		s.logf("account: audit: client list: reading the audit log: %v", err)
+		// An unreadable log is not an intact one.
+		warnings = append([]string{"the audit chain could not be checked: the audit log could not be read"}, warnings...)
+	} else {
+		chainBroken = !ok
+	}
 	s.render(w, http.StatusOK, "clients", map[string]any{
 		"CSRF": csrf, "Configured": configured, "Stored": stored, "Quarantined": quarantined, "Warnings": warnings,
-		"Degraded": portalText(s.clients.degraded(), portalTextMax),
+		"Degraded": portalText(s.clients.degraded(), portalTextMax), "Banner": banner, "ChainBroken": chainBroken,
 	})
+}
+
+// sessionOf is the login of the administrator whose session carries r.
+func (s *server) sessionOf(r *http.Request) (string, *accountSession, bool) {
+	_, sess, found := s.session(r)
+	who := ""
+	if sess != nil {
+		who = sess.who.username
+	}
+	return who, sess, found
+}
+
+// auditView is one line of a client's history on its page.
+type auditView struct {
+	When, Admin, Action, Broken string
+}
+
+// clientHistory is the newest rows of the audit chain that concern client id, and
+// whether the chain is broken anywhere (a break is shown as such, not hidden).
+func (s *server) clientHistory(id string) (rows []auditView, broken bool) {
+	es, err := s.clients.audit.entries()
+	if err != nil {
+		return []auditView{{Broken: portalText(err.Error(), portalTextMax)}}, true
+	}
+	for i := len(es) - 1; i >= 0; i-- {
+		e := es[i]
+		if e.Broken != "" {
+			broken = true
+		}
+		if e.Client != id && e.Broken == "" {
+			continue
+		}
+		if len(rows) < maxAuditShown {
+			when := ""
+			if e.At != 0 {
+				when = time.Unix(e.At, 0).UTC().Format("2006-01-02 15:04 MST")
+			}
+			rows = append(rows, auditView{When: when,
+				Admin: portalText(e.Admin, 64), Action: portalText(e.Action, 64), Broken: portalText(e.Broken, portalTextMax)})
+		}
+	}
+	return rows, broken
 }
 
 // accountClientDetail is /account/clients/{id}.
@@ -205,5 +273,6 @@ func (s *server) accountClientDetail(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	s.render(w, http.StatusOK, "clientdetail", map[string]any{"CSRF": csrf, "C": pc})
+	hist, broken := s.clientHistory(id)
+	s.render(w, http.StatusOK, "clientdetail", map[string]any{"CSRF": csrf, "C": pc, "History": hist, "ChainBroken": broken})
 }

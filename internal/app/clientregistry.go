@@ -82,6 +82,7 @@ type clientRegistry struct {
 	snap atomic.Pointer[regSnap]
 
 	km, sk     []byte
+	audit      *clientAudit
 	filePath   string
 	ceiling    *clientRegistrationBlock
 	issuerHost string
@@ -104,11 +105,20 @@ func openRegistry(cfg *config, p *persister, now func() time.Time, logf func(str
 	if err != nil {
 		return nil, err
 	}
+	ak, err := deriveKey(cfg.salt, clientAuditLabel)
+	if err != nil {
+		return nil, err
+	}
 	host := ""
 	if u, err := url.Parse(cfg.Issuer); err == nil {
 		host = u.Hostname()
 	}
 	r := &clientRegistry{km: km, sk: sk, filePath: cfg.registryFilePath(), ceiling: cfg.ClientRegistration, issuerHost: host, p: p, now: now, logf: logf}
+	r.audit = &clientAudit{key: ak, p: p, now: now, gen: func() uint64 { return r.snap.Load().gen }, lease: func() *lease {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		return r.lease
+	}}
 	sn, err := r.read()
 	if err != nil {
 		return nil, fmt.Errorf("client registry: %w", err)
@@ -528,7 +538,13 @@ func (r *clientRegistry) changeIf(id, by string, want *[sha256.Size]byte, fn fun
 
 // setStatus is disable and enable (pending clients are approved by the portal).
 func (r *clientRegistry) setStatus(id, by, status string) error {
-	return r.change(id, by, func(c *storedClient, _ time.Time) error {
+	return r.setStatusIf(id, by, status, nil)
+}
+
+// setStatusIf is setStatus on the row the administrator confirmed (want, as
+// changeIf takes it): a row that changed since is refused with errClientChanged.
+func (r *clientRegistry) setStatusIf(id, by, status string, want *[sha256.Size]byte) error {
+	return r.changeIf(id, by, want, func(c *storedClient, _ time.Time) error {
 		c.Status = status
 		return nil
 	})
@@ -546,7 +562,12 @@ func (r *clientRegistry) requarantine(id, by string) error {
 // remove turns a client into a tombstone, which holds no secret, key or URI: an
 // audit record of who deleted what, and when. Its name is free again.
 func (r *clientRegistry) remove(id, by string) error {
-	return r.change(id, by, func(c *storedClient, now time.Time) error {
+	return r.removeIf(id, by, nil)
+}
+
+// removeIf is remove on the row the administrator confirmed (see setStatusIf).
+func (r *clientRegistry) removeIf(id, by string, want *[sha256.Size]byte) error {
+	return r.changeIf(id, by, want, func(c *storedClient, now time.Time) error {
 		c.Status, c.ApprovedBy = clientDeleted, nil
 		c.SecretAlg, c.SecretHash, c.SecretHashPrev, c.SecretPrevUntil = "", "", "", 0
 		c.JWKS, c.RedirectURIs = nil, nil
