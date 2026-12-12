@@ -754,7 +754,10 @@ chain restarts only when an operator runs `authn-bridge clients audit-start`,
 once, which refuses while any record or head exists (a registry that changed
 before the audit existed needs it once as well). The mark of what an
 administrator was shown is signed; one that does not verify counts as nothing
-seen. A
+seen; `audit-start` clears the marks of the old chain. Not covered: after
+the audit rows are removed together with the registry's own record,
+`accept-rollback` leaves a new chain with one record, and the rollback alarm is
+what shows. A
 chain with anything wrong is never extended or written over: client changes are
 refused (503, nothing changed) until an operator repairs the state table. An
 audit record that cannot be stored after a change ran is a 500 that says the

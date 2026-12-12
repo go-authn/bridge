@@ -36,9 +36,11 @@ that made it.
     authn-bridge clients delete          --config /etc/authn-bridge <client-id>
     authn-bridge clients requarantine    --config /etc/authn-bridge <client-id>
     authn-bridge clients accept-rollback --config /etc/authn-bridge
+    authn-bridge clients audit-start     --config /etc/authn-bridge
 
-requarantine sets a client back to pending: an administrator must approve it
-again. accept-rollback acknowledges that the registry file was older than the
+audit-start writes the first record of the audit chain of a registry that has
+none (it refuses when a record or an anchor exists). requarantine sets a client
+back to pending: an administrator must approve it again. accept-rollback acknowledges that the registry file was older than the
 database (a restored backup) and sets every active or disabled client to
 pending.`,
 		Args: cobra.NoArgs,

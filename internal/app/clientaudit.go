@@ -293,6 +293,14 @@ func (a *clientAudit) startChain(row *auditRow) error {
 	if len(rows) > 0 || len(heads) > 0 {
 		return errors.New("the audit chain already exists (or its remains do): it is not started again")
 	}
+	// The marks of what administrators were shown belong to the old chain.
+	marks, _, err := a.p.load(clientAuditSeenKind, a.now())
+	if err != nil {
+		return err
+	}
+	for k := range marks {
+		a.p.del(clientAuditSeenKind, k)
+	}
 	a.high = 0
 	return a.appendLocked(row, true)
 }
@@ -306,6 +314,11 @@ func (a *clientAudit) appendLocked(row *auditRow, genesis bool) error {
 		return errors.New("the audit chain already exists: it is not started again")
 	}
 	n := len(have)
+	if !genesis && n == 0 && a.gen != nil && a.gen() > 1 {
+		// The chain was removed between the gate's check and this write: it is
+		// not started here by accident, only by an operator (audit-start).
+		return errors.New("the registry has changed but the audit chain is empty: it is started only by `authn-bridge clients audit-start`")
+	}
 	row.V, row.Seq, row.At, row.Prev = clientAuditV, 1, a.now().Unix(), ""
 	first := uint64(1)
 	if n > 0 {

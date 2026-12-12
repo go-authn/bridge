@@ -137,3 +137,44 @@ func TestAForgedSeenMarkHidesNothing(t *testing.T) {
 		t.Fatalf("a genuine mark did not count: %d", got)
 	}
 }
+
+// The marks of the old chain do not hide the changes of the new one.
+func TestAuditStartClearsTheSeenMarks(t *testing.T) {
+	e := newGateEnv(t)
+	e.onlyAliceAndBob()
+	e.mutations("a", "b", "c")
+	_, last, _, _ := e.reg.audit.unseen("bob")
+	if err := e.reg.audit.markSeen("bob", last); err != nil {
+		t.Fatal(err)
+	}
+	e.wipeChain()
+	_, _, gen := e.reg.describe("")
+	if err := e.reg.audit.startChain(&auditRow{Admin: "ops", Action: "audit-start", Credential: "cli", Addr: "cli", Generation: gen}); err != nil {
+		t.Fatal(err)
+	}
+	e.genBase = 0
+	e.mutations("d", "e")
+	if n, _, _, err := e.reg.audit.unseen("bob"); err != nil || n != 3 { // the start record and the two changes
+		t.Fatalf("unseen = %d, %v; want 3", n, err)
+	}
+}
+
+// A chain removed between the gate's check and the write is not started by that write.
+func TestAnAppendDoesNotStartAChainOverAChangedRegistry(t *testing.T) {
+	e := newGateEnv(t)
+	e.onlyAliceAndBob()
+	e.mutations("a")
+	e.wipeChain()
+	e.genBase = 0
+	if _, _, g := e.reg.describe(""); g < 2 {
+		if err := e.reg.setStatus(e.client, "ops", clientDisabled); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := e.reg.audit.append(&auditRow{Admin: "alice", Action: "probe", Credential: "x", Addr: "x"}); err == nil {
+		t.Fatal("an append started a chain over a changed registry")
+	}
+	if e.auditRowCount() != 0 {
+		t.Fatal("a row was written")
+	}
+}
