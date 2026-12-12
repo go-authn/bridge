@@ -409,6 +409,16 @@ func TestTheClientsCommand(t *testing.T) {
 		t.Fatalf("disable under a held lease: %v, want errLeaseHeld", err)
 	}
 	r.lease.release()
+	// The fixture's client was made before any audit: the chain starts by hand.
+	if _, _, err := run("disable", c.ID); err == nil || !strings.Contains(err.Error(), "audit-start") {
+		t.Fatalf("disable over a registry that has no chain: %v", err)
+	}
+	if _, msg, err := run("audit-start"); err != nil || !strings.Contains(msg, "audit-start: by cli:") {
+		t.Fatalf("audit-start: %q %v", msg, err)
+	}
+	if _, _, err := run("audit-start"); err == nil {
+		t.Fatal("audit-start twice")
+	}
 	if out, _, err := run("list"); err != nil || !strings.Contains(out, c.ID) || !strings.Contains(out, "active") {
 		t.Fatalf("list: %q %v", out, err)
 	}

@@ -202,18 +202,25 @@ var marshalRow = json.Marshal
 
 // signRow marshals v, which must have a "mac" field, with its MAC set.
 func signRow(km []byte, kind, key string, v any, setMAC func(string)) ([]byte, error) {
+	raw, _, err := signRowMAC(km, kind, key, v, setMAC)
+	return raw, err
+}
+
+// signRowMAC is signRow that also returns the MAC it wrote, so that a caller
+// never has to read it back out of the bytes.
+func signRowMAC(km []byte, kind, key string, v any, setMAC func(string)) ([]byte, string, error) {
 	setMAC("")
 	raw, err := marshalRow(v)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	empty := macMemberPrefix + `"}`
 	if !bytes.HasSuffix(raw, []byte(empty)) {
-		return nil, errors.New(`a row's "mac" field is its last`)
+		return nil, "", errors.New(`a row's "mac" field is its last`)
 	}
 	covered := raw[:len(raw)-len(empty)]
 	mac := base64.RawURLEncoding.EncodeToString(rowMAC(km, kind, key, covered))
-	return append(append([]byte{}, covered...), macMemberPrefix+mac+`"}`...), nil
+	return append(append([]byte{}, covered...), macMemberPrefix+mac+`"}`...), mac, nil
 }
 
 // signClientRow is what is stored for c under key c.ID.

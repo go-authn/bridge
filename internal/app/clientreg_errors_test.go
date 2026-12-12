@@ -512,7 +512,7 @@ func TestAMarshalThatFailsWritesNothing(t *testing.T) {
 func TestAKeyThatCannotBeDerivedRefusesTheRegistry(t *testing.T) {
 	r := newRegFixture(t)
 	swapSeams(t)
-	for _, label := range []string{clientRowLabel, clientSecretLabel} {
+	for _, label := range []string{clientRowLabel, clientSecretLabel, clientAuditLabel} {
 		deriveKey = func(salt []byte, l string) ([]byte, error) {
 			if l == label {
 				return nil, errors.New("cannot derive")

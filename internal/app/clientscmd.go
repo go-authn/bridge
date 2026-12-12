@@ -36,9 +36,11 @@ that made it.
     authn-bridge clients delete          --config /etc/authn-bridge <client-id>
     authn-bridge clients requarantine    --config /etc/authn-bridge <client-id>
     authn-bridge clients accept-rollback --config /etc/authn-bridge
+    authn-bridge clients audit-start     --config /etc/authn-bridge
 
-requarantine sets a client back to pending: an administrator must approve it
-again. accept-rollback acknowledges that the registry file was older than the
+audit-start writes the first record of the audit chain of a registry that has
+none (it refuses when a record or an anchor exists). requarantine sets a client
+back to pending: an administrator must approve it again. accept-rollback acknowledges that the registry file was older than the
 database (a restored backup) and sets every active or disabled client to
 pending.`,
 		Args: cobra.NoArgs,
@@ -109,11 +111,16 @@ pending.`,
 			Args:  cobra.ExactArgs(1),
 			RunE: func(cmd *cobra.Command, args []string) error {
 				return with(cmd, true, func(r *clientRegistry, by string) error {
-					if err := do(r, args[0], by); err != nil {
+					// As at the gate: never a change over a chain that cannot take
+					// its record, and the record once the change is made.
+					if err := r.audit.writable(); err != nil {
 						return err
 					}
-					fmt.Fprintf(cmd.ErrOrStderr(), "%s: %s, by %s\n", use, shown(args[0]), by)
-					return nil
+					name, scopes := r.describeBefore(args[0])
+					_, _, before := r.describe(args[0])
+					return recordCLI(r, before, do(r, args[0], by), by, use, args[0], name, scopes, func() {
+						fmt.Fprintf(cmd.ErrOrStderr(), "%s: %s, by %s\n", use, shown(args[0]), by)
+					})
 				})
 			},
 		})
@@ -133,13 +140,54 @@ pending.`,
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return with(cmd, true, func(r *clientRegistry, by string) error {
-				if err := r.acceptRollback(by); err != nil {
+				// No check of the chain first: this is the way out of a rollback.
+				_, _, before := r.describe("")
+				return recordCLI(r, before, r.acceptRollback(by), by, "accept-rollback", "", "", "", func() {
+					fmt.Fprintf(cmd.ErrOrStderr(), "accept-rollback: by %s\n", by)
+				})
+			})
+		},
+	})
+	root.AddCommand(&cobra.Command{
+		Use:   "audit-start",
+		Short: "start the audit chain of a registry that has none (once)",
+		Long: `Writes the signed first record of the audit chain, at the registry's current
+generation. A registry that changed before the audit existed has no chain, and
+a registry whose chain was removed looks the same: the provider refuses client
+changes over either until an operator has looked and run this once. It refuses
+when a record or an anchor exists.`,
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return with(cmd, true, func(r *clientRegistry, by string) error {
+				_, _, gen := r.describe("")
+				if err := r.audit.startChain(&auditRow{Admin: by, Action: "audit-start", Credential: "cli", Addr: "cli", Generation: gen}); err != nil {
 					return err
 				}
-				fmt.Fprintf(cmd.ErrOrStderr(), "accept-rollback: by %s\n", by)
+				fmt.Fprintf(cmd.ErrOrStderr(), "audit-start: by %s\n", by)
 				return nil
 			})
 		},
 	})
 	return root
+}
+
+// recordCLI leaves the audit row of an offline change. When the change failed
+// after the registry moved to a new generation (its file could not be written:
+// the change is stored and takes effect), the row is written all the same, so
+// the chain is not left one generation behind, and both errors are returned.
+func recordCLI(r *clientRegistry, before uint64, doErr error, by, action, id, name, scopes string, done func()) error {
+	if _, _, after := r.describe(id); doErr != nil && after == before {
+		return doErr
+	}
+	if err := r.auditCLI(by, action, id, name, scopes); err != nil {
+		if doErr != nil {
+			return errors.Join(doErr, fmt.Errorf("its audit record could not be stored: %w", err))
+		}
+		return fmt.Errorf("the change was made, but its audit record could not be stored: %w", err)
+	}
+	if doErr != nil {
+		return doErr
+	}
+	done()
+	return nil
 }

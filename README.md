@@ -722,6 +722,60 @@ exactly one generation ahead of the file is a crash between the two writes and
 is repaired; further ahead is a rollback. No secret is ever stored in a row,
 only a hash.
 
+Every change an administrator makes to a stored client is audited. One record
+per change (administrator, action, client, name, scopes, credential, AAGUID,
+address, registry generation, digest of what was confirmed) is stored in the
+state table, signed with its own HKDF-derived HMAC key and chained to the
+previous record, so a deleted or changed record shows on the client's page
+("the audit log's chain is broken"); the newest 5000 are kept and 50 shown. A
+signed head record (first and last sequence number, MAC of the newest record),
+written in the same transaction as each record, anchors the chain: records
+deleted at either end, or all of them, are shown too. Two checks cover an
+earlier signed head put back with the newest records removed (a replay).
+First, each record carries the registry generation its change produced, so a
+chain that ends below the registry's current generation is reported ("the
+registry has changed since the newest record of the audit chain"), also after a
+restart; the same check shows a change made without a record. Second, the
+process remembers the newest head it verified or wrote and reports an older one.
+Not covered: that second check is lost at a restart (an earlier head put back
+with the newest records removed reads as sound afterwards, and no
+administrator action reads the chain's age yet), and the first does not see
+a replay that hides only records of actions that left the registry unchanged.
+Whoever can rewrite both the registry file and the audit rows and head remains
+the documented residual. A change whose record could not be stored leaves the
+chain behind the registry, and further changes are then refused like for any
+damaged chain. The offline `clients disable`, `delete`, `requarantine` and
+`accept-rollback` commands write a record too (administrator `cli:<user>`,
+credential and address `cli`); they refuse a damaged chain, except
+`accept-rollback`, the way out of a rollback. The clients list shows the
+broken-chain alert as the client's page does. Deleting the records AND
+the head of a registry that has changed is a fault too, not a fresh start: the
+chain restarts only when an operator runs `authn-bridge clients audit-start`,
+once, which refuses while any record or head exists (a registry that changed
+before the audit existed needs it once as well). The mark of what an
+administrator was shown is signed; one that does not verify counts as nothing
+seen; `audit-start` clears the marks of the old chain. Not covered: after
+the audit rows are removed together with the registry's own record,
+`accept-rollback` leaves a new chain with one record, and the rollback alarm is
+what shows. A
+chain with anything wrong is never extended or written over: client changes are
+refused (503, nothing changed) until an operator repairs the state table. An
+audit record that cannot be stored after a change ran is a 500 that says the
+change was made. It is also logged (`account: audit: client: ...`). Each other
+administrator is mailed one notice of their own (no secret, no link to follow),
+waiting at most 10 seconds to learn whether it went out; one that could not be
+sent is reported to the acting administrator in the response's `warnings` and
+counted in
+`bridge_client_notify_failures_total` and `bridge_client_audit_failures_total`;
+`bridge_client_notify_last_failure_timestamp_seconds` gives the time of the
+last failed notice. `/readyz` is not changed by them: the endpoint library can
+only fail readiness, which would take the provider out of rotation for a mail
+that did not leave. With two or more administrators the clients list shows how
+many changes by others were made since the viewer's last visit. An
+administrator makes at most 20 changes an hour (429 above it, checked at begin
+and again at finish). `max_clients` counts active, disabled and pending
+clients; a removed client's tombstone holds no place.
+
 ### How a model is proved
 
 For an administrator (and only for one) the registration asks the browser for

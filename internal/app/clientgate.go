@@ -5,6 +5,7 @@ package app
 import (
 	"crypto/sha256"
 	"crypto/subtle"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -149,6 +150,20 @@ type gatedAction struct {
 	// Credential and AAGUID are the key that asserted, and Addr the address it
 	// came from; they are set at finish, for the audit.
 	Credential, AAGUID, Addr string
+	// Digest is the hex digest of what the administrator confirmed.
+	Digest string
+	// preName and preScopes are the client as it was before the action ran, for
+	// the audit row (set at finish).
+	preName, preScopes string
+}
+
+// rateLimitMessage is what a refusal for the change limit says: "too many" when
+// the limit is reached, and something else when it could not be checked.
+func rateLimitMessage(err error) string {
+	if err != nil {
+		return "the change limit could not be checked, so nothing was changed; try again later"
+	}
+	return "too many client changes this hour; try again later"
 }
 
 // pendingAction is a gatedAction waiting for its assertion.
@@ -315,6 +330,16 @@ func (s *server) clientActionBegin(w http.ResponseWriter, r *http.Request) {
 	addr := s.clientAddr(r)
 	if why := s.adminRefusal(sess); why != "" {
 		s.refusedAdmin(w, sess, addr, "action", why)
+		return
+	}
+	if over, err := s.clients.audit.over(sess.who.username); err != nil || over {
+		why, status := "too many client changes in the last hour", http.StatusTooManyRequests
+		if err != nil {
+			why, status = "the rate limit could not be read: "+err.Error(), http.StatusServiceUnavailable
+		}
+		s.logf("account: audit: client action %q refused for %s from %s: %s", req.Action, sess.who.username, addr, why)
+		s.counters.inc("bridge_logins_total", "client_action_refused")
+		http.Error(w, rateLimitMessage(err), status)
 		return
 	}
 	spec, aerr := s.checkClientAction(&req)
@@ -503,10 +528,38 @@ func (s *server) clientActionFinish(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	// A change is never made over an audit chain that cannot take its record:
+	// asked before the action runs, and before the limit is spent.
+	if err := s.clients.audit.writable(); err != nil {
+		s.logf("account: audit: client action %s refused for %s from %s: %v", in.Action, in.Admin, addr, err)
+		s.counters.inc("bridge_client_audit_failures_total", "")
+		s.counters.inc("bridge_logins_total", "client_action_refused")
+		http.Error(w, "the audit log cannot be extended; nothing was changed", http.StatusServiceUnavailable)
+		return
+	}
+	// Until its record is written the registry is ahead of the chain, which is not
+	// a fault: the chain is not compared with the registry meanwhile (busy).
+	s.clients.audit.busy.Add(1)
+	defer s.clients.audit.busy.Add(-1)
+	// The mutation is counted when it is authorised, whatever Run answers: the
+	// limit bounds what one administrator's key can attempt in an hour.
+	in.Digest = hex.EncodeToString(cer.act.digest)
+	if ok, err := s.clients.audit.take(admin); err != nil || !ok {
+		why := "too many client changes in the last hour"
+		status := http.StatusTooManyRequests
+		if err != nil {
+			why, status = "the rate limit could not be read: "+err.Error(), http.StatusServiceUnavailable
+		}
+		s.logf("account: audit: client action %s refused for %s from %s: %s", in.Action, in.Admin, addr, why)
+		s.counters.inc("bridge_logins_total", "client_action_refused")
+		http.Error(w, rateLimitMessage(err), status)
+		return
+	}
 	s.localLimit.succeeded("")
 	// Two lines, so that a crash or a refusal in Run leaves the truth: this one
 	// says the assertion held, the outcome follows Run.
 	s.logf("account: audit: client action authorised: %s %s %s with credential %s aaguid %s from %s", in.Admin, in.Action, shown(in.Client), in.Credential, in.AAGUID, addr)
+	in.preName, in.preScopes = s.clients.describeBefore(in.Client)
 	out, aerr := spec.Run(s, &in)
 	if aerr != nil {
 		s.logf("account: audit: client action failed: %s %s %s with credential %s from %s: %d %s", in.Admin, in.Action, shown(in.Client), in.Credential, addr, aerr.status, aerr.msg)
@@ -514,7 +567,18 @@ func (s *server) clientActionFinish(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, aerr.msg, aerr.status)
 		return
 	}
-	s.logf("account: audit: client: %s %s %s with credential %s aaguid %s from %s", in.Admin, in.Action, shown(in.Client), in.Credential, in.AAGUID, addr)
+	warnings, auditErr := s.recordClientChange(&in)
+	if auditErr != nil {
+		// The change stands (Run made it) and has no record: say so as an
+		// error, not as a warning on a success.
+		s.counters.inc("bridge_logins_total", "client_action_unrecorded")
+		http.Error(w, "the change was made, but its audit record could not be stored; tell the other administrators", http.StatusInternalServerError)
+		return
+	}
 	s.counters.inc("bridge_logins_total", "client_action")
-	writeJSONNoStore(w, http.StatusOK, map[string]any{"ok": true, "result": out})
+	resp := map[string]any{"ok": true, "result": out}
+	if len(warnings) > 0 {
+		resp["warnings"] = warnings
+	}
+	writeJSONNoStore(w, http.StatusOK, resp)
 }
