@@ -405,7 +405,10 @@ func (r *clientRegistry) commitLocked(puts map[string]*storedClient) error {
 	werr := r.writeFileLocked(gen, valid)
 	next, rerr := r.read()
 	if rerr != nil {
-		return errors.Join(werr, rerr)
+		// Stored, but not served until the next start; the causes may name a path
+		// or database text, so they go to the log only.
+		r.logf("client registry: the change is stored, but the registry could not be read back: %v", errors.Join(werr, rerr))
+		return errRegistryReadBack
 	}
 	r.snap.Store(next)
 	if werr != nil {
@@ -416,6 +419,10 @@ func (r *clientRegistry) commitLocked(puts map[string]*storedClient) error {
 	}
 	return nil
 }
+
+// errRegistryReadBack: the change is stored but could not be read back, so it is
+// not served yet. A failure, but one that has happened (see gatedAction.stored).
+var errRegistryReadBack = errors.New("the change is stored, but the registry could not be read back; restart the process")
 
 // errRegistryFileNotWritten is what commitLocked returns when the change IS
 // stored and served and only the registry file beside the salt file could not be

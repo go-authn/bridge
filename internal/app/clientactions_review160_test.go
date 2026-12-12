@@ -140,7 +140,7 @@ func TestAChangeStoredButNotWrittenToTheFileIsDoneWithAWarning(t *testing.T) {
 func TestAnActionThatStoresAndThenFailsStillLeavesItsRecord(t *testing.T) {
 	e := newActionsEnv(t)
 	e.s.clientActs["storefail"] = &clientActionSpec{Client: true, Run: func(s *server, in *gatedAction) (any, *actionError) {
-		if err := s.clients.change(in.Client, in.Admin, func(c *storedClient, _ time.Time) error { c.Name = "Renamed"; return nil }); err != nil {
+		if err := in.storedAnyway(s.clients.change(in.Client, in.Admin, func(c *storedClient, _ time.Time) error { c.Name = "Renamed"; return nil })); err != nil {
 			return nil, registryFailure(err)
 		}
 		return nil, &actionError{http.StatusUnprocessableEntity, "failed after storing"}
@@ -326,6 +326,39 @@ func TestADeleteTheRegistryRefusesChangesAndRevokesNothing(t *testing.T) {
 	}
 	if after := e.state(); after != before {
 		t.Errorf("%+v -> %+v", before, after)
+	}
+	if got := rev160Status(e, e.client); got != clientActive {
+		t.Errorf("status %s", got)
+	}
+}
+
+// A refused action leaves no record and sends no notice, even when another
+// administrator's change commits while it runs.
+func TestARefusedActionIsNotRecordedWhenAnotherChangeCommitsMeanwhile(t *testing.T) {
+	e := newActionsEnv(t)
+	e.s.clientActs["disable"] = &clientActionSpec{Client: true, Run: func(s *server, in *gatedAction) (any, *actionError) {
+		if err := s.clients.change(in.Client, "other-admin", func(c *storedClient, _ time.Time) error { c.Name = "Renamed meanwhile"; return nil }); err != nil {
+			t.Fatal(err)
+		}
+		return runDisableClient(s, in)
+	}}
+	before := e.state()
+	st, body, _ := e.act("disable", e.client, nil)
+	if st != http.StatusConflict {
+		t.Fatalf("%d %s", st, body)
+	}
+	after := e.state()
+	rows, err := e.reg.audit.entries()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range rows {
+		if r.Action != "" {
+			t.Errorf("a refused action was recorded: %+v", r.auditRow)
+		}
+	}
+	if after.mails != before.mails {
+		t.Errorf("mails %d -> %d: a refused action was announced", before.mails, after.mails)
 	}
 	if got := rev160Status(e, e.client); got != clientActive {
 		t.Errorf("status %s", got)

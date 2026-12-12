@@ -130,6 +130,9 @@ func parseCreateParams(p map[string]string) (newClientIn, error) {
 // action must go on to its epilogue (revocation, the secret in the answer, the
 // audit row and the notices). Any other error comes back unchanged.
 func (in *gatedAction) storedAnyway(err error) error {
+	if err == nil || errors.Is(err, errRegistryFileNotWritten) || errors.Is(err, errRegistryReadBack) {
+		in.stored = true
+	}
 	if errors.Is(err, errRegistryFileNotWritten) {
 		in.warnings = append(in.warnings, "the change was made, but the registry file could not be written; it is rewritten at the next start")
 		return nil

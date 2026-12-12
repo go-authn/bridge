@@ -158,6 +158,9 @@ type gatedAction struct {
 	// warnings are what an action says to the administrator about a change it
 	// made: the answer carries them beside the result.
 	warnings []string
+	// stored is set by the action, through storedAnyway, when the registry
+	// stored its change (even if the action then failed).
+	stored bool
 }
 
 // rateLimitMessage is what a refusal for the change limit says: "too many" when
@@ -563,12 +566,11 @@ func (s *server) clientActionFinish(w http.ResponseWriter, r *http.Request) {
 	// says the assertion held, the outcome follows Run.
 	s.logf("account: audit: client action authorised: %s %s %s with credential %s aaguid %s from %s", in.Admin, in.Action, shown(in.Client), in.Credential, in.AAGUID, addr)
 	in.preName, in.preScopes = s.clients.describeBefore(in.Client)
-	genBefore := s.clients.generation()
 	out, aerr := spec.Run(s, &in)
 	if aerr != nil {
 		s.logf("account: audit: client action failed: %s %s %s with credential %s from %s: %d %s", in.Admin, in.Action, shown(in.Client), in.Credential, addr, aerr.status, aerr.msg)
 		s.counters.inc("bridge_logins_total", "client_action_failed")
-		if s.clients.generation() != genBefore {
+		if in.stored {
 			// The action stored a change and then failed: the registry is ahead of
 			// the chain, and every later change would be refused. The change gets
 			// its record all the same.
