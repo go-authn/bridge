@@ -30,8 +30,10 @@ type gateEnv struct {
 	*adminEnv
 	reg    *clientRegistry
 	client string // a stored client's ID
-	mu     sync.Mutex
-	ran    []gatedAction
+	// genBase is the registry's generation when the audit's life begins.
+	genBase uint64
+	mu      sync.Mutex
+	ran     []gatedAction
 }
 
 func newGateEnv(t *testing.T) *gateEnv {
@@ -61,6 +63,10 @@ func newGateEnv(t *testing.T) *gateEnv {
 		t.Fatal(err)
 	}
 	e.client = c.ID
+	// The fixture's own client is made before the audit's life: the audit counts
+	// the generations from here, as a registry that starts with its chain does.
+	_, _, e.genBase = reg.describe("")
+	reg.audit.gen = func() uint64 { return reg.snap.Load().gen - e.genBase }
 	e.s.clientActs = map[string]*clientActionSpec{
 		"probe": {Client: true, Params: map[string]int{"note": 16, "why": 8}, Run: func(s *server, in *gatedAction) (any, *actionError) {
 			e.mu.Lock()

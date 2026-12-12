@@ -14,6 +14,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/go-authn/saml"
@@ -120,6 +121,9 @@ type server struct {
 	notifySlots  chan struct{}
 	notifyWG     sync.WaitGroup
 	notifyClient *http.Client
+	// notifyFailedAt is when a notice of a client change last failed (Unix
+	// seconds, 0 never): /metrics exports it.
+	notifyFailedAt atomic.Int64
 	// noticeMu guards notices, the e-mail digests waiting per account
 	// (mailnotice.go); mailTLS replaces the system roots (tests).
 	noticeMu sync.Mutex

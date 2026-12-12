@@ -57,11 +57,13 @@ func (c *counters) get(metric string) map[string]uint64 {
 // counterHelp is every counter this provider keeps: its help text and the
 // name of its one label ("" for none).
 var counterHelp = map[string][2]string{
-	"bridge_logins_total":              {"Federated logins that reached the ACS, by outcome.", "result"},
-	"bridge_tokens_issued_total":       {"Token responses, by grant type.", "grant"},
-	"bridge_ssh_certificates_total":    {"SSH certificates signed.", ""},
-	"bridge_x509_certificates_total":   {"X.509 client certificates issued, for NFS.", ""},
-	"bridge_state_rows_rejected_total": {"State rows the database refuses for good, given up (not persisted), by kind of operation.", "kind"},
+	"bridge_logins_total":                 {"Federated logins that reached the ACS, by outcome.", "result"},
+	"bridge_tokens_issued_total":          {"Token responses, by grant type.", "grant"},
+	"bridge_ssh_certificates_total":       {"SSH certificates signed.", ""},
+	"bridge_x509_certificates_total":      {"X.509 client certificates issued, for NFS.", ""},
+	"bridge_client_notify_failures_total": {"Client changes whose notice to the other administrators did not go out.", ""},
+	"bridge_client_audit_failures_total":  {"Client changes whose audit record could not be stored.", ""},
+	"bridge_state_rows_rejected_total":    {"State rows the database refuses for good, given up (not persisted), by kind of operation.", "kind"},
 }
 
 // errNotReady is /readyz's answer while no metadata is vouched for.
@@ -109,6 +111,12 @@ func (s *server) collect(w *endpoint.Writer) {
 	if md := s.fed.Metadata(); md != nil {
 		w.Gauge("bridge_metadata_valid_until_timestamp_seconds", "When the federation stops vouching for the metadata in use.", endpoint.S(float64(md.ValidUntil.Unix())))
 		w.Gauge("bridge_metadata_idps", "SAML 2.0 identity providers in the metadata in use.", endpoint.S(float64(len(md.IdPs))))
+	}
+	// A failed notice of a client change is noted here, not in /readyz: the
+	// provider still serves, and an endpoint that fails its readiness for a mail
+	// that did not go out would take it out of rotation.
+	if t := s.notifyFailedAt.Load(); t != 0 {
+		w.Gauge("bridge_client_notify_last_failure_timestamp_seconds", "When a notice of a client change last failed to reach the other administrators.", endpoint.S(float64(t)))
 	}
 	s.fedState.mu.Lock()
 	last := s.fedState.lastRefresh
