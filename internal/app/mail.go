@@ -55,6 +55,9 @@ type mailBlock struct {
 	// PasswordFile is the deprecated spelling of password_from = "file:PATH".
 	PasswordFile string `hcl:"password_file,optional"`
 	From         string `hcl:"from"`
+	// TestTo is where `authn-bridge mail-test` sends when it is given no
+	// address: one bare address, validated like the one on the command line.
+	TestTo string `hcl:"test_to,optional"`
 	// Window is the least time between two mails to one account: notices that
 	// arrive within it are collapsed into one digest. Default 10m, 1m to 24h.
 	Window string `hcl:"window,optional"`
@@ -109,6 +112,11 @@ func (m *mailBlock) check() error {
 	if _, err := mailAddr(m.From); err != nil {
 		return fmt.Errorf("from: %w", err)
 	}
+	if m.TestTo != "" {
+		if _, err := mailAddr(m.TestTo); err != nil {
+			return fmt.Errorf("test_to: %w", err)
+		}
+	}
 	m.window = defaultMailWindow
 	if m.Window != "" {
 		d, err := time.ParseDuration(m.Window)
@@ -123,8 +131,9 @@ func (m *mailBlock) check() error {
 	if err != nil {
 		// A systemd credential exists only inside the unit that loads it
 		// (LoadCredentialEncrypted= puts it in $CREDENTIALS_DIRECTORY): `check`,
-		// run from a shell, cannot see it, and says so instead of failing. The
-		// service itself (outside false) refuses to start without it.
+		// run from a shell, cannot see it unless root (it is read from
+		// /etc/credstore.encrypted), and says so instead of failing. The service and
+		// `mail-test` (outside false) refuse to go on without it.
 		if name, ok := strings.CutPrefix(ref, "systemd-creds:"); ok && m.outside && os.Getenv("CREDENTIALS_DIRECTORY") == "" {
 			m.unresolved = name
 			return nil
@@ -160,6 +169,11 @@ func mailAddr(s string) (string, error) {
 	a, err := netmail.ParseAddress(s)
 	if err != nil || a.Address != s || a.Name != "" || strings.ContainsAny(s, "<>,;\"") {
 		return "", fmt.Errorf("%q: a bare address such as alice@example.org", s)
+	}
+	// RFC 5321 §4.5.3.1.1: a local-part is at most 64 octets (the whole path is
+	// at most 256, §4.5.3.1.3, which the 254 above leaves room for "<" and ">").
+	if at := strings.LastIndexByte(s, '@'); at > 64 {
+		return "", fmt.Errorf("%q: a local-part of at most 64 octets (RFC 5321 4.5.3.1.1)", s)
 	}
 	return s, nil
 }
@@ -228,12 +242,108 @@ func pickAuth(advertised string) string {
 // configuration (nil: the system roots; tests pass their own roots). Everything,
 // the dial included, ends within mailTimeout.
 func (m *mailBlock) send(ctx context.Context, tc *tls.Config, to string, msg []byte) error {
+	_, err := m.sendReply(ctx, tc, to, msg)
+	if err != nil {
+		// Every caller logs or prints this error, and its text can quote the
+		// server: scrub and bound it here, once, not at each call site.
+		stage := ""
+		var se *mailStageError
+		if errors.As(err, &se) {
+			stage = se.Stage
+		}
+		return stageErr(stage, &scrubbedError{msg: scrubReply(err.Error(), m), err: err})
+	}
+	return nil
+}
+
+// scrubbedError prints the scrubbed text of an error and still answers
+// errors.Is and errors.As for the error it replaces.
+type scrubbedError struct {
+	msg string
+	err error
+}
+
+func (e *scrubbedError) Error() string { return e.msg }
+func (e *scrubbedError) Unwrap() error { return e.err }
+
+// The stages of one delivery, named in the error of a failed one so that
+// `authn-bridge mail-test` can say where it stopped.
+const (
+	stageDial = "dial"
+	stageTLS  = "TLS"
+	stageAuth = "AUTH"
+	stageRcpt = "MAIL/RCPT"
+	stageData = "DATA"
+)
+
+// mailStageError is a delivery error that knows its stage. Its text is the
+// wrapped error's, unchanged, so the notices and invitations print what they
+// always printed.
+type mailStageError struct {
+	Stage string
+	Err   error
+}
+
+func (e *mailStageError) Error() string { return e.Err.Error() }
+func (e *mailStageError) Unwrap() error { return e.Err }
+
+func stageErr(stage string, err error) error { return &mailStageError{Stage: stage, Err: err} }
+
+// maxMailReply bounds the reply text kept: a reply line is at most 512 octets
+// (RFC 5321 4.5.3.1.5).
+const maxMailReply = 512
+
+// maxMailSession bounds what one delivery reads from the server, in all: the
+// greeting, every reply, the TLS handshake. net/textproto reads a reply line
+// without a limit, and a server (or whoever sits in front of it) could make the
+// bridge buffer lines until the memory is gone; a real session is a few KiB.
+const maxMailSession = 1 << 20
+
+var errMailTooMuch = errors.New("the server sent more than 1 MiB in one session: refused")
+
+// capConn is a net.Conn that stops reading after left bytes. It remembers that
+// it did: bufio.Reader.ReadLine hands back the partial line it holds and drops
+// the read error, so net/smtp can accept a greeting cut at the limit and the
+// refusal would only show later as some unrelated failure.
+type capConn struct {
+	net.Conn
+	left    int64
+	tripped bool
+}
+
+func (c *capConn) Read(p []byte) (int, error) {
+	if c.left <= 0 {
+		c.tripped = true
+		return 0, errMailTooMuch
+	}
+	if int64(len(p)) > c.left {
+		p = p[:c.left]
+	}
+	n, err := c.Conn.Read(p)
+	c.left -= int64(n)
+	return n, err
+}
+
+// cut is the error to act on after a step that read from the server: when the
+// limit was hit, errMailTooMuch, even if the step itself reported success
+// (bufio.Reader.ReadLine drops the read error behind a partial line).
+func (c *capConn) cut(err error) error {
+	if err == nil && c.tripped {
+		return errMailTooMuch
+	}
+	return err
+}
+
+// sendReply is send, and returns the server's final reply to the end of the
+// message ("250 2.0.0 queued as ..."): the one mail-test prints. A failure is
+// a *mailStageError.
+func (m *mailBlock) sendReply(ctx context.Context, tc *tls.Config, to string, msg []byte) (reply string, err error) {
 	from, err := mailAddr(m.From)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if to, err = mailAddr(to); err != nil {
-		return fmt.Errorf("recipient: %w", err)
+		return "", fmt.Errorf("recipient: %w", err)
 	}
 	ctx, cancel := context.WithTimeout(ctx, mailTimeout)
 	defer cancel()
@@ -250,9 +360,19 @@ func (m *mailBlock) send(ctx context.Context, tc *tls.Config, to string, msg []b
 	var d net.Dialer
 	conn, err := d.DialContext(ctx, "tcp", net.JoinHostPort(m.Host, strconv.Itoa(m.Port)))
 	if err != nil {
-		return fmt.Errorf("connecting: %w", err)
+		return "", stageErr(stageDial, fmt.Errorf("connecting: %w", err))
 	}
 	defer conn.Close()
+	cc := &capConn{Conn: conn, left: maxMailSession}
+	conn = cc
+	// Whatever failed after the limit was hit failed because of it: keep the
+	// stage, name the cause.
+	defer func() {
+		var se *mailStageError
+		if err != nil && cc.tripped && errors.As(err, &se) {
+			reply, err = "", stageErr(se.Stage, errMailTooMuch)
+		}
+	}()
 	if dl, ok := ctx.Deadline(); ok {
 		conn.SetDeadline(dl)
 	}
@@ -260,21 +380,25 @@ func (m *mailBlock) send(ctx context.Context, tc *tls.Config, to string, msg []b
 	if m.Security == "tls" {
 		t := tls.Client(conn, cfg)
 		if err := t.HandshakeContext(ctx); err != nil {
-			return fmt.Errorf("TLS: %w", err)
+			return "", stageErr(stageTLS, fmt.Errorf("TLS: %w", err))
 		}
 		c, err = smtp.NewClient(t, m.Host)
+		if err = cc.cut(err); err != nil {
+			return "", stageErr(stageDial, fmt.Errorf("SMTP: %w", err))
+		}
 	} else {
 		c, err = smtp.NewClient(conn, m.Host)
-		if err == nil {
-			if ok, _ := c.Extension("STARTTLS"); !ok {
-				c.Close()
-				return errMailNoSTARTTLS
-			}
-			err = c.StartTLS(cfg)
+		if err = cc.cut(err); err != nil {
+			return "", stageErr(stageDial, fmt.Errorf("SMTP: %w", err))
 		}
-	}
-	if err != nil {
-		return fmt.Errorf("SMTP: %w", err)
+		if ok, _ := c.Extension("STARTTLS"); !ok {
+			c.Close()
+			return "", stageErr(stageTLS, errMailNoSTARTTLS)
+		}
+		if err := c.StartTLS(cfg); err != nil {
+			c.Close()
+			return "", stageErr(stageTLS, fmt.Errorf("SMTP: %w", err))
+		}
 	}
 	defer c.Close()
 	// Both paths above end with TLS up (implicit: the handshake is done;
@@ -285,27 +409,44 @@ func (m *mailBlock) send(ctx context.Context, tc *tls.Config, to string, msg []b
 		mech = pickAuth(params)
 	}
 	if mech == "" {
-		return errMailNoAuth
+		return "", stageErr(stageAuth, errMailNoAuth)
 	}
 	if err := c.Auth(&mailAuth{mech: mech, user: m.Username, pass: m.password}); err != nil {
-		return fmt.Errorf("authentication: %w", err)
+		return "", stageErr(stageAuth, fmt.Errorf("authentication: %w", err))
 	}
 	if err := c.Mail(from); err != nil {
-		return fmt.Errorf("MAIL FROM: %w", err)
+		return "", stageErr(stageRcpt, fmt.Errorf("MAIL FROM: %w", err))
 	}
 	if err := c.Rcpt(to); err != nil {
-		return fmt.Errorf("RCPT TO: %w", err)
+		return "", stageErr(stageRcpt, fmt.Errorf("RCPT TO: %w", err))
 	}
-	w, err := c.Data()
+	// DATA is spoken through c.Text, as smtp.Client.Data does, because Data's
+	// writer drops the text of the final reply and mail-test prints it.
+	id, err := c.Text.Cmd("DATA")
+	if err == nil {
+		c.Text.StartResponse(id)
+		_, _, err = c.Text.ReadResponse(354)
+		c.Text.EndResponse(id)
+	}
 	if err != nil {
-		return fmt.Errorf("DATA: %w", err)
+		return "", stageErr(stageData, fmt.Errorf("DATA: %w", err))
 	}
-	_, werr := w.Write(msg)
-	if err := errors.Join(werr, w.Close()); err != nil {
-		return fmt.Errorf("DATA: %w", err)
+	dw := c.Text.DotWriter()
+	_, werr := dw.Write(msg)
+	if err := errors.Join(werr, dw.Close()); err != nil {
+		return "", stageErr(stageData, fmt.Errorf("DATA: %w", err))
+	}
+	code, text, err := c.Text.ReadResponse(250)
+	// A reply cut at the limit can parse as a success (the read error is lost
+	// behind a partial line), and so can any earlier step: the limit having been
+	// hit anywhere in the session refuses the delivery.
+	if err = cc.cut(err); err != nil {
+		return "", stageErr(stageData, fmt.Errorf("DATA: %w", err))
 	}
 	c.Quit()
-	return nil
+	// Not cut here: the caller scrubs the whole text and then bounds what it
+	// prints, so a secret straddling a cut is never half shown.
+	return fmt.Sprintf("%d %s", code, text), nil
 }
 
 // ---- the message ----

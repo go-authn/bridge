@@ -40,6 +40,78 @@ v0.23.6 are described in their [GitHub releases](https://github.com/go-authn/bri
   and local accounts are not guarded; identifiers are kept for 100 years
   (`identityForever`), with no expiry for a person who has no entry in force.
 
+- Hardening of `mail-test` and the mail sender (findings of the review of
+  `mail-test`): a delivery reads at most 1 MiB from the server in all (the
+  greeting, every reply, the TLS handshake; `net/textproto` has no line limit),
+  and a server that sends more is refused with a named error; a reply is
+  scrubbed of the hex forms of the password too (and of the `AUTH PLAIN` blob),
+  as it already was of the base64 forms (the blob forms are matched before the
+  password's own, so the user name part of a blob is hidden too; spaced or
+  re-encoded variants are not recognised; the escaped form `net/textproto`
+  prints for a password with a quote or a backslash is); every send error is scrubbed and
+  bounded at its source, so the invitation and notice log lines no longer carry
+  an echoed password or an unbounded reply; a final reply cut at the limit is a
+  refusal, not a success; `FuzzScrubReply` has a committed corpus.
+
+- Tests only (#168, #170, #169): the xmlsec1 judge skips only when xmlsec1
+  says "key is not found", fails on any other error with its stderr, on empty
+  output, and on a service provider key that is not RSA; the screenshot test
+  waits for `ui.js` to hide the language button.
+
+- Client registration, step 6 part (b1): the findings deferred from the 6a
+  review. A stale WebAuthn assertion no longer LOWERS a passkey's stored
+  signature counter: the gate refuses when the row's counter is not the one the
+  assertion was verified against (it was 1048576 -> 2 with the action run). A
+  begin that is refused leaves the administrator's earlier prompt in place,
+  and one that replaces it on a full table is accepted. A configured client ID
+  `.`, `..` or longer than 256 bytes is refused at load (the listing could not
+  link to it). Conditional writes of the state table compare bytes on MySQL
+  (`v = CAST(? AS BINARY)`; the `BINARY` operator is deprecated since MySQL
+  8.0.27). The two login paths (the OIDC login and the account step-up) now
+  store the counter the same way: a counter that moved while the assertion was
+  being verified refuses the login, and a key removed meanwhile does too.
+
+## v0.53.0 — 2026-12-08
+
+- Administrators send the same test mail from the web, at `/account/mail-test`
+  (linked from the account page): same code and output as the CLI, same
+  authorization as the invitation page, POST with CSRF. No free recipient: only
+  `test_to` or the administrator's own address. One per minute and ten per hour
+  per administrator, ten per hour in all; each send is audited. The page never
+  shows the password or the user name.
+
+- `authn-bridge mail-test` is run as root: a `systemd-creds:` password is read
+  from `/etc/credstore.encrypted`, so it no longer refuses outside a unit nor
+  prints the `systemd-run` recipe (README, docs/install.md).
+
+## v0.52.1 — 2026-12-07
+
+- Documentation and tests use generic example names (#165); text only, no
+  behaviour change.
+
+- Tests only (#164): the xmlsec1 judge skips (fails under `BRIDGE_REQUIRE_JUDGE`)
+  when xmlsec1 cannot wrap a session key: xmlsec1 1.3.13 built on OpenSSL 4.1.1
+  reports "key is not found" for the RSA key it was given, which turned
+  `go test ./...` red on such machines. A client assertion whose `aud` is an
+  empty string is logged quoted, as `aud [""]`.
+
+## After v0.36.0, up to v0.52.0
+
+These releases were not itemised per version; the entries below were written
+under "Unreleased" and cover them together.
+
+- `authn-bridge mail-test --config DIR [address]` checks a production SMTP
+  setup: it sends one fixed plain-text mail ("authn-bridge: SMTP test") through
+  the sender the notices and invitations use, prints the server's final reply,
+  and on failure exits non-zero naming the stage (dial, TLS, AUTH, MAIL/RCPT,
+  DATA). The password is never printed, and a server reply that echoes it is
+  scrubbed. The address is one bare address (RFC 5321 4.5.3.1: at most 254 octets,
+  local-part at most 64, now enforced for every address the bridge sends to or
+  from); a new optional `mail { test_to }` is used when none is given, is
+  validated at load by the same function (a bad value fails `check`), and `check`
+  shows it as `test mail → ADDR`. With a `systemd-creds:` password outside a unit
+  it refuses and prints the `systemd-run` recipe (README, docs/install.md).
+
 - `/device_authorization` refuses a parameter sent more than once
   (`invalid_request`, RFC 6749 3.2), before it looks at the client, as `/token`
   does. A `private_key_jwt` assertion whose `aud` is missing or empty is now

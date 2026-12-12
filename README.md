@@ -44,7 +44,7 @@ saml {
   discovery = "https://discovery.renater.fr/renater"   # or leave it out for this provider's own list
   # idps    = ["https://idp.univ-example.example/idp/shibboleth"]   # restrict; one entry skips the choice
 
-  names             = { fr = "Passerelle OIDC de l'IRHC", en = "IRHC OIDC gateway" }
+  names             = { fr = "Passerelle OIDC d'exemple", en = "Example OIDC gateway" }
   technical_contact = "admin@example.org"
 }
 
@@ -447,8 +447,34 @@ mail {
   password_from = "systemd-creds:smtp-password"      # a secretsource reference to the SMTP password
   from          = "authn-bridge@example.org"
   # window      = "10m"                                # least time between two mails to one account (1m to 24h)
+  # test_to     = "postmaster@example.org"             # where `authn-bridge mail-test` sends (one bare address)
 }
 ```
+
+- **Testing it: `authn-bridge mail-test`.** `authn-bridge mail-test --config DIR [address]`
+  sends one fixed plain-text mail (`authn-bridge: SMTP test`, naming the issuer and
+  the time) through the same sender as the notices and invitations, and prints the
+  server's final reply. The recipient is the address given (exactly one bare
+  address) or `test_to`; with neither it refuses. A failure exits non-zero and
+  names the stage (`dial`, `TLS`, `AUTH`, `MAIL/RCPT`, `DATA`); the password is
+  never printed, in clear, base64 or hex, even when the server echoes it; a server
+  that sends more than 1 MiB in one session is refused. With
+  `password_from = "systemd-creds:..."` run it as root: the
+  credential is read from `/etc/credstore.encrypted` (or from
+  `$CREDENTIALS_DIRECTORY` inside the unit); the `systemd-creds` binary is needed
+  only for public-key, user-scoped or null-key credentials, and for TPM2
+  credentials when no TPM can be opened in process, e.g.
+  `sudo authn-bridge mail-test --config /etc/authn-bridge`
+  (see [docs/install.md](docs/install.md)).
+- **Testing it from the web: `/account/mail-test`.** An administrator (the people
+  who may invite, with a fresh passkey step-up) sends the same test mail from
+  the account page, through the same code. There is no free recipient: the page
+  offers `test_to` and the administrator's own address, as two buttons, and
+  refuses anything else. It is a POST with the CSRF token, limited to one per
+  minute and ten per hour for each administrator and ten per hour in all. Each
+  send is audited in the log (who, from where, to whom, the SMTP reply). The page
+  shows the server's reply or the failed stage, and `host:port`; never the
+  password or the user name.
 
 - **Who is told.** The `mail` of the account in the local accounts file, as
   the bridge knows it. Never an address taken from the request. It needs a
@@ -800,7 +826,7 @@ the start) and is escaped on the page:
 
 ```hcl
 home {
-  title = "Mésocentre de Saclay"                     # optional heading
+  title = "Example computing centre"                 # optional heading
   link "Fileshare" { url = "https://files.example.org" }
 }
 ```
@@ -1169,7 +1195,7 @@ client "efp" {
   ssh_validity        = "1h"             # never longer than ssh_ca's, nor past the IdP's session
   ssh_extensions      = ["permit-pty"]   # none by default
   # ssh_source_address = ["192.0.2.0/24"]          # the source-address critical option
-  # ssh_domain_grants  = ["login.my-hpc.eu"]       # the hosting entity's hosts: see below
+  # ssh_domain_grants  = ["login.hpc.example"]     # the hosting entity's hosts: see below
 }
 ```
 
@@ -1717,6 +1743,10 @@ meanwhile is not honoured.
   (five flushes over at least thirty seconds) while the database takes other
   writes or deletes is given up the same way. A database that is away takes
   nothing, so an outage gives no row up.
+- A write that must find the bytes it read (the passkey counter, the registry
+  lease) compares the column **byte for byte**: on MySQL, whose default
+  collation takes `a` and `A`, or `e` and `é`, for equal, the condition is
+  `v = CAST(? AS BINARY)`; SQLite and PostgreSQL compare bytes already.
 - Tested across restarts on SQLite and PostgreSQL: tokens still work, revoked
   ones stay revoked, a retired refresh token used again still revokes its
   family; with no `state` block the same restart forgets, which is the control.

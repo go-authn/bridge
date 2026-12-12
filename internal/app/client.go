@@ -16,7 +16,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/spf13/cobra"
+	"github.com/go-hamadryad/hamadryad/cobra"
 	"golang.org/x/oauth2"
 )
 

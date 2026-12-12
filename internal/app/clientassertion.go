@@ -180,7 +180,7 @@ func (s *server) authenticateAssertion(r *http.Request) (*clientBlock, bool) {
 	// issuer among others lets a hostile server replay what a client signed
 	// for it; CVE-2025-27370, CVE-2025-27371).
 	if len(claims.Audience) != 1 || claims.Audience[0] != s.cfg.Issuer {
-		return fail("aud %v must be the issuer %q alone (RFC 10070 4:the token endpoint is not an audience, and no other value may accompany the issuer)", []string(claims.Audience), s.cfg.Issuer)
+		return fail("aud %q must be the issuer %q alone (RFC 10070 4: the token endpoint is not an audience, and no other value may accompany the issuer)", []string(claims.Audience), s.cfg.Issuer)
 	}
 	if claims.Expiry == nil {
 		return fail("no exp")

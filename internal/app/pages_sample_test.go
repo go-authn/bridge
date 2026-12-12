@@ -10,7 +10,7 @@ import "github.com/go-authn/saml"
 func samplePages() map[string]map[string]any {
 	idps := []*saml.IdP{
 		{EntityID: "https://idp.univ-example.example/idp", Names: map[string]string{"fr": "Université d'Exemple", "en": "Example University"}},
-		{EntityID: "https://idp.cnrs.example/idp", Names: map[string]string{"fr": "Centre national de la recherche", "en": "National Research Centre"}},
+		{EntityID: "https://idp.example/idp", Names: map[string]string{"fr": "Organisme de recherche d'exemple", "en": "Example research organisation"}},
 		{EntityID: "https://idp.mesocentre.example/idp", Names: map[string]string{"fr": "Mésocentre de calcul", "en": "Computing centre"}},
 	}
 	keys := []accountKey{
@@ -40,7 +40,7 @@ func samplePages() map[string]map[string]any {
 	}
 	return map[string]map[string]any{
 		"message": {"Msg": "Cette connexion est expirée ; recommencez depuis l'application. / This login has expired; start again from the application."},
-		"home": {"Passkeys": true, "Federation": "RENATER", "HomeTitle": "Mésocentre de Saclay",
+		"home": {"Passkeys": true, "Federation": "RENATER", "HomeTitle": "Example computing centre",
 			"Links": []homeLink{{"Fileshare", "https://files.mesocentre.example/"}, {"Calcul", "https://calcul.mesocentre.example/"}}},
 		"home-bare":        {"Passkeys": false, "Federation": ""},
 		"choose":           {"IdPs": idps, "Q": "", "More": 12},

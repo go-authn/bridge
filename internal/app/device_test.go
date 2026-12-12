@@ -205,10 +205,12 @@ func TestDeviceRefusals(t *testing.T) {
 	}
 	// A client not allowed the device grant.
 	r, _ := http.PostForm(f.s.cfg.Issuer+"/device_authorization", url.Values{"client_id": {"cli"}})
+	r.Body.Close()
 	if r.StatusCode != http.StatusBadRequest {
 		t.Errorf("a non-device client got a device code: %d", r.StatusCode)
 	}
 	r, _ = http.PostForm(f.s.cfg.Issuer+"/device_authorization", url.Values{"client_id": {"nobody"}})
+	r.Body.Close()
 	if r.StatusCode != http.StatusUnauthorized {
 		t.Errorf("an unknown client: %d", r.StatusCode)
 	}
@@ -224,6 +226,7 @@ func TestDeviceRefusals(t *testing.T) {
 	if err := json.NewDecoder(r.Body).Decode(&repeated); err != nil || repeated.Error != "invalid_request" {
 		t.Errorf("a repeated parameter: error %q (%v), want invalid_request", repeated.Error, err)
 	}
+	r.Body.Close()
 
 	b := newBrowser(t)
 	// The empty page, then a wrong code.

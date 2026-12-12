@@ -1,0 +1,13 @@
+{{define "mailtest"}}{{template "head" .}}
+<section class="surface p-6 sm:p-8" aria-labelledby="t">
+<h1 id="t" class="text-2xl font-semibold tracking-tight">{{t "mt.title"}}</h1>
+<p class="mt-4">{{t "mt.p"}} <span id="mailtest-endpoint">{{.Endpoint}}</span></p>
+{{if .Stage}}<p id="mailtest-failed" class="mt-4" role="alert">{{t "mt.failed"}} <strong>{{.Stage}}</strong>: <code>{{.Reply}}</code></p>
+{{else if .Reply}}<p id="mailtest-sent" class="mt-4" role="status">{{t "mt.sent"}} {{.To}}: <code>{{.Reply}}</code></p>{{end}}
+<form method="post" action="mail-test" class="mt-6 space-y-4" autocomplete="off">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+{{if .Test}}<button type="submit" name="to" value="test_to" class="btn-primary w-full">{{t "mt.test"}} {{.Test}}</button>{{end}}
+{{if .Self}}<button type="submit" name="to" value="self" class="btn-primary w-full">{{t "mt.self"}} {{.Self}}</button>{{end}}
+</form>
+</section>
+{{template "foot" .}}{{end}}

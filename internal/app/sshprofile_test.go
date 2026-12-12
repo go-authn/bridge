@@ -549,9 +549,10 @@ ssh_validity        = "2h"
 	if p, _ := def.client("p"); p.SSHPrincipalClaim != "preferred_username" || p.sshValidity != 2*time.Hour {
 		t.Errorf("defaults: %q %s", p.SSHPrincipalClaim, p.sshValidity)
 	}
-	// The domain patterns GÉANT's specification gives as examples are
-	// syntactically good: they wait only for the encoder.
-	for _, g := range []string{"test.example.com", "*.example.com", "prod-*.example.com", "*.*.example.com", "login.my-hpc.eu"} {
+	// The domain patterns GÉANT's specification gives as examples, and a
+	// plain host name, are syntactically good: they wait only for the
+	// encoder.
+	for _, g := range []string{"test.example.com", "*.example.com", "prod-*.example.com", "*.*.example.com", "login.hpc.example"} {
 		if err := domainPattern(g); err != nil {
 			t.Errorf("%s: %v", g, err)
 		}

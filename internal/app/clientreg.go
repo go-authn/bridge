@@ -292,7 +292,17 @@ func (c *clientBlock) clipScopes(granted []string) []string {
 
 // checkReservedID refuses a configured client ID that could be taken for a
 // generated one. Case-insensitive, so that "BC-..." is no look-alike either.
+//
+// It also refuses the IDs the portal cannot link to: "." and ".." (a browser
+// folds them out of the path) and one longer than clientIDMax, which the detail
+// page answers 404.
 func checkReservedID(id string) error {
+	if id == "." || id == ".." {
+		return fmt.Errorf("%q cannot be the segment of a URL: give another ID", id)
+	}
+	if len(id) > clientIDMax {
+		return fmt.Errorf("an ID of %d bytes: at most %d", len(id), clientIDMax)
+	}
 	if len(id) >= len(storedClientPrefix) && strings.EqualFold(id[:len(storedClientPrefix)], storedClientPrefix) {
 		return fmt.Errorf("the prefix %q is reserved for the clients registered from the web portal; give it another ID", storedClientPrefix)
 	}

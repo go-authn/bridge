@@ -203,6 +203,13 @@ func TestPageScreenshots(t *testing.T) {
 			Pressed string
 		}
 		var comboJSON string
+		// The button is hidden by /ui.js. A Windows runner once read it still
+		// shown (GoShown true) on the first shot; the log cannot tell a
+		// navigation that returned early from a script that did not load, so
+		// wait (bounded) for the hide; if it never comes, this fails here.
+		if tn := templateOf(name); tn != "localenroll" && tn != "accountopen" && tn != "consent" {
+			p.waitFor("the script to hide the language button", `(() => { const g = document.getElementById("lang-go"); return !g || g.offsetParent === null; })()`)
+		}
 		p.eval(`JSON.stringify((() => { const s = document.getElementById("lang-select"); const g = document.getElementById("lang-go"); const pr = document.querySelector('.seg [aria-pressed="true"]');
 			return s ? {Options: s.options.length, Value: s.value, GoShown: !!g && g.offsetParent !== null, Pressed: pr ? pr.value : ""} : {Options: 0, Value: "", GoShown: false, Pressed: ""}; })())`, &comboJSON)
 		if err := json.Unmarshal([]byte(comboJSON), &combo); err != nil {

@@ -6,6 +6,7 @@ package app
 
 import (
 	"bytes"
+	"encoding/hex"
 	"fmt"
 	"io"
 	"mime/quotedprintable"
@@ -280,6 +281,10 @@ func TestAnAdministratorInvitesAnAccountByMail(t *testing.T) {
 func TestAFailedNoticeToOneAdministratorDoesNotUndoTheInvitation(t *testing.T) {
 	e := newAdminEnv(t)
 	e.smtp.rejectRcpt = "bob@mesocentre"
+	// A server that echoes the password, as an AUTH PLAIN blob in hex and as
+	// is, and then runs on past the bound.
+	blob := hex.EncodeToString([]byte("\x00bridge\x00" + e.smtp.pw))
+	e.smtp.refusal = "550 refused for " + blob + " " + e.smtp.pw + " " + strings.Repeat("y", 2<<20)
 	if st, body := e.invitePost(e.sess, "erin", "erin@elsewhere.example", ""); st != http.StatusOK {
 		t.Fatalf("%d %s", st, body)
 	}
@@ -290,6 +295,15 @@ func TestAFailedNoticeToOneAdministratorDoesNotUndoTheInvitation(t *testing.T) {
 	if !strings.Contains(e.log(), "notice to administrator bob failed") {
 		t.Errorf("the failure is not logged:\n%s", e.log())
 	}
+	if strings.Contains(e.log(), e.smtp.pw) {
+		t.Errorf("the log holds the SMTP password")
+	}
+	if strings.Contains(e.log(), blob) || strings.Contains(e.log(), "bridge\x00") {
+		t.Errorf("the log holds the AUTH PLAIN blob")
+	}
+	if n := len(e.log()); n > 2*maxMailReply+64<<10 {
+		t.Errorf("a failed notice added %d bytes to the log", n)
+	}
 }
 
 // An invitation whose mail cannot be sent creates nothing, so it can be tried
@@ -297,10 +311,15 @@ func TestAFailedNoticeToOneAdministratorDoesNotUndoTheInvitation(t *testing.T) {
 func TestAnInvitationThatCannotBeMailedCreatesNothing(t *testing.T) {
 	e := newAdminEnv(t)
 	e.smtp.reject = "RCPT TO"
+	e.smtp.refusal = "550 refused for " + e.smtp.pw // a server that echoes the password
 	st, body := e.invitePost(e.sess, "erin", "erin@elsewhere.example", "")
 	if st != http.StatusBadGateway {
 		t.Fatalf("%d %s", st, body)
 	}
+	if !strings.Contains(e.log(), "could not be mailed") || strings.Contains(e.log(), e.smtp.pw) {
+		t.Errorf("the log must name the failure and not hold the password:\n%s", e.log())
+	}
+	e.smtp.refusal = ""
 	if e.exists("erin") {
 		t.Error("the account stayed")
 	}

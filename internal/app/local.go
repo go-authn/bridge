@@ -379,7 +379,7 @@ func (l *localBlock) check(c *config) error {
 		return fmt.Errorf("accounts_file %q: an absolute path", l.AccountsFile)
 	}
 	if !scopeSyntax.MatchString(l.Scope) || len(l.Scope) > 253 {
-		return fmt.Errorf("scope %q: a lowercase domain such as \"plateau-de-saclay.net\"", l.Scope)
+		return fmt.Errorf("scope %q: a lowercase domain such as \"example.org\"", l.Scope)
 	}
 	if c.State == nil {
 		return errors.New("a local block needs a state { } block: the passkeys, their signature counters and the invitations are kept in the state database")
