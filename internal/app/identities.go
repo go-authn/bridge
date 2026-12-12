@@ -174,7 +174,7 @@ func (r *identities) countIdPsLocked(key string, idps []string, oldSize, size in
 		if r.perIdP[i]--; r.perIdP[i] <= 0 {
 			delete(r.perIdP, i)
 		}
-		if r.bytesOfIdP[i] -= oldSize; r.bytesOfIdP[i] <= 0 {
+		if r.bytesOfIdP[i] -= idpShareOf(oldSize, len(r.idpsOf[key])); r.bytesOfIdP[i] <= 0 {
 			delete(r.bytesOfIdP, i)
 		}
 	}
@@ -185,8 +185,20 @@ func (r *identities) countIdPsLocked(key string, idps []string, oldSize, size in
 	r.idpsOf[key] = slices.Clone(idps)
 	for _, i := range idps {
 		r.perIdP[i]++
-		r.bytesOfIdP[i] += size
+		r.bytesOfIdP[i] += idpShareOf(size, len(idps))
 	}
+}
+
+// idpShareOf is what one of n institutions is charged for a row of size bytes
+// that they all hold: an equal part, rounded up, so that what is taken off
+// equals what was added. A row shared by two institutions is not charged in
+// full to each, which would let one institution's identifiers use up the
+// share of another.
+func idpShareOf(size, n int) int {
+	if n <= 1 {
+		return size
+	}
+	return (size + n - 1) / n
 }
 
 // dropLocked forgets key's row from the index. mu is held.
@@ -340,7 +352,7 @@ func (r *identities) observe(who *person) error {
 	idpBytes := r.bytesOfIdP[who.idp]
 	for _, g := range hit {
 		if slices.Contains(r.idpsOf[g], who.idp) {
-			idpBytes -= r.size[g] // merged into the row that replaces them
+			idpBytes -= idpShareOf(r.size[g], len(r.idpsOf[g])) // merged into the row that replaces them
 		}
 	}
 	r.mu.Unlock()
@@ -361,7 +373,7 @@ func (r *identities) observe(who *person) error {
 	// or closed by the entries in force), and the others' logins still are.
 	// The same for bytes: an IdP that sends few rows of the largest size is held
 	// to a quarter of the bound as one that sends many of the smallest is.
-	if who.idp != "" && idpBytes+rowBytes(merged) > r.maxBytes/4 {
+	if who.idp != "" && idpBytes+idpShareOf(rowBytes(merged), len(merged.IdPs)) > r.maxBytes/4 {
 		return errIdentityIdPFull
 	}
 	if who.idp != "" && idpRows >= r.maxRowsPerIdP {

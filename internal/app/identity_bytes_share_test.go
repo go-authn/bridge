@@ -94,3 +94,27 @@ func TestAMergeOfRowsOfOneInstitutionIsHeldToWhatItAddsNotToWhatItReplaces(t *te
 		t.Errorf("%d rows hold institutions, %d rows are held", len(r.idpsOf), len(r.size))
 	}
 }
+
+// A row two institutions hold is charged to them in parts, not in full to each:
+// the bytes of the institutions add up to the bytes of the record.
+func TestARowOfTwoInstitutionsIsChargedToThemInParts(t *testing.T) {
+	r := newIdentities(time.Now)
+	a := &person{subject: "A!x", idp: "A", username: "x"}
+	for i := 0; i < 10; i++ {
+		a.ids = append(a.ids, fmt.Sprintf("shared-%d-%s", i, strings.Repeat("x", 480)))
+	}
+	if err := r.observe(a); err != nil {
+		t.Fatal(err)
+	}
+	b := &person{subject: "B!x", idp: "B", username: "x", ids: a.ids}
+	if err := r.observe(b); err != nil {
+		t.Fatal(err)
+	}
+	if got := len(r.idpsOf); got != 1 || len(r.size) != 1 {
+		t.Fatalf("the two logins did not meet in one row: %d rows hold institutions, %d are held", got, len(r.size))
+	}
+	sum := r.bytesOfIdP["A"] + r.bytesOfIdP["B"]
+	if sum < r.bytes || sum > r.bytes+1 {
+		t.Errorf("A holds %d and B %d of the %d bytes of the record", r.bytesOfIdP["A"], r.bytesOfIdP["B"], r.bytes)
+	}
+}
