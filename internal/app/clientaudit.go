@@ -314,9 +314,12 @@ func (a *clientAudit) appendLocked(row *auditRow, genesis bool) error {
 		return errors.New("the audit chain already exists: it is not started again")
 	}
 	n := len(have)
-	if !genesis && n == 0 && a.gen != nil && a.gen() > 1 {
-		// The chain was removed between the gate's check and this write: it is
-		// not started here by accident, only by an operator (audit-start).
+	if !genesis && n == 0 && a.high > 0 {
+		// This process has seen records of this chain, and none remain: it was
+		// removed between the gate's check and this write. It is not started here
+		// by accident, only by an operator (audit-start). The registry's
+		// generation is not compared: concurrent first changes move it ahead of
+		// the chain legitimately.
 		return errors.New("the registry has changed but the audit chain is empty: it is started only by `authn-bridge clients audit-start`")
 	}
 	row.V, row.Seq, row.At, row.Prev = clientAuditV, 1, a.now().Unix(), ""

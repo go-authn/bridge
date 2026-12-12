@@ -757,7 +757,9 @@ administrator was shown is signed; one that does not verify counts as nothing
 seen; `audit-start` clears the marks of the old chain. Not covered: after
 the audit rows are removed together with the registry's own record,
 `accept-rollback` leaves a new chain with one record, and the rollback alarm is
-what shows. A
+what shows. Nor is a signed mark of an old chain put back into the store
+after `audit-start`: it can hide the unseen-changes banner (the mail notices
+are unaffected). A
 chain with anything wrong is never extended or written over: client changes are
 refused (503, nothing changed) until an operator repairs the state table. An
 audit record that cannot be stored after a change ran is a 500 that says the

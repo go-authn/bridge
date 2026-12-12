@@ -166,15 +166,33 @@ func TestAnAppendDoesNotStartAChainOverAChangedRegistry(t *testing.T) {
 	e.mutations("a")
 	e.wipeChain()
 	e.genBase = 0
-	if _, _, g := e.reg.describe(""); g < 2 {
-		if err := e.reg.setStatus(e.client, "ops", clientDisabled); err != nil {
-			t.Fatal(err)
-		}
+	// The gate's check saw the chain (high is set), and it is gone at the write.
+	if e.reg.audit.high == 0 {
+		t.Fatal("the chain was not seen")
 	}
 	if err := e.reg.audit.append(&auditRow{Admin: "alice", Action: "probe", Credential: "x", Addr: "x"}); err == nil {
-		t.Fatal("an append started a chain over a changed registry")
+		t.Fatal("an append started a chain over a chain that was removed")
 	}
 	if e.auditRowCount() != 0 {
 		t.Fatal("a row was written")
+	}
+}
+
+// Two first changes on a registry whose audit has not started: the registry is
+// ahead of the chain for both, and both records are stored.
+func TestFirstChangesOnAnEmptyChainAreBothRecorded(t *testing.T) {
+	e := newGateEnv(t)
+	e.onlyAliceAndBob()
+	e.wipeChain()
+	e.reg.audit.high = 0
+	counts := []int{}
+	for i := 0; i < 2; i++ {
+		if err := e.reg.audit.append(&auditRow{Admin: "alice", Action: "probe", Credential: "x", Addr: "x"}); err != nil {
+			t.Fatalf("append %d: %v", i, err)
+		}
+		counts = append(counts, e.auditRowCount())
+	}
+	if counts[0] < 1 || counts[1] != counts[0]+1 {
+		t.Fatalf("row counts after each append = %v", counts)
 	}
 }
