@@ -521,6 +521,12 @@ func (r *clientRegistry) describe(id string) (name, scopes string, gen uint64) {
 	return name, scopes, sn.gen
 }
 
+// generation is the registry's generation now: a change stored since is a
+// generation moved.
+func (r *clientRegistry) generation() uint64 {
+	return r.snap.Load().gen
+}
+
 // describeBefore is the name and the scopes of client id now; the gate reads it
 // before the action runs, so that a row says what was confirmed, and not what an
 // action left (a rename would otherwise record the new name).

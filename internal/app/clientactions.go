@@ -125,6 +125,18 @@ func parseCreateParams(p map[string]string) (newClientIn, error) {
 	return in, nil
 }
 
+// storedAnyway turns "the change is stored, only the registry file was not
+// written" into success with a warning: the change stands and is served, so the
+// action must go on to its epilogue (revocation, the secret in the answer, the
+// audit row and the notices). Any other error comes back unchanged.
+func (in *gatedAction) storedAnyway(err error) error {
+	if errors.Is(err, errRegistryFileNotWritten) {
+		in.warnings = append(in.warnings, "the change was made, but the registry file could not be written; it is rewritten at the next start")
+		return nil
+	}
+	return err
+}
+
 // registryFailure maps a registry refusal to the status that says it.
 func registryFailure(err error) *actionError {
 	switch {
@@ -187,7 +199,7 @@ func runCreateClient(s *server, in *gatedAction) (any, *actionError) {
 	}
 	c.CreatedBy, c.Status, c.ApprovedBy = in.Admin, clientActive, in.Admin
 	row, secret, err := r.create(c)
-	if err != nil {
+	if err = in.storedAnyway(err); err != nil {
 		return nil, registryFailure(err)
 	}
 	in.Client = row.ID
@@ -245,7 +257,7 @@ func runRotateClient(s *server, in *gatedAction) (any, *actionError) {
 		secret, err = s.rotateSecret(c, now, overlap)
 		return err
 	})
-	if err != nil {
+	if err = in.storedAnyway(err); err != nil {
 		return nil, registryFailure(err)
 	}
 	out := map[string]any{"id": in.Client, "secret": secret, "overlap": cmp0(in.Params["overlap"], "0")}
@@ -276,7 +288,7 @@ func runDisableClient(s *server, in *gatedAction) (any, *actionError) {
 		c.Status, c.SecretHashPrev, c.SecretPrevUntil = clientDisabled, "", 0
 		return nil
 	})
-	if err != nil {
+	if err = in.storedAnyway(err); err != nil {
 		return nil, registryFailure(err)
 	}
 	return map[string]any{"id": in.Client, "status": clientDisabled, "revoked": s.revokeClient(in.Client).view()}, nil
@@ -296,6 +308,12 @@ func runEnableClient(s *server, in *gatedAction) (any, *actionError) {
 		if c.Status != clientDisabled {
 			return errors.New("only a disabled client can be enabled")
 		}
+		// A client that was pending when it was disabled (offline, by the command)
+		// was never approved: enabling it would be an approval with no second pair
+		// of eyes.
+		if c.ApprovedBy == nil {
+			return errors.New("this client was never approved: it cannot be enabled")
+		}
 		// The ceiling may have been tightened since: a client that no longer fits
 		// is not enabled (stricter than making it pending).
 		rs, err := checkRedirectURIs(c.RedirectURIs, s.clients.issuerHost)
@@ -313,7 +331,7 @@ func runEnableClient(s *server, in *gatedAction) (any, *actionError) {
 		}
 		return err
 	})
-	if err != nil {
+	if err = in.storedAnyway(err); err != nil {
 		return nil, registryFailure(err)
 	}
 	out := map[string]any{"id": in.Client, "status": clientActive}
@@ -324,7 +342,7 @@ func runEnableClient(s *server, in *gatedAction) (any, *actionError) {
 }
 
 func runDeleteClient(s *server, in *gatedAction) (any, *actionError) {
-	if err := s.clients.removeIf(in.Client, in.Admin, in.ClientFP); err != nil {
+	if err := in.storedAnyway(s.clients.removeIf(in.Client, in.Admin, in.ClientFP)); err != nil {
 		return nil, registryFailure(err)
 	}
 	return map[string]any{"id": in.Client, "status": clientDeleted, "revoked": s.revokeClient(in.Client).view()}, nil

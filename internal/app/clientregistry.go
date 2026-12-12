@@ -409,10 +409,19 @@ func (r *clientRegistry) commitLocked(puts map[string]*storedClient) error {
 	}
 	r.snap.Store(next)
 	if werr != nil {
-		return fmt.Errorf("the change is stored, but the registry file beside the salt file could not be written (it is rewritten at the next start): %w", werr)
+		// The cause names a path on the server: it goes to the log, not to the
+		// error that the browser may be shown.
+		r.logf("client registry: the change is stored, but the registry file could not be written (it is rewritten at the next start): %v", werr)
+		return errRegistryFileNotWritten
 	}
 	return nil
 }
+
+// errRegistryFileNotWritten is what commitLocked returns when the change IS
+// stored and served and only the registry file beside the salt file could not be
+// written. It is not a refusal: an action treats it as done, with a warning
+// (errors.Is). Its text carries no path.
+var errRegistryFileNotWritten = errors.New("the change is stored, but the registry file could not be written (it is rewritten at the next start)")
 
 // newClientIn is what a registration supplies.
 type newClientIn struct {
@@ -490,6 +499,11 @@ func (r *clientRegistry) create(in newClientIn) (*storedClient, string, error) {
 		return nil, "", err
 	}
 	if err := r.commitLocked(map[string]*storedClient{id: c}); err != nil {
+		if errors.Is(err, errRegistryFileNotWritten) {
+			// Stored and served: the caller gets the client and its one secret
+			// with the error, and decides what to say.
+			return c, secret, err
+		}
 		return nil, "", err
 	}
 	return c, secret, nil
