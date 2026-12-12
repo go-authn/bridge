@@ -138,6 +138,7 @@ func TestTheSameActionOnAnotherClientIsAnotherPrompt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	_, _, e.genBase = e.reg.describe("") // made before the audit's life, like the first
 	st, h1, ch1 := e.begin(e.sess, e.probeReq("a"))
 	if st != http.StatusOK {
 		t.Fatal(st, h1)

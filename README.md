@@ -737,7 +737,9 @@ chain that ends below the registry's current generation is reported ("the
 registry has changed since the newest record of the audit chain"), also after a
 restart; the same check shows a change made without a record. Second, the
 process remembers the newest head it verified or wrote and reports an older one.
-Not covered: that second check is lost at a restart, and the first does not see
+Not covered: that second check is lost at a restart (an earlier head put back
+with the newest records removed reads as sound afterwards, and no
+administrator action reads the chain's age yet), and the first does not see
 a replay that hides only records of actions that left the registry unchanged.
 Whoever can rewrite both the registry file and the audit rows and head remains
 the documented residual. A change whose record could not be stored leaves the
@@ -747,7 +749,12 @@ damaged chain. The offline `clients disable`, `delete`, `requarantine` and
 credential and address `cli`); they refuse a damaged chain, except
 `accept-rollback`, the way out of a rollback. The clients list shows the
 broken-chain alert as the client's page does. Deleting the records AND
-the head leaves what looks like a fresh chain, which only the logs reveal. A
+the head of a registry that has changed is a fault too, not a fresh start: the
+chain restarts only when an operator runs `authn-bridge clients audit-start`,
+once, which refuses while any record or head exists (a registry that changed
+before the audit existed needs it once as well). The mark of what an
+administrator was shown is signed; one that does not verify counts as nothing
+seen. A
 chain with anything wrong is never extended or written over: client changes are
 refused (503, nothing changed) until an operator repairs the state table. An
 audit record that cannot be stored after a change ran is a 500 that says the

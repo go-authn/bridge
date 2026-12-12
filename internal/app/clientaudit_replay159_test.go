@@ -210,6 +210,9 @@ func TestTheOfflineCommandsLeaveAuditRows(t *testing.T) {
 		return &cp, nil
 	}
 	r.lease.release()
+	if err := run("audit-start"); err != nil {
+		t.Fatal(err)
+	}
 	for _, args := range [][]string{{"disable", c.ID}, {"requarantine", c.ID}, {"accept-rollback"}, {"delete", c.ID}} {
 		if args[0] == "accept-rollback" {
 			// A registry that lost its file is a rollback.

@@ -161,6 +161,13 @@ func (a *clientAudit) chainLocked(checkGen bool) (out []auditEntry, problem stri
 	if head != nil && len(keys) == 0 {
 		problem = "every record of the audit chain is missing"
 	}
+	// A registry past generation 0 has had changes, each of which leaves a record
+	// and an anchor: neither is a chain that was removed, not one that never began.
+	// A registry that predates the audit starts its chain by an explicit, signed
+	// genesis record (`clients audit-start`), never by itself.
+	if checkGen && head == nil && problem == "" && len(keys) == 0 && a.gen != nil && a.busy.Load() == 0 && a.gen() > 0 {
+		problem = "the registry has changed but the audit chain is empty and has no anchor: it was removed, or it was never started (`authn-bridge clients audit-start`)"
+	}
 	out = make([]auditEntry, 0, len(keys))
 	prevMAC, prevSeq := "", uint64(0)
 	for i, k := range keys {
@@ -264,9 +271,39 @@ func (a *clientAudit) writable() error {
 func (a *clientAudit) append(row *auditRow) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	return a.appendLocked(row, false)
+}
+
+// startChain writes the genesis record of a registry that has none: only on a
+// chain with no anchor and no record at all. The record carries the registry's
+// generation, signed, so that the chain begins there on purpose; an operator
+// runs it once, offline, for a registry that predates the audit. The newest
+// anchor this process remembers is forgotten: it is the operator's act.
+func (a *clientAudit) startChain(row *auditRow) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	rows, _, err := a.p.load(clientAuditKind, a.now())
+	if err != nil {
+		return err
+	}
+	heads, _, err := a.p.load(clientAuditHeadKind, a.now())
+	if err != nil {
+		return err
+	}
+	if len(rows) > 0 || len(heads) > 0 {
+		return errors.New("the audit chain already exists (or its remains do): it is not started again")
+	}
+	a.high = 0
+	return a.appendLocked(row, true)
+}
+
+func (a *clientAudit) appendLocked(row *auditRow, genesis bool) error {
 	have, err := a.extendableLocked(false)
 	if err != nil {
 		return err
+	}
+	if genesis && len(have) != 0 {
+		return errors.New("the audit chain already exists: it is not started again")
 	}
 	n := len(have)
 	row.V, row.Seq, row.At, row.Prev = clientAuditV, 1, a.now().Unix(), ""
@@ -384,12 +421,33 @@ func (a *clientAudit) seen(admin string) (uint64, error) {
 	if err != nil {
 		return 0, err
 	}
-	n, _ := strconv.ParseUint(string(rows[hashedAdmin(admin)]), 10, 64)
-	return n, nil
+	// A mark that is not ours (its MAC fails, or it is not a mark) shows nothing as
+	// seen: the administrator is told of every change again, never of fewer.
+	raw := rows[hashedAdmin(admin)]
+	if raw == nil || verifyRow(a.key, clientAuditSeenKind, hashedAdmin(admin), raw) != nil {
+		return 0, nil
+	}
+	var m seenMark
+	if json.Unmarshal(raw, &m) != nil {
+		return 0, nil
+	}
+	return m.Seq, nil
+}
+
+// seenMark is the stored form of what an administrator was shown; it is MAC'd
+// like the chain, so that a writer of the store cannot hide changes from them.
+type seenMark struct {
+	Seq uint64 `json:"seq"`
+	MAC string `json:"mac"`
 }
 
 func (a *clientAudit) markSeen(admin string, seq uint64) error {
-	return a.p.put(clientAuditSeenKind, hashedAdmin(admin), []byte(strconv.FormatUint(seq, 10)), registryExpiry)
+	m := seenMark{Seq: seq}
+	raw, err := signRow(a.key, clientAuditSeenKind, hashedAdmin(admin), &m, func(s string) { m.MAC = s })
+	if err != nil {
+		return err
+	}
+	return a.p.put(clientAuditSeenKind, hashedAdmin(admin), raw, registryExpiry)
 }
 
 // unseen is how many changes by other administrators the administrator has not
