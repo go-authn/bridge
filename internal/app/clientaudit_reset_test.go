@@ -185,6 +185,17 @@ func TestFirstChangesOnAnEmptyChainAreBothRecorded(t *testing.T) {
 	e.onlyAliceAndBob()
 	e.wipeChain()
 	e.reg.audit.high = 0
+	// Both changes were made before either record: the registry is two
+	// generations ahead of the chain.
+	e.genBase = 0
+	for _, st := range []string{clientDisabled, clientActive} {
+		if err := e.reg.setStatus(e.client, "ops", st); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, _, g := e.reg.describe(""); g < 2 {
+		t.Fatalf("generation = %d, want 2 or more", g)
+	}
 	counts := []int{}
 	for i := 0; i < 2; i++ {
 		if err := e.reg.audit.append(&auditRow{Admin: "alice", Action: "probe", Credential: "x", Addr: "x"}); err != nil {
