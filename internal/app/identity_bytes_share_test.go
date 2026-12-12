@@ -89,4 +89,8 @@ func TestAMergeOfRowsOfOneInstitutionIsHeldToWhatItAddsNotToWhatItReplaces(t *te
 	if r.bytes != after {
 		t.Errorf("the record holds %d bytes, A alone %d", r.bytes, after)
 	}
+	// A row that is gone leaves no entry of its institutions behind.
+	if len(r.idpsOf) != len(r.size) {
+		t.Errorf("%d rows hold institutions, %d rows are held", len(r.idpsOf), len(r.size))
+	}
 }
