@@ -34,7 +34,8 @@ func strictCutGrant(t *testing.T) (*fixture, adminv1.AdminServiceClient, *oauth2
 }
 
 // Twenty refusals of one kept token are one line, as the refusals at the login
-// are: the counter counts them all.
+// are: the throttle lets one line through per window and the counter counts
+// them all (TestAThrottledRefusalOfAnotherPersonIsStillCounted).
 func TestTheRefusalOfAKeptRefreshTokenIsLoggedOncePerWindow(t *testing.T) {
 	f, _, tok := strictCutGrant(t)
 	var logs bytes.Buffer

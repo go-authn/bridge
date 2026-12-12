@@ -101,6 +101,8 @@ func (s *server) rotate(w http.ResponseWriter, r *http.Request, client *clientBl
 		// spent and its family revoked), or a wrong client could tell a live
 		// grant of a disabled person from a bogus token.
 		if why := s.refused(peek.who); why == refusalUnlinked && peek.client.ID == client.ID {
+			// Every refusal is counted, as at the login; the line is throttled.
+			s.counters.inc("bridge_guard_refusals_total", "unlinked")
 			if s.refusalLogDue("token", peek.who, why) {
 				s.logf("token: %s: %s (%s via %s)", errDisabled, why, orUnnamed(peek.who.username), peek.who.idp)
 			}
