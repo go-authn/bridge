@@ -197,13 +197,14 @@ func TestAnEnableChecksTheRedirectURIsAgain(t *testing.T) {
 			if name == "issuer" {
 				uri = "https://" + e.reg.issuerHost + "/cb"
 			}
+			e.client = e.must("create", "", goodCreate())["id"].(string)
 			e.must("disable", e.client, nil)
 			err := e.reg.change(e.client, "bob", func(c *storedClient, _ time.Time) error { c.RedirectURIs = []string{uri}; return nil })
 			if err != nil {
 				t.Skipf("the registry itself refuses this row: %v", err)
 			}
 			before := e.state()
-			if st, body, _ := e.act("enable", e.client, nil); st != http.StatusUnprocessableEntity {
+			if st, body, _ := e.act("enable", e.client, map[string]string{"rotate": "1"}); st != http.StatusUnprocessableEntity {
 				t.Fatalf("%d %s", st, body)
 			}
 			if after := e.state(); after != before {
