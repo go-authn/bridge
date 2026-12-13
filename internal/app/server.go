@@ -96,6 +96,8 @@ type server struct {
 	logouts   *ttl[*pendingLogout]
 	rotated   *ttl[string]
 	families  *ttl[[]string]
+	// rotating holds the grants of the rotations being served (refresh.go).
+	rotating rotations
 
 	// localLimit counts the refused passkey ceremonies of the local login
 	// (local.go), passkeys is the credentials and invitations in the state

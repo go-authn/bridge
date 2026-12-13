@@ -164,10 +164,15 @@ func (s *server) revokeIdP(entityID string) (revoked, error) {
 func (s *server) revokeMatching(match func(username, idp, subject string) bool) revoked {
 	var r revoked
 	var families, rts []string
-	s.refresh.each(func(rt string, g *refreshGrant) {
+	// The families of rotations being served too: their token is in no store.
+	// Revoked here, the rotation finds its family gone and takes back what it
+	// made (rotate).
+	s.eachRefresh(func(rt string, g *refreshGrant) {
 		if match(g.who.username, g.who.idp, g.who.subject) {
 			families = append(families, g.family)
-			rts = append(rts, rt)
+			if rt != "" {
+				rts = append(rts, rt)
+			}
 		}
 	})
 	for _, rt := range rts {
