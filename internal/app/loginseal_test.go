@@ -3,6 +3,8 @@
 package app
 
 import (
+	"bytes"
+	"encoding/base64"
 	"io"
 	"net/http"
 	"net/url"
@@ -44,7 +46,14 @@ func TestASealedLoginCannotBeChanged(t *testing.T) {
 	b := newBrowser(t)
 	location(t, b.get(r.authURL()))
 	v := b.cookieOf(f.s.cfg.Issuer)
-	if v == "" || strings.Contains(v, f.redirect) || strings.Contains(v, "web") {
+	// "web" is three base64 characters, which a long random cookie
+	// contains now and then; look for it in the sealed bytes instead,
+	// where three given bytes are about a million times rarer.
+	raw, derr := base64.RawURLEncoding.DecodeString(v)
+	if derr != nil {
+		raw = []byte(v)
+	}
+	if v == "" || strings.Contains(v, f.redirect) || bytes.Contains(raw, []byte("web")) {
 		t.Fatalf("the cookie is empty, or carries the login in the clear: %q", v)
 	}
 	flipped := []byte(v)
