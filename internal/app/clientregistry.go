@@ -666,16 +666,24 @@ func (s *server) clientByID(id string) (*clientBlock, bool) {
 // is as it was (the configuration is read once); a stored one is looked up, and
 // any failure is errClientGone.
 func (s *server) stillThere(c *clientBlock) error {
+	_, err := s.stillThereBlock(c)
+	return err
+}
+
+// stillThereBlock is stillThere that also returns the block it found, nil for a
+// block with nothing to look up.
+func (s *server) stillThereBlock(c *clientBlock) (*clientBlock, error) {
 	if c == nil || !c.stored {
-		return nil
+		return nil, nil
 	}
 	if s.clients == nil {
-		return errClientGone
+		return nil, errClientGone
 	}
-	if _, err := s.clients.lookup(c.ID); err != nil {
-		return fmt.Errorf("%w: %s: %v", errClientGone, c.ID, err)
+	cur, err := s.clients.lookup(c.ID)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %s: %v", errClientGone, c.ID, err)
 	}
-	return nil
+	return cur, nil
 }
 
 // stillAnswers is stillThere for a block the client has just authenticated with:
@@ -684,15 +692,12 @@ func (s *server) stillThere(c *clientBlock) error {
 // may have used (RFC 6749 6, OWASP ASVS V4): an exchange that authenticated with
 // it before the rotation must not hand out a token after it.
 func (s *server) stillAnswers(c *clientBlock) error {
-	if err := s.stillThere(c); err != nil {
+	cur, err := s.stillThereBlock(c)
+	if err != nil {
 		return err
 	}
-	if c == nil || !c.stored || c.secretHash == "" {
+	if cur == nil || c.secretHash == "" {
 		return nil
-	}
-	cur, err := s.clients.lookup(c.ID)
-	if err != nil {
-		return fmt.Errorf("%w: %s: %v", errClientGone, c.ID, err)
 	}
 	for _, h := range []string{c.secretHash, c.secretHashPrev} {
 		if h != "" && (h == cur.secretHash || h == cur.secretHashPrev) {
