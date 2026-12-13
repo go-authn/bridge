@@ -292,7 +292,8 @@ jobs:
           # IdP and federation) runs past go test's default ten minutes: s390x
           # took ~11 and arm more than 10 once the fixture tests stopped
           # skipping without xmlsec1 (go-authn/bridge#81). The native lanes
-          # keep the default, which would catch a real hang there.
+          # (amd64, arm64, 386) pass -timeout=20m: twice the default, still
+          # short enough to catch a real hang there.
           case "${{ matrix.goarch }}" in
             amd64|arm64) go test -count=1 -timeout=20m ./... ;;
             riscv64) e="$(qemu_for riscv64)" || exit 1; echo "running riscv64 under $e"; GOARCH=riscv64 go test -count=1 -timeout=90m -exec="$e" ./... ;;
