@@ -84,6 +84,20 @@ func TestARevocationDuringARotationEndsItsFamily(t *testing.T) {
 	}
 }
 
+// A person known only by the grant being rotated is still named by it.
+func TestSubjectsOfSeesAGrantBeingRotated(t *testing.T) {
+	f := newFixture(t, deviceClients)
+	until := time.Now().Add(time.Hour)
+	f.s.refresh.put("h", &refreshGrant{family: "fam", until: until, who: &person{username: "carol@x.example", subject: "sub-carol"}}, until)
+	if _, ok := f.s.takeRefresh("h"); !ok {
+		t.Fatal("takeRefresh found nothing")
+	}
+	got := f.s.subjectsOf("carol@x.example")
+	if len(got) != 1 || got[0] != "sub-carol" {
+		t.Fatalf("subjectsOf = %q, want the subject of the grant being rotated", got)
+	}
+}
+
 // A token taken is retired in the same step: a second request that finds it
 // neither in the store nor retired would be refused without its family being
 // revoked.

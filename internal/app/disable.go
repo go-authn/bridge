@@ -686,7 +686,7 @@ func (s *server) subjectsOf(name string) []string {
 		return nil
 	}
 	seen := map[string]bool{}
-	s.refresh.each(func(_ string, g *refreshGrant) {
+	s.eachRefresh(func(_ string, g *refreshGrant) { // a grant being rotated names its person too
 		if g.who.subject == "" || seen[g.who.subject] {
 			return
 		}
