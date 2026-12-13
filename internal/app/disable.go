@@ -55,7 +55,51 @@ type disabledEntry struct {
 	// them whether or not anything of theirs is live here (refused computes
 	// their public and pairwise subs).
 	Sub string `json:"sub,omitempty"`
+	// Mode is how far the entry reaches for what the record cannot link to
+	// the person (guardStrict, guardLinkedOnly); empty, as in an entry made
+	// before the field, is linked-only (guardMode): what such an entry did
+	// when it was made, and never a lockout on upgrade. Start-up alerts on
+	// each one (warnUnlinkedEntries). A file written before this
+	// field may hold "idps": it is ignored (it narrowed the guard by an
+	// unscoped username match, which a homonym could steer).
+	Mode string `json:"mode,omitempty"`
 }
+
+// The two modes of a person entry. Both refuse every login the record links to
+// the person, under any of their usernames, identifiers or subs.
+//
+//   - guardStrict is fail-closed. A login is also refused, at every
+//     institution, while the record cannot link it to a username released by
+//     its own institution: an identifier never seen cannot be shown NOT to be
+//     the disabled person's, whose IdP releases another at the next login.
+//     The price is that nobody new, nobody the record has forgotten (a
+//     restart with no state block), and nobody an IdP knows only by an
+//     opaque identifier gets in while the entry lasts.
+//   - guardLinkedOnly refuses only what the record links to the person and
+//     never anybody else. The limit is inherent: a second row the record
+//     never tied to the first (two identifiers never seen together, an
+//     identifier released for the first time after the disable) cannot be
+//     refused, so a person who changes identifier gets back in.
+const (
+	guardStrict     = "strict"
+	guardLinkedOnly = "linked-only"
+	// defaultGuardMode is the mode a NEW entry made without one is given, and
+	// stored explicitly. One line to change the default of a deployment. An
+	// entry that holds no mode (written before the field) is not this one: it
+	// is linked-only.
+	defaultGuardMode = guardStrict
+)
+
+// guardMode is the entry's mode: linked-only when it holds none (an entry
+// from before the field).
+func (e disabledEntry) guardMode() string {
+	if e.Mode == "" {
+		return guardLinkedOnly
+	}
+	return e.Mode
+}
+
+func validGuardMode(m string) bool { return m == guardStrict || m == guardLinkedOnly }
 
 func (e disabledEntry) inForce(now time.Time) bool {
 	return e.Until.IsZero() || now.Before(e.Until)
@@ -103,6 +147,9 @@ func loadDisabled(path string) (*disabledList, error) {
 		if o, ok := people[k]; ok {
 			// One person twice: never-ending wins, else the later end.
 			e.Subjects = append(e.Subjects, o.Subjects...)
+			if o.guardMode() == guardStrict || e.guardMode() == guardStrict {
+				e.Mode = guardStrict // the stricter wins
+			}
 			if o.Until.IsZero() || (!e.Until.IsZero() && o.Until.After(e.Until)) {
 				e.Until = o.Until
 			}
@@ -186,6 +233,56 @@ func (s *disabledList) set(idp bool, key string, e disabledEntry, now time.Time)
 	return nil
 }
 
+// setPerson records a person entry as one locked step, and returns what was
+// stored. An entry made without a mode keeps the mode of the entry in force
+// for the same person (disabling again must not turn a linked-only entry
+// strict, nor the reverse); with none in force it is given defaultGuardMode,
+// stored explicitly, so that the file says what it does.
+func (s *disabledList) setPerson(key string, e disabledEntry, now time.Time) (disabledEntry, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	old, had := s.People[key]
+	if e.Mode == "" {
+		if had && old.inForce(now) {
+			// As stored, not as read: an entry from before the field stays one
+			// (it still acts linked-only, and start-up still says to switch it).
+			e.Mode = old.Mode
+		} else {
+			e.Mode = defaultGuardMode
+		}
+	}
+	s.People[key] = e
+	if err := s.saveLocked(now); err != nil {
+		if had {
+			s.People[key] = old
+		} else {
+			delete(s.People, key)
+		}
+		return disabledEntry{}, err
+	}
+	return e, nil
+}
+
+// setMode changes the mode of the person entry in force, as one locked step
+// (an EnablePerson racing it cannot be undone by it). It says whether one was
+// in force.
+func (s *disabledList) setMode(key, mode string, now time.Time) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	e, ok := s.People[key]
+	if !ok || !e.inForce(now) {
+		return false, nil
+	}
+	old := e
+	e.Mode = mode
+	s.People[key] = e
+	if err := s.saveLocked(now); err != nil {
+		s.People[key] = old
+		return false, err
+	}
+	return true, nil
+}
+
 // lift removes an entry and saves; it says whether one was in force.
 func (s *disabledList) lift(idp bool, key string, now time.Time) (bool, error) {
 	s.mu.Lock()
@@ -204,25 +301,6 @@ func (s *disabledList) lift(idp bool, key string, now time.Time) (bool, error) {
 		return false, err
 	}
 	return old.inForce(now), nil
-}
-
-// person and idp say whether an entry is in force.
-func (s *disabledList) person(username, subject string, now time.Time) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if username != "" {
-		if e, ok := s.People[oidc.ASCIILower(username)]; ok && e.inForce(now) {
-			return true
-		}
-	}
-	if subject != "" {
-		for _, e := range s.People {
-			if e.inForce(now) && slices.Contains(e.Subjects, subject) {
-				return true
-			}
-		}
-	}
-	return false
 }
 
 func (s *disabledList) idp(entityID string, now time.Time) bool {
@@ -278,17 +356,148 @@ func (s *server) refused(who *person) string {
 		// A local account is held to the file as a federated person is to the
 		// configuration: delete it there and what it bought stops with it.
 		return "account removed"
-	case s.disabled.person(who.username, who.subject, now):
+	case s.disabledPerson(who, now):
 		return "person disabled"
-	case s.disabledBySub(who, now):
-		return "person disabled"
+	case s.disabled.strict(now) && !s.isLocal(who) && !s.identities.namedAt(who, who.idp):
+		// A strict entry reaches grants already issued as it reaches a new
+		// login: a row the record does not tie to a username at its own
+		// institution cannot be shown NOT to be the disabled person's. Nothing
+		// is logged or counted here (refused is asked at every use of a grant):
+		// loginRefused does, at a login.
+		return refusalUnlinked
 	}
 	return ""
+}
+
+// disabledPerson says whether who is a person disabled, under any username
+// or identifier recorded for them (identities.go), or under a sub any of those
+// is known by.
+func (s *server) disabledPerson(who *person, now time.Time) bool {
+	if !s.disabled.anyPerson(now) {
+		return false
+	}
+	names, ids := s.identities.closure(who)
+	return s.disabled.personAny(names, ids, now) || s.disabledBySub(ids, now)
+}
+
+// loginRefused is refused at the end of a login, in this order:
+//
+//  1. the disabled list, under every identifier recorded with the login's. A
+//     refused login records nothing: it must not tie a person to anybody.
+//  2. the guard, while an entry in guardStrict mode is in force. What a record
+//     holds is identifiers seen together; an identifier it has never seen
+//     cannot be shown NOT to be a disabled person's. So a login is let in only
+//     when the record ties it to a username released by its own institution
+//     (identities.namedAt): known under an opaque identifier alone is not
+//     enough, as the IdP may release the disabled person's next eptid in a
+//     row that holds no username. This is the same at every institution: a
+//     homonym recorded elsewhere does not narrow it.
+//  3. the record. It cannot be written (full, too many identifiers, an
+//     institution at its quota): under a strict entry that login is refused
+//     rather than let in unrecorded; under linked-only entries it is let in,
+//     and the alert says so.
+//
+// A refusal of 2 or 3 is not "person disabled": the person is not known to be
+// the disabled one, and the operator needs to tell the two apart (log, metric).
+// Local accounts (isLocal) and the admin socket are not guarded.
+func (s *server) loginRefused(who *person) string {
+	if why := s.refused(who); why == refusalUnlinked {
+		return s.guardRefusal(who, refusalUnlinked, nil)
+	} else if why != "" || s.isLocal(who) {
+		return why
+	}
+	strict := s.disabled.strict(s.now())
+	if err := s.identities.observe(who); err != nil {
+		s.logf("identities: ALERT: cannot record the identifiers of a login via %s: %v", who.idp, err)
+		if strict {
+			return s.guardRefusal(who, refusalUnrecorded, err)
+		}
+	}
+	return ""
+}
+
+// What a guard refuses a login for: not a disabled person, but a person the
+// record cannot vouch for while a strict entry is in force.
+const (
+	refusalUnlinked   = "not linked to a known person"
+	refusalUnrecorded = "cannot be recorded"
+)
+
+// guardRefusal logs and counts a guard refusal, and returns its reason.
+func (s *server) guardRefusal(who *person, reason string, err error) string {
+	metric := "unlinked"
+	if reason == refusalUnrecorded {
+		metric = "unrecorded"
+	}
+	s.counters.inc("bridge_guard_refusals_total", metric)
+	if !s.guardLogDue(who.idp + "\x00" + reason) {
+		return reason
+	}
+	if err != nil {
+		s.logf("guard: refused a login via %s: %s while a strict disable is in force: %v (further ones in the next %s are only counted)", who.idp, reason, err, guardLogWindow)
+	} else {
+		s.logf("guard: refused a login via %s: %s while a strict disable is in force (further ones in the next %s are only counted)", who.idp, reason, guardLogWindow)
+	}
+	return reason
+}
+
+// refusalLogDue says whether the line that says a login (site: "login" or
+// "account") was refused is to be written. A refusal by the guard is one a
+// whole campus can meet at once, and guardRefusal has said it: its second line,
+// at the login that ends it, is written once per window as the first is. A
+// person who is disabled is logged every time, as before.
+func (s *server) refusalLogDue(site string, who *person, why string) bool {
+	if why != refusalUnlinked && why != refusalUnrecorded {
+		return true
+	}
+	return s.guardLogDue(site + "\x00" + who.idp + "\x00" + why)
+}
+
+// guardLogWindow is the least time between two log lines for the same IdP and
+// reason; guardLogKeys bounds the keys held (a hostile IdP cannot grow them).
+const (
+	guardLogWindow = time.Minute
+	guardLogKeys   = 256
+)
+
+// guardLogDue says whether a guard refusal under key is to be logged now, and
+// notes it. The counter counts every refusal whatever this says.
+func (s *server) guardLogDue(key string) bool {
+	now := s.now()
+	s.guardLogMu.Lock()
+	defer s.guardLogMu.Unlock()
+	if last, ok := s.guardLogged[key]; ok && now.Sub(last) < guardLogWindow {
+		return false
+	}
+	if s.guardLogged == nil {
+		s.guardLogged = map[string]time.Time{}
+	}
+	if len(s.guardLogged) >= guardLogKeys {
+		for k, t := range s.guardLogged {
+			if now.Sub(t) >= guardLogWindow {
+				delete(s.guardLogged, k)
+			}
+		}
+		if len(s.guardLogged) >= guardLogKeys {
+			return false
+		}
+	}
+	s.guardLogged[key] = now
+	return true
 }
 
 // disablePerson records the entry, then revokes. In that order: a
 // grant racing the revocation meets the entry in issue().
 func (s *server) disablePerson(username, reason, by string, until time.Time) (disabledEntry, revoked, error) {
+	return s.disablePersonAs(username, reason, by, until, "")
+}
+
+// disablePersonAs is disablePerson in a mode (guardStrict, guardLinkedOnly;
+// "" is defaultGuardMode).
+func (s *server) disablePersonAs(username, reason, by string, until time.Time, mode string) (disabledEntry, revoked, error) {
+	if mode != "" && !validGuardMode(mode) {
+		return disabledEntry{}, revoked{}, fmt.Errorf("%w: guard must be %q or %q", errBadDisable, guardStrict, guardLinkedOnly)
+	}
 	name := username // as typed: a sub is case-sensitive
 	username = s.normUsername(username)
 	now := s.now()
@@ -298,16 +507,112 @@ func (s *server) disablePerson(username, reason, by string, until time.Time) (di
 	if !until.IsZero() && !until.After(now) {
 		return disabledEntry{}, revoked{}, fmt.Errorf("%w: it would already have ended", errBadDisable)
 	}
-	e := disabledEntry{Reason: reason, By: by, Since: now, Until: until, Subjects: s.subjectsOf(name)}
+	e := disabledEntry{Reason: reason, By: by, Since: now, Until: until, Subjects: s.entrySubjects(name), Mode: mode}
 	if !strings.Contains(name, "@") {
 		e.Sub = name
 	}
-	if err := s.disabled.set(false, username, e, now); err != nil {
+	e, err := s.disabled.setPerson(username, e, now)
+	if err != nil {
 		return disabledEntry{}, revoked{}, err
 	}
-	s.logf("disabled %s (%d known identities) by %s until %s: %s", username, len(e.Subjects), by, untilText(until), reason)
+	s.logf("disabled %s (%d known identities, guard %s) by %s until %s: %s", username, len(e.Subjects), e.guardMode(), by, untilText(until), reason)
+	if w := e.unlinkedWarning(username); w != "" {
+		s.logf("disabled %s: WARNING: %s", username, w)
+	}
 	r, err := s.revokePerson(username, e.Subjects...)
+	if e.guardMode() == guardStrict {
+		// After the revocation: what is counted is what the guard cuts that the
+		// entry did not name (a session bought before the record held anything).
+		r.cut = s.strictCut()
+		if r.cut > 0 {
+			s.logf("disabled %s: WARNING: %s", username, strictCutWarning(r.cut))
+		}
+	}
 	return e, r, err
+}
+
+// strictCut counts the live grants a strict entry refuses: the refresh and
+// access tokens held for a row the record does not tie to a username at its
+// own institution. A refresh token among them is kept (refresh.go decides the
+// guard before it takes the token), and works again if the entry is lifted or
+// set linked-only.
+func (s *server) strictCut() int {
+	n := 0
+	unnamed := func(who *person) bool {
+		return !s.isLocal(who) && !s.identities.namedAt(who, who.idp)
+	}
+	s.refresh.each(func(_ string, g *refreshGrant) {
+		if unnamed(g.who) {
+			n++
+		}
+	})
+	s.issued.each(func(_ string, it issuedToken) {
+		if it.idp != "" && unnamed(it.who()) {
+			n++
+		}
+	})
+	return n
+}
+
+// strictCutWarning is what the operator is told when a strict entry cuts live
+// grants of people it does not name.
+func strictCutWarning(n int) string {
+	return fmt.Sprintf("being strict, this entry refuses %d live grants (refresh and access tokens) of people the record does not tie to a username at their own institution, whom it does not name; they work again when the entry ends, or is set linked-only with SetGuard", n)
+}
+
+// unlinkedWarning says what an entry that links nothing does not do, or "".
+// Said in the log and in the answer to the operator: an entry that lists no
+// identifier is found only by the username (or sub) typed.
+func (e disabledEntry) unlinkedWarning(username string) string {
+	if len(e.Subjects) > 0 {
+		return ""
+	}
+	if e.guardMode() == guardStrict {
+		return fmt.Sprintf("nothing is recorded for %q: the entry matches that username (or sub) only, and, being strict, refuses every login the record cannot link to a username at its own institution", username)
+	}
+	return fmt.Sprintf("nothing is recorded for %q: the entry matches that username (or sub) only, and, being linked-only, refuses nobody else: another identifier of the same person is let in", username)
+}
+
+// setGuard changes the mode of the person entry in force, an entry made before
+// the field included. It says whether one was found and, when the mode is
+// strict, how many live grants that refuses (strictCut), in the log and to the
+// caller as DisablePerson does.
+func (s *server) setGuard(username, mode, by string) (bool, int, error) {
+	if !validGuardMode(mode) {
+		return false, 0, fmt.Errorf("%w: guard must be %q or %q", errBadDisable, guardStrict, guardLinkedOnly)
+	}
+	username = s.normUsername(username)
+	ok, err := s.disabled.setMode(username, mode, s.now())
+	if err != nil || !ok {
+		return false, 0, err
+	}
+	s.logf("disabled %s: guard set to %s by %s", username, mode, by)
+	cut := 0
+	if mode == guardStrict {
+		cut = s.strictCut()
+		if cut > 0 {
+			s.logf("disabled %s: WARNING: %s", username, strictCutWarning(cut))
+		}
+	}
+	return true, cut, nil
+}
+
+// warnUnlinkedEntries logs, at start-up, what the operator has to decide:
+//   - an entry from before the field (no mode) loaded as linked-only, never
+//     strict, so an upgrade locks nobody out; the ALERT names it and says how
+//     to switch it to strict once the identifier record is populated;
+//   - a strict entry that lists no identifier.
+func (s *server) warnUnlinkedEntries() {
+	people, _ := s.disabled.list(s.now())
+	for _, p := range people {
+		if p.Mode == "" {
+			s.logf("disabled %s: ALERT: this entry was made before disabling had a guard mode and is linked-only (it refuses what the record links to the person, nobody else): another identifier of the same person is let in. Once the identifier record is populated (the person has logged in since the upgrade, or you know the identifiers), switch it with SetGuard to strict (guard %q) to refuse every login the record cannot link to a username at its own institution", p.key, guardStrict)
+			continue
+		}
+		if len(p.Subjects) == 0 && p.guardMode() == guardStrict {
+			s.logf("disabled %s: WARNING: strict, with no identifier recorded: every login the record cannot link to a username at its institution is refused until it ends; set it linked-only to refuse only what is linked", p.key)
+		}
+	}
 }
 
 func (s *server) enablePerson(username, by string) (bool, error) {
@@ -411,6 +716,34 @@ func (s *server) subjectsOf(name string) []string {
 	return out
 }
 
+// entrySubjects are what a disabled entry lists: subjectsOf (what is live here)
+// and every identifier ever recorded for the person (identities.go), as what
+// the IdP releases next is not what it released when the grants were made.
+// Revocation keeps to subjectsOf: nothing is live under the others.
+func (s *server) entrySubjects(name string) []string {
+	out := s.subjectsOf(name)
+	var subsOf func(id string) []string
+	if !strings.Contains(name, "@") { // an address is not a sub
+		subsOf = func(id string) []string {
+			subs := []string{(&person{subject: id}).sub(s.cfg.salt, &clientBlock{Subject: "public"})}
+			for i := range s.cfg.Clients {
+				if c := &s.cfg.Clients[i]; c.Subject == "pairwise" {
+					subs = append(subs, (&person{subject: id}).sub(s.cfg.salt, c))
+				}
+			}
+			return subs
+		}
+	}
+	recorded := s.identities.subjectsFor(name, subsOf)
+	for _, id := range recorded {
+		if !slices.Contains(out, id) {
+			out = append(out, id)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
 func untilText(t time.Time) string {
 	if t.IsZero() {
 		return "enabled again"
@@ -423,17 +756,81 @@ func untilText(t time.Time) string {
 // Computed, not looked up, so that it matches a person nothing of whom is
 // live here -- the case disabling by sub exists for, a person whose IdP
 // releases no username.
-func (s *server) disabledBySub(who *person, now time.Time) bool {
+func (s *server) disabledBySub(ids []string, now time.Time) bool {
 	subs := s.disabled.subs(now)
-	if len(subs) == 0 || who.subject == "" {
+	if len(subs) == 0 {
 		return false
 	}
-	if slices.Contains(subs, who.sub(s.cfg.salt, &clientBlock{Subject: "public"})) {
-		return true
-	}
-	for i := range s.cfg.Clients {
-		if c := &s.cfg.Clients[i]; c.Subject == "pairwise" && slices.Contains(subs, who.sub(s.cfg.salt, c)) {
+	for _, id := range ids {
+		who := &person{subject: id}
+		if id == "" {
+			continue
+		}
+		if slices.Contains(subs, who.sub(s.cfg.salt, &clientBlock{Subject: "public"})) {
 			return true
+		}
+		for i := range s.cfg.Clients {
+			if c := &s.cfg.Clients[i]; c.Subject == "pairwise" && slices.Contains(subs, who.sub(s.cfg.salt, c)) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// strict says whether a person entry in guardStrict mode is in force.
+func (s *disabledList) strict(now time.Time) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, e := range s.People {
+		if e.inForce(now) && e.guardMode() == guardStrict {
+			return true
+		}
+	}
+	return false
+}
+
+// get is the person entry in force under username (folded).
+func (s *disabledList) get(username string, now time.Time) (disabledEntry, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	e, ok := s.People[oidc.ASCIILower(username)]
+	if !ok || !e.inForce(now) {
+		return disabledEntry{}, false
+	}
+	return e, true
+}
+
+// anyPerson says whether any person entry is in force.
+func (s *disabledList) anyPerson(now time.Time) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, e := range s.People {
+		if e.inForce(now) {
+			return true
+		}
+	}
+	return false
+}
+
+// personAny says whether an entry in force is under any of these usernames
+// (folded) or lists any of these identifiers.
+func (s *disabledList) personAny(names, ids []string, now time.Time) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, n := range names {
+		if e, ok := s.People[oidc.ASCIILower(n)]; ok && e.inForce(now) {
+			return true
+		}
+	}
+	for _, e := range s.People {
+		if !e.inForce(now) {
+			continue
+		}
+		for _, id := range ids {
+			if slices.Contains(e.Subjects, id) {
+				return true
+			}
 		}
 	}
 	return false

@@ -34,6 +34,8 @@ service AdminService {
   // the next restart is worse than one never disabled.
   rpc DisablePerson(DisablePersonRequest) returns (DisablePersonResponse);
   rpc EnablePerson(EnablePersonRequest) returns (EnablePersonResponse);
+  // SetGuard switches the mode of a person entry in force, without lifting it.
+  rpc SetGuard(SetGuardRequest) returns (SetGuardResponse);
   // DisableIdP stops everybody logging in through one institution, and
   // revokes what its people still hold. Metadata refreshes do not lift it.
   rpc DisableIdP(DisableIdPRequest) returns (DisableIdPResponse);
@@ -163,6 +165,9 @@ message Disabled {
   google.protobuf.Timestamp since = 5;
   // until is when it lapses; absent, never.
   google.protobuf.Timestamp until = 6;
+  // guard is a person entry's mode: "strict" or "linked-only" (see
+  // DisablePersonRequest.guard). Empty for an institution.
+  string guard = 7;
 }
 
 message DisablePersonRequest {
@@ -171,11 +176,43 @@ message DisablePersonRequest {
   string reason = 2;
   // until is when it lapses; absent, it lasts until EnablePerson.
   google.protobuf.Timestamp until = 3;
+  // guard chooses what the entry refuses beyond the person's recorded
+  // identifiers. "strict" also refuses, at every institution, a login that
+  // nothing recorded links to a named person there: an identifier the person's
+  // institution has not released before cannot be shown NOT to be theirs, so
+  // new people there wait until the entry ends. "linked-only" refuses only
+  // what the record links to the person, and never anybody else; a second
+  // identifier of the person that was never seen beside the first gets in.
+  // Empty is the provider's default.
+  string guard = 4;
 }
 
 message DisablePersonResponse {
   Disabled disabled = 1;
   Revoked revoked = 2;
+  // warnings are what the operator must read: an entry that linked no
+  // identifier, which a strict guard turns into a refusal of every login not
+  // yet recorded, and a linked-only one into nothing at all.
+  repeated string warnings = 3;
+}
+
+// SetGuardRequest changes the mode of a person entry already in force,
+// including one made before modes existed.
+message SetGuardRequest {
+  string username = 1;
+  // guard is "strict" or "linked-only".
+  string guard = 2;
+}
+
+message SetGuardResponse {
+  // found is false when no entry in force is under that username.
+  bool found = 1;
+  // cut is how many live grants -- refresh tokens and access tokens -- the
+  // entry refuses from now on, because it is strict and the person they
+  // belong to is not named by the record. Zero for any other mode.
+  int32 cut = 2;
+  // warnings are what the operator must read: the cut above, in words.
+  repeated string warnings = 3;
 }
 
 message EnablePersonRequest {

@@ -103,9 +103,17 @@ func (s *server) finishLogin(w http.ResponseWriter, r *http.Request, l *login, w
 		s.page(w, http.StatusBadRequest, "This login is not for an application.")
 		return
 	}
-	if why := s.refused(who); why != "" {
-		s.logf("login: %s via %s refused: %s", orUnnamed(who.username), who.idp, why)
-		s.counters.inc("bridge_logins_total", "disabled")
+	if why := s.loginRefused(who); why != "" {
+		if s.refusalLogDue("login", who, why) {
+			s.logf("login: %s via %s refused: %s", orUnnamed(who.username), who.idp, why)
+		}
+		// A guard refusal is not a disabled person: its own label, so that the
+		// operator tells a campus the guard turns away from the people disabled.
+		label := "disabled"
+		if why == refusalUnlinked || why == refusalUnrecorded {
+			label = "guard_refused"
+		}
+		s.counters.inc("bridge_logins_total", label)
 		s.finishError(w, r, l, "access_denied", "your access to this service has been disabled")
 		return
 	}

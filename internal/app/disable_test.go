@@ -181,7 +181,7 @@ func TestAdminDisablePerson(t *testing.T) {
 		t.Errorf("/metrics does not count her:\n%s", rec.Body)
 	}
 	again, err := loadDisabled(file)
-	if err != nil || !again.person(aliceName, "", time.Now()) {
+	if err != nil || !again.personAny([]string{aliceName}, nil, time.Now()) {
 		t.Errorf("the file does not hold the disabling: %v", err)
 	}
 	if fi, err := os.Stat(file); err != nil || fi.Mode().Perm()&0o077 != 0 && os.PathSeparator == '/' {
@@ -213,7 +213,7 @@ func TestAdminDisableLapses(t *testing.T) {
 	// An hour on, read from the store: the provider's clock is not moved
 	// under its running goroutines.
 	later := until.Add(time.Second)
-	if f.s.disabled.person(who.username, "", later) {
+	if f.s.disabled.personAny([]string{who.username}, nil, later) {
 		t.Error("still refused after it lapsed")
 	}
 	if people, _ := f.s.disabled.list(later); len(people) != 0 {
@@ -304,7 +304,7 @@ func TestDisabledSaveFails(t *testing.T) {
 	if err := s.set(false, "alice", disabledEntry{Since: now}, now); err == nil {
 		t.Fatal("saved into a directory that does not exist")
 	}
-	if s.person("alice", "", now) {
+	if s.personAny([]string{"alice"}, nil, now) {
 		t.Error("in force although it could not be saved")
 	}
 }
@@ -381,7 +381,7 @@ func TestAdminDisableFileUnwritable(t *testing.T) {
 	if _, err := c.EnableIdP(t.Context(), &adminv1.EnableIdPRequest{EntityId: idpEntity}); err != nil {
 		t.Errorf("enabling an IdP never disabled needs no write: %v", err)
 	}
-	if !f.s.disabled.person("alice@"+idpScope, "", time.Now()) || f.s.disabled.person("bob@"+idpScope, "", time.Now()) {
+	if !f.s.disabled.personAny([]string{"alice@" + idpScope}, nil, time.Now()) || f.s.disabled.personAny([]string{"bob@" + idpScope}, nil, time.Now()) {
 		t.Error("what is in force is not what is on disk")
 	}
 	if _, err := loadDisabled(dir); err == nil {
