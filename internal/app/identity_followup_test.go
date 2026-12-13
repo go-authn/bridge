@@ -2,6 +2,7 @@ package app
 
 import (
 	"bytes"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -75,7 +76,13 @@ func TestSetGuardNamesWhoChangedIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	out := f.logs(&logs)
-	if !strings.Contains(out, "guard set to linked-only") || !strings.Contains(out, "uid=") {
+	// The admin socket names its caller by peer uid; Windows has none on
+	// AF_UNIX, and the caller is the network's name.
+	by := "by uid="
+	if runtime.GOOS == "windows" {
+		by = "by unix"
+	}
+	if !strings.Contains(out, "guard set to linked-only") || !strings.Contains(out, by) {
 		t.Errorf("the change is not attributed: %q", out)
 	}
 }

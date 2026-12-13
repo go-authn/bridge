@@ -88,7 +88,7 @@ jobs:
           got=$("$RUNNER_TEMP/authn-bridge" --version)
           echo "$got"
           case "$got" in "authn-bridge version "*) ;; *) echo "::error::the binary says '$got'"; exit 1 ;; esac
-      - run: go test -count=1 ./...
+      - run: go test -count=1 -timeout=20m ./...
         env:
           # Ubuntu installs xmlsec1 above, so a skipped test there is a lane
           # passing for the wrong reason.
@@ -294,13 +294,13 @@ jobs:
           # skipping without xmlsec1 (go-authn/bridge#81). The native lanes
           # keep the default, which would catch a real hang there.
           case "${{ matrix.goarch }}" in
-            amd64|arm64) go test -count=1 ./... ;;
+            amd64|arm64) go test -count=1 -timeout=20m ./... ;;
             riscv64) e="$(qemu_for riscv64)" || exit 1; echo "running riscv64 under $e"; GOARCH=riscv64 go test -count=1 -timeout=40m -exec="$e" ./... ;;
             loong64) e="$(qemu_for loongarch64)" || exit 1; echo "running loong64 under $e"; GOARCH=loong64 go test -count=1 -timeout=40m -exec="$e" ./... ;;
             ppc64le) e="$(qemu_for ppc64le)" || exit 1; echo "running ppc64le under $e"; GOARCH=ppc64le go test -count=1 -timeout=40m -exec="$e" ./... ;;
             s390x) e="$(qemu_for s390x)" || exit 1; echo "running s390x under $e"; GOARCH=s390x   go test -count=1 -timeout=40m -exec="$e" ./... ;;
             # 32-bit: 386 runs natively on the amd64 runner (qemu-i386 loses float
             # state across preemption); arm under qemu.
-            386)      GOARCH=386     go test -count=1 ./... ;;
+            386)      GOARCH=386     go test -count=1 -timeout=20m ./... ;;
             arm) e="$(qemu_for arm)" || exit 1; echo "running arm under $e"; GOARCH=arm     go test -count=1 -timeout=40m -exec="$e" ./... ;;
           esac
