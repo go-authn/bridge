@@ -137,12 +137,22 @@ func TestSettingAnEntryStrictSaysHowManyLiveGrantsItCuts(t *testing.T) {
 		t.Fatalf("the cut is not logged: %s", out)
 	}
 
-	// Back to linked-only: nothing is cut, nothing is said.
+	// Strict again: the entry was strict already, so no cut is reported.
+	r, err = c.SetGuard(t.Context(), &adminv1.SetGuardRequest{Username: "nobody@" + idpScope, Guard: guardStrict})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.GetCut() != 0 || len(r.Warnings) != 1 || !strings.Contains(r.Warnings[0], "already strict") {
+		t.Fatalf("strict to strict reports %d %q", r.GetCut(), r.Warnings)
+	}
+
+	// Back to linked-only: nothing is cut, and the answer says what the entry
+	// now refuses.
 	r, err = c.SetGuard(t.Context(), &adminv1.SetGuardRequest{Username: "nobody@" + idpScope, Guard: guardLinkedOnly})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r.GetCut() != 0 || len(r.Warnings) != 0 {
-		t.Fatalf("linked-only reports a cut: %d %q", r.GetCut(), r.Warnings)
+	if r.GetCut() != 0 || len(r.Warnings) != 1 || !strings.Contains(r.Warnings[0], "linked-only") {
+		t.Fatalf("linked-only reports %d %q, want no cut and one warning", r.GetCut(), r.Warnings)
 	}
 }

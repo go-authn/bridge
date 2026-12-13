@@ -265,22 +265,22 @@ func (s *disabledList) setPerson(key string, e disabledEntry, now time.Time) (di
 
 // setMode changes the mode of the person entry in force, as one locked step
 // (an EnablePerson racing it cannot be undone by it). It says whether one was
-// in force.
-func (s *disabledList) setMode(key, mode string, now time.Time) (bool, error) {
+// in force, and gives the entry as it was before.
+func (s *disabledList) setMode(key, mode string, now time.Time) (disabledEntry, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	e, ok := s.People[key]
 	if !ok || !e.inForce(now) {
-		return false, nil
+		return disabledEntry{}, false, nil
 	}
 	old := e
 	e.Mode = mode
 	s.People[key] = e
 	if err := s.saveLocked(now); err != nil {
 		s.People[key] = old
-		return false, err
+		return disabledEntry{}, false, err
 	}
-	return true, nil
+	return old, true, nil
 }
 
 // lift removes an entry and saves; it says whether one was in force.
@@ -580,24 +580,51 @@ func (e disabledEntry) unlinkedWarning(username string) string {
 // the field included. It says whether one was found and, when the mode is
 // strict, how many live grants that refuses (strictCut), in the log and to the
 // caller as DisablePerson does.
-func (s *server) setGuard(username, mode, by string) (bool, int, error) {
+//
+// The cut is reported when the entry BECOMES strict: an entry that was strict
+// already refuses what it refused, and counting it again would say it had just
+// done so. An entry set linked-only is told what it no longer refuses.
+func (s *server) setGuard(username, mode, by string) (guardChange, error) {
 	if !validGuardMode(mode) {
-		return false, 0, fmt.Errorf("%w: guard must be %q or %q", errBadDisable, guardStrict, guardLinkedOnly)
+		return guardChange{}, fmt.Errorf("%w: guard must be %q or %q", errBadDisable, guardStrict, guardLinkedOnly)
 	}
 	username = s.normUsername(username)
-	ok, err := s.disabled.setMode(username, mode, s.now())
+	was, ok, err := s.disabled.setMode(username, mode, s.now())
 	if err != nil || !ok {
-		return false, 0, err
+		return guardChange{}, err
+	}
+	c := guardChange{found: true}
+	if was.guardMode() == mode {
+		c.warnings = append(c.warnings, fmt.Sprintf("the entry for %q is already %s: nothing changed", username, mode))
+		return c, nil
 	}
 	s.logf("disabled %s: guard set to %s by %s", username, mode, by)
-	cut := 0
-	if mode == guardStrict {
-		cut = s.strictCut()
-		if cut > 0 {
-			s.logf("disabled %s: WARNING: %s", username, strictCutWarning(cut))
+	switch mode {
+	case guardStrict:
+		c.cut = s.strictCut()
+		if c.cut > 0 {
+			s.logf("disabled %s: WARNING: %s", username, strictCutWarning(c.cut))
+			c.warnings = append(c.warnings, strictCutWarning(c.cut))
 		}
+	case guardLinkedOnly:
+		w := was
+		w.Mode = mode
+		msg := w.unlinkedWarning(username)
+		if msg == "" {
+			msg = fmt.Sprintf("the entry for %q is now linked-only: it refuses what the record links to the person, and nobody else", username)
+		}
+		s.logf("disabled %s: WARNING: %s", username, msg)
+		c.warnings = append(c.warnings, msg)
 	}
-	return true, cut, nil
+	return c, nil
+}
+
+// A guardChange is what setGuard did: whether an entry was found, how many
+// live grants it now cuts, and what the operator has to read.
+type guardChange struct {
+	found    bool
+	cut      int
+	warnings []string
 }
 
 // warnUnlinkedEntries logs, at start-up, what the operator has to decide:

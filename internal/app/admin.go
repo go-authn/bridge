@@ -213,15 +213,11 @@ func (a *adminServer) DisablePerson(ctx context.Context, req *adminv1.DisablePer
 // SetGuard changes the mode of a person entry in force: strict or linked-only.
 func (a *adminServer) SetGuard(ctx context.Context, req *adminv1.SetGuardRequest) (*adminv1.SetGuardResponse, error) {
 	u := strings.TrimSpace(req.GetUsername())
-	found, cut, err := a.s.setGuard(u, req.GetGuard(), caller(ctx))
+	c, err := a.s.setGuard(u, req.GetGuard(), caller(ctx))
 	if err != nil {
 		return nil, disableError(err)
 	}
-	resp := &adminv1.SetGuardResponse{Found: found, Cut: int32(cut)}
-	if cut > 0 {
-		resp.Warnings = append(resp.Warnings, strictCutWarning(cut))
-	}
-	return resp, nil
+	return &adminv1.SetGuardResponse{Found: c.found, Cut: int32(c.cut), Warnings: c.warnings}, nil
 }
 
 func (a *adminServer) EnablePerson(ctx context.Context, req *adminv1.EnablePersonRequest) (*adminv1.EnablePersonResponse, error) {
