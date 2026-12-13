@@ -537,20 +537,23 @@ func (s *server) disablePersonAs(username, reason, by string, until time.Time, m
 // guard before it takes the token), and works again if the entry is lifted or
 // set linked-only.
 func (s *server) strictCut() int {
-	n := 0
-	unnamed := func(who *person) bool {
-		return !s.isLocal(who) && !s.identities.namedAt(who, who.idp)
-	}
+	// The stores are walked under their own locks: only the holders are copied
+	// out there, and the record is asked after they are released.
+	var held []*person
 	s.refresh.each(func(_ string, g *refreshGrant) {
-		if unnamed(g.who) {
-			n++
-		}
+		held = append(held, g.who)
 	})
 	s.issued.each(func(_ string, it issuedToken) {
-		if it.idp != "" && unnamed(it.who()) {
-			n++
+		if it.idp != "" {
+			held = append(held, it.who())
 		}
 	})
+	n := 0
+	for _, who := range held {
+		if !s.isLocal(who) && !s.identities.namedAt(who, who.idp) {
+			n++
+		}
+	}
 	return n
 }
 
