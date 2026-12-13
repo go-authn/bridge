@@ -428,7 +428,7 @@ func TestTheAccountConsoleIsGuarded(t *testing.T) {
 	if st := confirm(bob); st != 200 {
 		t.Errorf("bob, recorded: %d", st)
 	}
-	if _, _, err := f.s.setGuard("jdoe@other-univ.example", guardLinkedOnly, "test"); err != nil {
+	if _, err := f.s.setGuard("jdoe@other-univ.example", guardLinkedOnly, "test"); err != nil {
 		t.Fatal(err)
 	}
 	if st := confirm(assertionOpts{eptid: "opaque-newcomer"}); st != 200 {
@@ -563,8 +563,8 @@ func TestSetGuardSaysWhenItCannotSave(t *testing.T) {
 	f.s.disabled.mu.Lock()
 	f.s.disabled.path = filepath.Join(file, "under-a-file.json")
 	f.s.disabled.mu.Unlock()
-	if ok, _, err := f.s.setGuard("alice@"+idpScope, guardLinkedOnly, "test"); err == nil || ok {
-		t.Errorf("a guard change that was not saved: %v, %v", ok, err)
+	if c, err := f.s.setGuard("alice@"+idpScope, guardLinkedOnly, "test"); err == nil || c.found {
+		t.Errorf("a guard change that was not saved: %v, %v", c.found, err)
 	}
 	if e, _ := f.s.disabled.get("alice@"+idpScope, time.Now()); e.guardMode() != guardStrict {
 		t.Errorf("the mode changed though nothing was saved: %q", e.guardMode())
