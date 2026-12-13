@@ -4,6 +4,7 @@ package app
 
 import (
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -32,6 +33,37 @@ func TestConcurrentRefreshesDoNotShareTheGrantScopes(t *testing.T) {
 			}()
 		}
 		wg.Wait()
+	}
+}
+
+// The grant a request looked at before another took it is read unlocked, so
+// the one that takes it must work on a copy. Deterministic: the grant the
+// store held is the same object after the rotation as before it, field for
+// field, whatever the interleaving.
+func TestARotationLeavesTheGrantItTookUntouched(t *testing.T) {
+	f := newFixture(t, deviceClients)
+	f.s.poll = 1e9
+	ep, _ := endpoints(t.Context(), f.s.cfg.Issuer)
+	cfg := &oauth2.Config{ClientID: "rclone", Endpoint: ep}
+	tok := f.deviceToken("rclone", "openid")
+
+	f.s.refresh.mu.Lock()
+	orig := f.s.refresh.m[hashToken(tok.RefreshToken)].v
+	f.s.refresh.mu.Unlock()
+	if orig == nil {
+		t.Fatal("the grant is not in the store under its hash")
+	}
+	before := *orig
+	before.scopes = append([]string(nil), orig.scopes...)
+
+	if _, err := cfg.TokenSource(t.Context(), &oauth2.Token{RefreshToken: tok.RefreshToken}).Token(); err != nil {
+		t.Fatal(err)
+	}
+	if !orig.lastUsed.Equal(before.lastUsed) {
+		t.Errorf("the rotation wrote lastUsed of the grant it took: %v -> %v", before.lastUsed, orig.lastUsed)
+	}
+	if orig.client != before.client || !slices.Equal(orig.scopes, before.scopes) {
+		t.Errorf("the rotation wrote the client or scopes of the grant it took")
 	}
 }
 
