@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -111,7 +112,10 @@ func (s *server) rotate(w http.ResponseWriter, r *http.Request, client *clientBl
 		}
 	}
 	// Kept under their hashes (state.go): what the store holds is no token.
-	g, ok := s.refresh.take(hashToken(rt))
+	g, ok := s.takeRefresh(hashToken(rt))
+	if ok {
+		defer s.rotating.done(g)
+	}
 	if !ok {
 		if family, reused := s.rotated.take(hashToken(rt)); reused {
 			s.revokeFamily(family)
@@ -125,10 +129,7 @@ func (s *server) rotate(w http.ResponseWriter, r *http.Request, client *clientBl
 	// scopes and sets the client below.
 	own := *g
 	g = &own
-	// Retired at once, not after the new one is issued: a second request with
-	// the same token, between the two, found it neither alive nor retired
-	// and was refused without the family being revoked -- reuse unseen.
-	s.rotated.put(hashToken(rt), g.family, g.until)
+	// The token was retired by takeRefresh, in the same step that took it.
 	if g.client.ID != client.ID {
 		// Taken above, so it is spent: a refresh token shown to the wrong
 		// client is one that has leaked.
@@ -207,6 +208,57 @@ func (s *server) rotate(w http.ResponseWriter, r *http.Request, client *clientBl
 	s.counters.inc("bridge_tokens_issued_total", "refresh_token")
 	s.logf("token: refresh_token issued to %s for %s", client.ID, orUnnamed(g.who.username))
 	writeJSON(w, http.StatusOK, resp)
+}
+
+// rotations are the grants of the rotations being served: a refresh token
+// taken from the store and not yet replaced is in no store, and a revocation
+// that scans the stores alone does not see its family.
+type rotations struct {
+	mu sync.Mutex
+	m  map[*refreshGrant]struct{}
+}
+
+// done ends a rotation: what it made is in the stores by now, or was refused.
+func (r *rotations) done(g *refreshGrant) {
+	r.mu.Lock()
+	delete(r.m, g)
+	r.mu.Unlock()
+}
+
+// takeRefresh takes a refresh token out of the store, retires it, and
+// records its rotation as being served, in ONE step under the lock that
+// eachRefresh holds to read all three:
+//   - retired at once, not after the new one is issued: a second request with
+//     the same token, between the two, found it neither alive nor retired and
+//     was refused without the family being revoked -- reuse unseen;
+//   - listed as being served, so that a revocation that scans between the take
+//     and the new token being stored still finds the family.
+//
+// The caller ends the rotation with s.rotating.done.
+func (s *server) takeRefresh(hash string) (*refreshGrant, bool) {
+	s.rotating.mu.Lock()
+	defer s.rotating.mu.Unlock()
+	g, ok := s.refresh.take(hash)
+	if !ok {
+		return nil, false
+	}
+	s.rotated.put(hash, g.family, g.until)
+	if s.rotating.m == nil {
+		s.rotating.m = map[*refreshGrant]struct{}{}
+	}
+	s.rotating.m[g] = struct{}{}
+	return g, true
+}
+
+// eachRefresh calls fn for every refresh grant there is: those in the store,
+// by token, and those of rotations being served, under the empty token.
+func (s *server) eachRefresh(fn func(rt string, g *refreshGrant)) {
+	s.rotating.mu.Lock()
+	defer s.rotating.mu.Unlock()
+	s.refresh.each(fn)
+	for g := range s.rotating.m {
+		fn("", g)
+	}
 }
 
 // revokeFamily ends a family: its refresh tokens stop rotating, and the
