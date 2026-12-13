@@ -350,11 +350,21 @@ func (r *identities) observe(who *person) error {
 	}
 	nrows, nbytes := len(r.groups), r.bytes
 	idpRows := r.perIdP[who.idp]
-	idpBytes := r.bytesOfIdP[who.idp]
+	// What each institution holds without the rows this login merges, and what
+	// those rows were charged to it: the merged row replaces them.
+	rest, was := map[string]int{}, map[string]int{}
 	for _, g := range hit {
-		if slices.Contains(r.idpsOf[g], who.idp) {
-			idpBytes -= idpShareOf(r.size[g], len(r.idpsOf[g])) // merged into the row that replaces them
+		for _, i := range r.idpsOf[g] {
+			share := idpShareOf(r.size[g], len(r.idpsOf[g]))
+			if _, ok := rest[i]; !ok {
+				rest[i] = r.bytesOfIdP[i]
+			}
+			rest[i] -= share
+			was[i] += share
 		}
+	}
+	if _, ok := rest[who.idp]; !ok && who.idp != "" {
+		rest[who.idp] = r.bytesOfIdP[who.idp]
 	}
 	r.mu.Unlock()
 
@@ -374,8 +384,16 @@ func (r *identities) observe(who *person) error {
 	// or closed by the entries in force), and the others' logins still are.
 	// The same for bytes: an IdP that sends few rows of the largest size is held
 	// to a quarter of the bound as one that sends many of the smallest is.
-	if who.idp != "" && idpBytes+idpShareOf(rowBytes(merged), len(merged.IdPs)) > r.maxBytes/4 {
-		return errIdentityIdPFull
+	// Every institution the merged row is charged to is held to it, not only the
+	// one that logs in: a merge that joins rows of others raises what they hold.
+	// One whose charge does not grow is not refused for a share it already holds.
+	share := idpShareOf(rowBytes(merged), len(merged.IdPs))
+	for _, i := range merged.IdPs {
+		if i == who.idp || share > was[i] {
+			if rest[i]+share > r.maxBytes/4 {
+				return errIdentityIdPFull
+			}
+		}
 	}
 	if who.idp != "" && idpRows >= r.maxRowsPerIdP {
 		held := false
