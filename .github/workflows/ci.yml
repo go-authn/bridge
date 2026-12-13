@@ -251,11 +251,16 @@ jobs:
 
   arches:
     name: arch ${{ matrix.goarch }}
-    runs-on: ubuntu-latest
+    # arm64 runs on a native arm64 runner (the repository is public, so it is
+    # free; fuzz.yml uses the same): on the amd64 runner `go test` would run
+    # amd64 and only `go build` would target arm64.
+    runs-on: ${{ matrix.runner || 'ubuntu-latest' }}
     strategy:
       fail-fast: false
       matrix:
-        goarch: [amd64, arm64, riscv64, loong64, ppc64le, s390x, 386, arm]
+        goarch: [amd64, riscv64, loong64, ppc64le, s390x, 386, arm]
+        include:
+          - { goarch: arm64, runner: ubuntu-24.04-arm }
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
@@ -295,7 +300,9 @@ jobs:
           # (amd64, arm64, 386) pass -timeout=20m: twice the default, still
           # short enough to catch a real hang there.
           case "${{ matrix.goarch }}" in
-            amd64|arm64) go test -count=1 -timeout=20m ./... ;;
+            amd64) go test -count=1 -timeout=20m ./... ;;
+            # Native: refuse to report arm64 for a test run that was not arm64.
+            arm64) [ "$(go env GOARCH)" = arm64 ] || { echo "::error::the arm64 lane is not running on arm64"; exit 1; }; go test -count=1 -timeout=20m ./... ;;
             riscv64) e="$(qemu_for riscv64)" || exit 1; echo "running riscv64 under $e"; GOARCH=riscv64 go test -count=1 -timeout=90m -exec="$e" ./... ;;
             loong64) e="$(qemu_for loongarch64)" || exit 1; echo "running loong64 under $e"; GOARCH=loong64 go test -count=1 -timeout=40m -exec="$e" ./... ;;
             ppc64le) e="$(qemu_for ppc64le)" || exit 1; echo "running ppc64le under $e"; GOARCH=ppc64le go test -count=1 -timeout=40m -exec="$e" ./... ;;
