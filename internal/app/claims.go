@@ -37,6 +37,10 @@ type person struct {
 	// subject is the IdP's persistent identifier for them, qualified by the
 	// IdP, and never shown to anybody: sub is derived from it.
 	subject string
+	// ids is every identifier the assertion carried, in subject's form
+	// (assertionIdentifiers), subject included. Empty for a person rebuilt from
+	// a stored grant.
+	ids []string
 	// idp is the entity ID of who vouched.
 	idp string
 
@@ -113,6 +117,7 @@ func newPerson(a *saml.Assertion, c *claimsBlock) (*person, error) {
 	}
 	p := &person{
 		subject:    a.IdP.EntityID + "!" + id,
+		ids:        assertionIdentifiers(a, a.IdP.EntityID+"!"+id),
 		idp:        a.IdP.EntityID,
 		authTime:   a.AuthnInstant,
 		acr:        a.AuthnContext,
@@ -190,6 +195,39 @@ func newPerson(a *saml.Assertion, c *claimsBlock) (*person, error) {
 		p.edu["voperson_id"] = oidc.ASCIILower(v)
 	}
 	return p, nil
+}
+
+// assertionIdentifiers is every persistent identifier the assertion carries,
+// each as the subject is written (IdP!identifier): subject-id and pairwise-id
+// (lower-cased, saml-subject-id-attr-v1.0 3.3.1), eduPersonPrincipalName (as
+// sent, and lower-cased), eduPersonTargetedID, and a persistent NameID.
+// Subject() keeps only the first of them; a disable has to be matched against
+// all, or an IdP that releases another one lifts it. primary leads the list.
+func assertionIdentifiers(a *saml.Assertion, primary string) []string {
+	prefix := a.IdP.EntityID + "!"
+	out := []string{primary}
+	add := func(v string) {
+		if v = strings.TrimSpace(v); v != "" && len(out) < maxIdentityIDs && !slices.Contains(out, prefix+v) {
+			out = append(out, prefix+v)
+		}
+	}
+	for _, n := range []string{saml.SubjectID, saml.PairwiseID} {
+		for _, v := range a.Attributes[n] {
+			add(strings.ToLower(v))
+		}
+	}
+	for _, v := range a.Attributes[saml.EduPersonPrincipalName] {
+		add(v)
+		add(oidc.ASCIILower(v))
+	}
+	for _, v := range a.Attributes[saml.EduPersonTargetedID] {
+		add(v)
+	}
+	if a.NameID.Format == "urn:oasis:names:tc:SAML:2.0:nameid-format:persistent" && a.NameID.Value != "" &&
+		a.IdP != nil && a.NameID.NameQualifier == a.IdP.EntityID {
+		add(a.NameID.NameQualifier + "!" + a.NameID.SPNameQualifier + "!" + a.NameID.Value)
+	}
+	return out
 }
 
 // sub is what this person is called for one client (OIDC Core 8).

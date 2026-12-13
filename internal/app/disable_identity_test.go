@@ -5,6 +5,7 @@ package app
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -21,12 +22,15 @@ func TestADisabledPersonStaysDisabledUnderAnotherSpelling(t *testing.T) {
 	f.deviceTokenAs("sftp", alice, "openid", "ssh") // she is known here now
 	subject := idpEntity + "!" + strings.ToLower(alice.subjectID)
 
-	e, _, err := f.s.disablePerson("alice@"+idpScope, "compromised", "test", time.Time{})
+	// Linked-only: what is tested here is what the record links to her; what
+	// strict adds for the rest is identity_guard_test.go's.
+	e, _, err := f.s.disablePersonAs("alice@"+idpScope, "compromised", "test", time.Time{}, guardLinkedOnly)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(e.Subjects) != 1 || e.Subjects[0] != subject {
-		t.Fatalf("the entry records %q, want her subject %q", e.Subjects, subject)
+	// Her subject, and the other identifier her IdP released (her eppn).
+	if len(e.Subjects) != 2 || !slices.Contains(e.Subjects, subject) {
+		t.Fatalf("the entry records %q, want her subject %q and her eppn", e.Subjects, subject)
 	}
 	for _, who := range []*person{
 		{username: "Alice@" + idpScope, idp: idpEntity, subject: subject},     // another case
@@ -108,7 +112,7 @@ func TestAnOldDisabledFileIsFoldedOnLoad(t *testing.T) {
 		t.Errorf("until %v: one of the two never ended", e.Until)
 	}
 	for _, s := range []string{"idp!a1", "idp!a2"} {
-		if !d.person("", s, time.Now().Add(48*time.Hour)) {
+		if !d.personAny(nil, []string{s}, time.Now().Add(48*time.Hour)) {
 			t.Errorf("%s not refused", s)
 		}
 	}
@@ -140,7 +144,8 @@ func TestASubDisablesSomeoneWithNothingLive(t *testing.T) {
 	f, _ := sshFixture(t)
 	subject := idpEntity + "!" + strings.ToLower("Q1W2E3@"+idpScope)
 	sub := (&person{subject: subject}).sub(f.s.cfg.salt, &clientBlock{Subject: "public"})
-	if _, _, err := f.s.disablePerson(sub, "compromised", "test", time.Time{}); err != nil {
+	// Linked-only: what is tested is the match by sub, not what strict adds.
+	if _, _, err := f.s.disablePersonAs(sub, "compromised", "test", time.Time{}, guardLinkedOnly); err != nil {
 		t.Fatal(err)
 	}
 	if why := f.s.refused(&person{idp: idpEntity, subject: subject}); why == "" {

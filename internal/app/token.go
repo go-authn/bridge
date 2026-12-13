@@ -423,6 +423,11 @@ func (s *server) userinfo(w http.ResponseWriter, r *http.Request) {
 		info = it.info
 		if !ok {
 			err = errRevoked
+		} else if _, machine := s.machineName(claims); !machine && s.refused(it.who()) != "" {
+			// Held to the disabled list as every other use of a grant is,
+			// strict entries included: revocation only reaches what the record
+			// ties to the person (subjectsOf), refused() reaches the rest.
+			err = errRevoked
 		} else if it.client != "" && storedClientID.MatchString(it.client) {
 			// A token of a stored client is held to the client: disabling or
 			// deleting it ends what it bought. A token with no client ID (one

@@ -92,6 +92,23 @@ func (s *server) rotate(w http.ResponseWriter, r *http.Request, client *clientBl
 			tokenError(w, http.StatusBadRequest, "invalid_target", err.Error())
 			return
 		}
+		// A strict entry refuses a grant of somebody it does not name, and
+		// that is not the token's fault: refused before the token is taken,
+		// it is still good when the entry ends or is set linked-only.
+		//
+		// Only for the client the grant was issued to: to any other the answer
+		// is the one below, the same as without a strict entry (the token is
+		// spent and its family revoked), or a wrong client could tell a live
+		// grant of a disabled person from a bogus token.
+		if why := s.refused(peek.who); why == refusalUnlinked && peek.client.ID == client.ID {
+			// Every refusal is counted, as at the login; the line is throttled.
+			s.counters.inc("bridge_guard_refusals_total", "unlinked")
+			if s.refusalLogDue("token", peek.who, why) {
+				s.logf("token: %s: %s (%s via %s)", errDisabled, why, orUnnamed(peek.who.username), peek.who.idp)
+			}
+			tokenError(w, http.StatusBadRequest, "invalid_grant", "access has been disabled")
+			return
+		}
 	}
 	// Kept under their hashes (state.go): what the store holds is no token.
 	g, ok := s.refresh.take(hashToken(rt))

@@ -26,6 +26,8 @@ type server struct {
 	cfg *config
 	// disabled is who this provider refuses (disable.go).
 	disabled *disabledList
+	// identities are the identifiers recorded per person (identities.go).
+	identities *identities
 	// certs is every certificate issued, and the revoked (certstore.go).
 	certs *certStore
 	// limiter is what an address may start a minute (limits.go).
@@ -139,6 +141,11 @@ type server struct {
 	mailTestsAll []time.Time
 
 	logMu sync.Mutex
+
+	// guardLogMu guards guardLogged, when each guard refusal was last logged
+	// by IdP and reason (guardRefusal): one line a window, not one a login.
+	guardLogMu  sync.Mutex
+	guardLogged map[string]time.Time
 
 	fedState fedState
 	counters counters
@@ -273,6 +280,7 @@ func newServer(cfg *config, log io.Writer) (*server, error) {
 	if s.disabled, err = loadDisabled(cfg.DisabledFile); err != nil {
 		return nil, fmt.Errorf("disabled_file: %w", err)
 	}
+	s.identities = newIdentities(now)
 	if s.certs, err = loadCertStore(cfg.CertificatesFile); err != nil {
 		return nil, fmt.Errorf("certificates_file: %w", err)
 	}
@@ -287,6 +295,7 @@ func newServer(cfg *config, log io.Writer) (*server, error) {
 	if err := s.persistStores(); err != nil {
 		return nil, err
 	}
+	s.warnUnlinkedEntries()
 	return s, nil
 }
 

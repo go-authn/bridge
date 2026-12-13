@@ -196,11 +196,32 @@ func (a *adminServer) RevokePerson(ctx context.Context, req *adminv1.RevokePerso
 
 func (a *adminServer) DisablePerson(ctx context.Context, req *adminv1.DisablePersonRequest) (*adminv1.DisablePersonResponse, error) {
 	u := strings.TrimSpace(req.GetUsername())
-	e, r, err := a.s.disablePerson(u, req.GetReason(), caller(ctx), untilOf(req.GetUntil()))
+	e, r, err := a.s.disablePersonAs(u, req.GetReason(), caller(ctx), untilOf(req.GetUntil()), req.GetGuard())
 	if err != nil {
 		return nil, disableError(err)
 	}
-	return &adminv1.DisablePersonResponse{Disabled: disabledPB(u, "", e), Revoked: revokedPB(r)}, nil
+	resp := &adminv1.DisablePersonResponse{Disabled: disabledPB(u, "", e), Revoked: revokedPB(r)}
+	if w := e.unlinkedWarning(u); w != "" {
+		resp.Warnings = append(resp.Warnings, w)
+	}
+	if r.cut > 0 {
+		resp.Warnings = append(resp.Warnings, strictCutWarning(r.cut))
+	}
+	return resp, nil
+}
+
+// SetGuard changes the mode of a person entry in force: strict or linked-only.
+func (a *adminServer) SetGuard(ctx context.Context, req *adminv1.SetGuardRequest) (*adminv1.SetGuardResponse, error) {
+	u := strings.TrimSpace(req.GetUsername())
+	found, cut, err := a.s.setGuard(u, req.GetGuard(), caller(ctx))
+	if err != nil {
+		return nil, disableError(err)
+	}
+	resp := &adminv1.SetGuardResponse{Found: found, Cut: int32(cut)}
+	if cut > 0 {
+		resp.Warnings = append(resp.Warnings, strictCutWarning(cut))
+	}
+	return resp, nil
 }
 
 func (a *adminServer) EnablePerson(ctx context.Context, req *adminv1.EnablePersonRequest) (*adminv1.EnablePersonResponse, error) {
@@ -259,6 +280,9 @@ func disabledPB(username, entityID string, e disabledEntry) *adminv1.Disabled {
 	pb := &adminv1.Disabled{Username: username, EntityId: entityID, Reason: e.Reason, By: e.By, Since: timestamppb.New(e.Since)}
 	if !e.Until.IsZero() {
 		pb.Until = timestamppb.New(e.Until)
+	}
+	if entityID == "" {
+		pb.Guard = e.guardMode()
 	}
 	return pb
 }

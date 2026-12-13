@@ -439,8 +439,10 @@ func (s *server) accountFromACS(w http.ResponseWriter, r *http.Request, a *saml.
 		s.page(w, http.StatusBadRequest, "Your institution did not say who you are.")
 		return
 	}
-	if why := s.refused(who); why != "" {
-		s.logf("account: %s via %s refused: %s", orUnnamed(who.username), who.idp, why)
+	if why := s.loginRefused(who); why != "" {
+		if s.refusalLogDue("account", who, why) {
+			s.logf("account: %s via %s refused: %s", orUnnamed(who.username), who.idp, why)
+		}
 		s.page(w, http.StatusForbidden, "Your access to this service has been disabled.")
 		return
 	}

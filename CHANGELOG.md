@@ -5,6 +5,41 @@ v0.23.6 are described in their [GitHub releases](https://github.com/go-authn/bri
 
 ## Unreleased
 
+- `SetGuard` to `strict` now says how many live grants the switch cuts, in
+  the answer (`SetGuardResponse.cut`, plus a warning) and in the log. The
+  refusal line of a kept refresh token is throttled like the login and account
+  ones, and a refresh from the wrong client is answered as any other wrong
+  client before the guard mode is looked at, so the answer no longer tells a
+  strict entry from a plain one. A merge of rows of one institution is held to
+  what it adds, with a test.
+- Disabling a person now carries a guard mode, chosen at disable time
+  (`DisablePerson.guard`, default `strict` for a NEW entry, the constant
+  `defaultGuardMode`) and changeable with the new `SetGuard` RPC, which is
+  attributed in the log. UPGRADE: an entry written before the field loads as
+  `linked-only`, never `strict`, so an upgrade with an empty identifier record
+  locks nobody out; start-up logs an ALERT naming each such entry and how to
+  switch it with `SetGuard` once the record is populated. Disabling a person
+  again keeps the mode in force. `strict` also reaches grants already issued
+  (userinfo, refresh, Kerberos, SSH, account) to a row the record does not name,
+  after a restart too. `strict` also refuses a login the identifier record cannot tie to a username
+  its own institution released (new, forgotten and opaque-id-only users too);
+  `linked-only` refuses only what the record links to the person. A refusal by
+  the guard has its own log line (`guard: refused ...`, throttled to one per
+  minute per institution and reason) and metric
+  `bridge_guard_refusals_total{reason}`; `bridge_logins_total` has a
+  `guard_refused` label apart from `disabled`. A disable that links nothing returns a
+  warning (`DisablePersonResponse.warnings`) and is logged, and start-up logs
+  strict entries that list no identifier. One institution may hold at most a
+  quarter of the identifier rows and a quarter of their bytes, so that neither
+  many small rows nor a few large ones fill the record for the others. A strict
+  entry refuses the live grants of people the record does not name, so
+  `DisablePerson` warns of how many it cuts; a refresh token so refused is not
+  spent and works again once the entry is linked-only or ends; disabling again
+  an entry written before the mode field keeps its start-up ALERT. Known limits: linked-only cannot refuse a row
+  nothing links; a merge past 64 identifiers leaves two rows; the admin socket
+  and local accounts are not guarded; identifiers are kept for 100 years
+  (`identityForever`), with no expiry for a person who has no entry in force.
+
 - Client registration, step 6 part (b2): every client change by an
   administrator is now audited, notified and rate-limited. A hash-chained,
   HMAC-signed audit record is stored per change (admin, action, client, name,
@@ -42,6 +77,7 @@ v0.23.6 are described in their [GitHub releases](https://github.com/go-authn/bri
   command line still uses the unconditional `setStatus` and `remove`, and the
   portal actions that will use them come in a later step. `max_clients` counts active, disabled and pending clients,
   not tombstones.
+
 - Hardening of `mail-test` and the mail sender (findings of the review of
   `mail-test`): a delivery reads at most 1 MiB from the server in all (the
   greeting, every reply, the TLS handshake; `net/textproto` has no line limit),

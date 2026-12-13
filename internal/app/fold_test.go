@@ -23,7 +23,8 @@ func TestTwoAccountsThatDifferByTheKelvinSignAreTwoPeople(t *testing.T) {
 		t.Errorf("an ASCII upper-case name is not folded: %q", got)
 	}
 
-	if _, _, err := f.s.disablePerson("kate@"+idpScope, "test", "test", time.Time{}); err != nil {
+	// Linked-only: what is tested is the match by spelling, not what strict adds.
+	if _, _, err := f.s.disablePersonAs("kate@"+idpScope, "test", "test", time.Time{}, guardLinkedOnly); err != nil {
 		t.Fatal(err)
 	}
 	if why := f.s.refused(&person{username: "KATE@" + idpScope, idp: idpEntity, subject: idpEntity + "!x"}); why == "" {

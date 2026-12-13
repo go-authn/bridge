@@ -562,6 +562,9 @@ func (s *server) persistStores() error {
 		}); err != nil {
 		return err
 	}
+	if err := s.identities.persist(s.state); err != nil {
+		return err
+	}
 	if err := s.rotated.persist(s.state, "rotated", jsonEnc[string], jsonDec[string]); err != nil {
 		return err
 	}

@@ -935,7 +935,10 @@ type Disabled struct {
 	By    string                 `protobuf:"bytes,4,opt,name=by,proto3" json:"by,omitempty"`
 	Since *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=since,proto3" json:"since,omitempty"`
 	// until is when it lapses; absent, never.
-	Until         *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=until,proto3" json:"until,omitempty"`
+	Until *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=until,proto3" json:"until,omitempty"`
+	// guard is a person entry's mode: "strict" or "linked-only" (see
+	// DisablePersonRequest.guard). Empty for an institution.
+	Guard         string `protobuf:"bytes,7,opt,name=guard,proto3" json:"guard,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1012,13 +1015,29 @@ func (x *Disabled) GetUntil() *timestamppb.Timestamp {
 	return nil
 }
 
+func (x *Disabled) GetGuard() string {
+	if x != nil {
+		return x.Guard
+	}
+	return ""
+}
+
 type DisablePersonRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// username is the person's preferred_username, as RevokePersonRequest.
 	Username string `protobuf:"bytes,1,opt,name=username,proto3" json:"username,omitempty"`
 	Reason   string `protobuf:"bytes,2,opt,name=reason,proto3" json:"reason,omitempty"`
 	// until is when it lapses; absent, it lasts until EnablePerson.
-	Until         *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=until,proto3" json:"until,omitempty"`
+	Until *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=until,proto3" json:"until,omitempty"`
+	// guard chooses what the entry refuses beyond the person's recorded
+	// identifiers. "strict" also refuses, at every institution, a login that
+	// nothing recorded links to a named person there: an identifier the person's
+	// institution has not released before cannot be shown NOT to be theirs, so
+	// new people there wait until the entry ends. "linked-only" refuses only
+	// what the record links to the person, and never anybody else; a second
+	// identifier of the person that was never seen beside the first gets in.
+	// Empty is the provider's default.
+	Guard         string `protobuf:"bytes,4,opt,name=guard,proto3" json:"guard,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1074,10 +1093,21 @@ func (x *DisablePersonRequest) GetUntil() *timestamppb.Timestamp {
 	return nil
 }
 
+func (x *DisablePersonRequest) GetGuard() string {
+	if x != nil {
+		return x.Guard
+	}
+	return ""
+}
+
 type DisablePersonResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Disabled      *Disabled              `protobuf:"bytes,1,opt,name=disabled,proto3" json:"disabled,omitempty"`
-	Revoked       *Revoked               `protobuf:"bytes,2,opt,name=revoked,proto3" json:"revoked,omitempty"`
+	state    protoimpl.MessageState `protogen:"open.v1"`
+	Disabled *Disabled              `protobuf:"bytes,1,opt,name=disabled,proto3" json:"disabled,omitempty"`
+	Revoked  *Revoked               `protobuf:"bytes,2,opt,name=revoked,proto3" json:"revoked,omitempty"`
+	// warnings are what the operator must read: an entry that linked no
+	// identifier, which a strict guard turns into a refusal of every login not
+	// yet recorded, and a linked-only one into nothing at all.
+	Warnings      []string `protobuf:"bytes,3,rep,name=warnings,proto3" json:"warnings,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1126,6 +1156,133 @@ func (x *DisablePersonResponse) GetRevoked() *Revoked {
 	return nil
 }
 
+func (x *DisablePersonResponse) GetWarnings() []string {
+	if x != nil {
+		return x.Warnings
+	}
+	return nil
+}
+
+// SetGuardRequest changes the mode of a person entry already in force,
+// including one made before modes existed.
+type SetGuardRequest struct {
+	state    protoimpl.MessageState `protogen:"open.v1"`
+	Username string                 `protobuf:"bytes,1,opt,name=username,proto3" json:"username,omitempty"`
+	// guard is "strict" or "linked-only".
+	Guard         string `protobuf:"bytes,2,opt,name=guard,proto3" json:"guard,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SetGuardRequest) Reset() {
+	*x = SetGuardRequest{}
+	mi := &file_bridge_admin_v1_admin_proto_msgTypes[18]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SetGuardRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SetGuardRequest) ProtoMessage() {}
+
+func (x *SetGuardRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_bridge_admin_v1_admin_proto_msgTypes[18]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SetGuardRequest.ProtoReflect.Descriptor instead.
+func (*SetGuardRequest) Descriptor() ([]byte, []int) {
+	return file_bridge_admin_v1_admin_proto_rawDescGZIP(), []int{18}
+}
+
+func (x *SetGuardRequest) GetUsername() string {
+	if x != nil {
+		return x.Username
+	}
+	return ""
+}
+
+func (x *SetGuardRequest) GetGuard() string {
+	if x != nil {
+		return x.Guard
+	}
+	return ""
+}
+
+type SetGuardResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// found is false when no entry in force is under that username.
+	Found bool `protobuf:"varint,1,opt,name=found,proto3" json:"found,omitempty"`
+	// cut is how many live grants -- refresh tokens and access tokens -- the
+	// entry refuses from now on, because it is strict and the person they
+	// belong to is not named by the record. Zero for any other mode.
+	Cut int32 `protobuf:"varint,2,opt,name=cut,proto3" json:"cut,omitempty"`
+	// warnings are what the operator must read: the cut above, in words.
+	Warnings      []string `protobuf:"bytes,3,rep,name=warnings,proto3" json:"warnings,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SetGuardResponse) Reset() {
+	*x = SetGuardResponse{}
+	mi := &file_bridge_admin_v1_admin_proto_msgTypes[19]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SetGuardResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SetGuardResponse) ProtoMessage() {}
+
+func (x *SetGuardResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_bridge_admin_v1_admin_proto_msgTypes[19]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SetGuardResponse.ProtoReflect.Descriptor instead.
+func (*SetGuardResponse) Descriptor() ([]byte, []int) {
+	return file_bridge_admin_v1_admin_proto_rawDescGZIP(), []int{19}
+}
+
+func (x *SetGuardResponse) GetFound() bool {
+	if x != nil {
+		return x.Found
+	}
+	return false
+}
+
+func (x *SetGuardResponse) GetCut() int32 {
+	if x != nil {
+		return x.Cut
+	}
+	return 0
+}
+
+func (x *SetGuardResponse) GetWarnings() []string {
+	if x != nil {
+		return x.Warnings
+	}
+	return nil
+}
+
 type EnablePersonRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Username      string                 `protobuf:"bytes,1,opt,name=username,proto3" json:"username,omitempty"`
@@ -1135,7 +1292,7 @@ type EnablePersonRequest struct {
 
 func (x *EnablePersonRequest) Reset() {
 	*x = EnablePersonRequest{}
-	mi := &file_bridge_admin_v1_admin_proto_msgTypes[18]
+	mi := &file_bridge_admin_v1_admin_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1147,7 +1304,7 @@ func (x *EnablePersonRequest) String() string {
 func (*EnablePersonRequest) ProtoMessage() {}
 
 func (x *EnablePersonRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_bridge_admin_v1_admin_proto_msgTypes[18]
+	mi := &file_bridge_admin_v1_admin_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1160,7 +1317,7 @@ func (x *EnablePersonRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EnablePersonRequest.ProtoReflect.Descriptor instead.
 func (*EnablePersonRequest) Descriptor() ([]byte, []int) {
-	return file_bridge_admin_v1_admin_proto_rawDescGZIP(), []int{18}
+	return file_bridge_admin_v1_admin_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *EnablePersonRequest) GetUsername() string {
@@ -1180,7 +1337,7 @@ type EnablePersonResponse struct {
 
 func (x *EnablePersonResponse) Reset() {
 	*x = EnablePersonResponse{}
-	mi := &file_bridge_admin_v1_admin_proto_msgTypes[19]
+	mi := &file_bridge_admin_v1_admin_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1192,7 +1349,7 @@ func (x *EnablePersonResponse) String() string {
 func (*EnablePersonResponse) ProtoMessage() {}
 
 func (x *EnablePersonResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_bridge_admin_v1_admin_proto_msgTypes[19]
+	mi := &file_bridge_admin_v1_admin_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1205,7 +1362,7 @@ func (x *EnablePersonResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EnablePersonResponse.ProtoReflect.Descriptor instead.
 func (*EnablePersonResponse) Descriptor() ([]byte, []int) {
-	return file_bridge_admin_v1_admin_proto_rawDescGZIP(), []int{19}
+	return file_bridge_admin_v1_admin_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *EnablePersonResponse) GetWasDisabled() bool {
@@ -1226,7 +1383,7 @@ type DisableIdPRequest struct {
 
 func (x *DisableIdPRequest) Reset() {
 	*x = DisableIdPRequest{}
-	mi := &file_bridge_admin_v1_admin_proto_msgTypes[20]
+	mi := &file_bridge_admin_v1_admin_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1238,7 +1395,7 @@ func (x *DisableIdPRequest) String() string {
 func (*DisableIdPRequest) ProtoMessage() {}
 
 func (x *DisableIdPRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_bridge_admin_v1_admin_proto_msgTypes[20]
+	mi := &file_bridge_admin_v1_admin_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1251,7 +1408,7 @@ func (x *DisableIdPRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DisableIdPRequest.ProtoReflect.Descriptor instead.
 func (*DisableIdPRequest) Descriptor() ([]byte, []int) {
-	return file_bridge_admin_v1_admin_proto_rawDescGZIP(), []int{20}
+	return file_bridge_admin_v1_admin_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *DisableIdPRequest) GetEntityId() string {
@@ -1285,7 +1442,7 @@ type DisableIdPResponse struct {
 
 func (x *DisableIdPResponse) Reset() {
 	*x = DisableIdPResponse{}
-	mi := &file_bridge_admin_v1_admin_proto_msgTypes[21]
+	mi := &file_bridge_admin_v1_admin_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1297,7 +1454,7 @@ func (x *DisableIdPResponse) String() string {
 func (*DisableIdPResponse) ProtoMessage() {}
 
 func (x *DisableIdPResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_bridge_admin_v1_admin_proto_msgTypes[21]
+	mi := &file_bridge_admin_v1_admin_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1310,7 +1467,7 @@ func (x *DisableIdPResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DisableIdPResponse.ProtoReflect.Descriptor instead.
 func (*DisableIdPResponse) Descriptor() ([]byte, []int) {
-	return file_bridge_admin_v1_admin_proto_rawDescGZIP(), []int{21}
+	return file_bridge_admin_v1_admin_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *DisableIdPResponse) GetDisabled() *Disabled {
@@ -1336,7 +1493,7 @@ type EnableIdPRequest struct {
 
 func (x *EnableIdPRequest) Reset() {
 	*x = EnableIdPRequest{}
-	mi := &file_bridge_admin_v1_admin_proto_msgTypes[22]
+	mi := &file_bridge_admin_v1_admin_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1348,7 +1505,7 @@ func (x *EnableIdPRequest) String() string {
 func (*EnableIdPRequest) ProtoMessage() {}
 
 func (x *EnableIdPRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_bridge_admin_v1_admin_proto_msgTypes[22]
+	mi := &file_bridge_admin_v1_admin_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1361,7 +1518,7 @@ func (x *EnableIdPRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EnableIdPRequest.ProtoReflect.Descriptor instead.
 func (*EnableIdPRequest) Descriptor() ([]byte, []int) {
-	return file_bridge_admin_v1_admin_proto_rawDescGZIP(), []int{22}
+	return file_bridge_admin_v1_admin_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *EnableIdPRequest) GetEntityId() string {
@@ -1380,7 +1537,7 @@ type EnableIdPResponse struct {
 
 func (x *EnableIdPResponse) Reset() {
 	*x = EnableIdPResponse{}
-	mi := &file_bridge_admin_v1_admin_proto_msgTypes[23]
+	mi := &file_bridge_admin_v1_admin_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1392,7 +1549,7 @@ func (x *EnableIdPResponse) String() string {
 func (*EnableIdPResponse) ProtoMessage() {}
 
 func (x *EnableIdPResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_bridge_admin_v1_admin_proto_msgTypes[23]
+	mi := &file_bridge_admin_v1_admin_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1405,7 +1562,7 @@ func (x *EnableIdPResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EnableIdPResponse.ProtoReflect.Descriptor instead.
 func (*EnableIdPResponse) Descriptor() ([]byte, []int) {
-	return file_bridge_admin_v1_admin_proto_rawDescGZIP(), []int{23}
+	return file_bridge_admin_v1_admin_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *EnableIdPResponse) GetWasDisabled() bool {
@@ -1423,7 +1580,7 @@ type ListDisabledRequest struct {
 
 func (x *ListDisabledRequest) Reset() {
 	*x = ListDisabledRequest{}
-	mi := &file_bridge_admin_v1_admin_proto_msgTypes[24]
+	mi := &file_bridge_admin_v1_admin_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1435,7 +1592,7 @@ func (x *ListDisabledRequest) String() string {
 func (*ListDisabledRequest) ProtoMessage() {}
 
 func (x *ListDisabledRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_bridge_admin_v1_admin_proto_msgTypes[24]
+	mi := &file_bridge_admin_v1_admin_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1448,7 +1605,7 @@ func (x *ListDisabledRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListDisabledRequest.ProtoReflect.Descriptor instead.
 func (*ListDisabledRequest) Descriptor() ([]byte, []int) {
-	return file_bridge_admin_v1_admin_proto_rawDescGZIP(), []int{24}
+	return file_bridge_admin_v1_admin_proto_rawDescGZIP(), []int{26}
 }
 
 type ListDisabledResponse struct {
@@ -1461,7 +1618,7 @@ type ListDisabledResponse struct {
 
 func (x *ListDisabledResponse) Reset() {
 	*x = ListDisabledResponse{}
-	mi := &file_bridge_admin_v1_admin_proto_msgTypes[25]
+	mi := &file_bridge_admin_v1_admin_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1473,7 +1630,7 @@ func (x *ListDisabledResponse) String() string {
 func (*ListDisabledResponse) ProtoMessage() {}
 
 func (x *ListDisabledResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_bridge_admin_v1_admin_proto_msgTypes[25]
+	mi := &file_bridge_admin_v1_admin_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1486,7 +1643,7 @@ func (x *ListDisabledResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListDisabledResponse.ProtoReflect.Descriptor instead.
 func (*ListDisabledResponse) Descriptor() ([]byte, []int) {
-	return file_bridge_admin_v1_admin_proto_rawDescGZIP(), []int{25}
+	return file_bridge_admin_v1_admin_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *ListDisabledResponse) GetPeople() []*Disabled {
@@ -1571,21 +1728,31 @@ const file_bridge_admin_v1_admin_proto_rawDesc = "" +
 	"\x06logins\x18\x03 \x01(\x05R\x06logins\x12\"\n" +
 	"\fcertificates\x18\x05 \x01(\x05R\fcertificatesJ\x04\b\x04\x10\x05R\rapp_passwords\"J\n" +
 	"\x14RevokePersonResponse\x122\n" +
-	"\arevoked\x18\x01 \x01(\v2\x18.bridge.admin.v1.RevokedR\arevoked\"\xcf\x01\n" +
+	"\arevoked\x18\x01 \x01(\v2\x18.bridge.admin.v1.RevokedR\arevoked\"\xe5\x01\n" +
 	"\bDisabled\x12\x1a\n" +
 	"\busername\x18\x01 \x01(\tR\busername\x12\x1b\n" +
 	"\tentity_id\x18\x02 \x01(\tR\bentityId\x12\x16\n" +
 	"\x06reason\x18\x03 \x01(\tR\x06reason\x12\x0e\n" +
 	"\x02by\x18\x04 \x01(\tR\x02by\x120\n" +
 	"\x05since\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\x05since\x120\n" +
-	"\x05until\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampR\x05until\"|\n" +
+	"\x05until\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampR\x05until\x12\x14\n" +
+	"\x05guard\x18\a \x01(\tR\x05guard\"\x92\x01\n" +
 	"\x14DisablePersonRequest\x12\x1a\n" +
 	"\busername\x18\x01 \x01(\tR\busername\x12\x16\n" +
 	"\x06reason\x18\x02 \x01(\tR\x06reason\x120\n" +
-	"\x05until\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\x05until\"\x82\x01\n" +
+	"\x05until\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\x05until\x12\x14\n" +
+	"\x05guard\x18\x04 \x01(\tR\x05guard\"\x9e\x01\n" +
 	"\x15DisablePersonResponse\x125\n" +
 	"\bdisabled\x18\x01 \x01(\v2\x19.bridge.admin.v1.DisabledR\bdisabled\x122\n" +
-	"\arevoked\x18\x02 \x01(\v2\x18.bridge.admin.v1.RevokedR\arevoked\"1\n" +
+	"\arevoked\x18\x02 \x01(\v2\x18.bridge.admin.v1.RevokedR\arevoked\x12\x1a\n" +
+	"\bwarnings\x18\x03 \x03(\tR\bwarnings\"C\n" +
+	"\x0fSetGuardRequest\x12\x1a\n" +
+	"\busername\x18\x01 \x01(\tR\busername\x12\x14\n" +
+	"\x05guard\x18\x02 \x01(\tR\x05guard\"V\n" +
+	"\x10SetGuardResponse\x12\x14\n" +
+	"\x05found\x18\x01 \x01(\bR\x05found\x12\x10\n" +
+	"\x03cut\x18\x02 \x01(\x05R\x03cut\x12\x1a\n" +
+	"\bwarnings\x18\x03 \x03(\tR\bwarnings\"1\n" +
 	"\x13EnablePersonRequest\x12\x1a\n" +
 	"\busername\x18\x01 \x01(\tR\busername\"9\n" +
 	"\x14EnablePersonResponse\x12!\n" +
@@ -1604,7 +1771,7 @@ const file_bridge_admin_v1_admin_proto_rawDesc = "" +
 	"\x13ListDisabledRequest\"x\n" +
 	"\x14ListDisabledResponse\x121\n" +
 	"\x06people\x18\x01 \x03(\v2\x19.bridge.admin.v1.DisabledR\x06people\x12-\n" +
-	"\x04idps\x18\x02 \x03(\v2\x19.bridge.admin.v1.DisabledR\x04idps2\x8c\a\n" +
+	"\x04idps\x18\x02 \x03(\v2\x19.bridge.admin.v1.DisabledR\x04idps2\xdd\a\n" +
 	"\fAdminService\x12I\n" +
 	"\x06Status\x12\x1e.bridge.admin.v1.StatusRequest\x1a\x1f.bridge.admin.v1.StatusResponse\x12d\n" +
 	"\x0fRefreshMetadata\x12'.bridge.admin.v1.RefreshMetadataRequest\x1a(.bridge.admin.v1.RefreshMetadataResponse\x12O\n" +
@@ -1612,7 +1779,8 @@ const file_bridge_admin_v1_admin_proto_rawDesc = "" +
 	"\vListClients\x12#.bridge.admin.v1.ListClientsRequest\x1a$.bridge.admin.v1.ListClientsResponse\x12[\n" +
 	"\fRevokePerson\x12$.bridge.admin.v1.RevokePersonRequest\x1a%.bridge.admin.v1.RevokePersonResponse\x12^\n" +
 	"\rDisablePerson\x12%.bridge.admin.v1.DisablePersonRequest\x1a&.bridge.admin.v1.DisablePersonResponse\x12[\n" +
-	"\fEnablePerson\x12$.bridge.admin.v1.EnablePersonRequest\x1a%.bridge.admin.v1.EnablePersonResponse\x12U\n" +
+	"\fEnablePerson\x12$.bridge.admin.v1.EnablePersonRequest\x1a%.bridge.admin.v1.EnablePersonResponse\x12O\n" +
+	"\bSetGuard\x12 .bridge.admin.v1.SetGuardRequest\x1a!.bridge.admin.v1.SetGuardResponse\x12U\n" +
 	"\n" +
 	"DisableIdP\x12\".bridge.admin.v1.DisableIdPRequest\x1a#.bridge.admin.v1.DisableIdPResponse\x12R\n" +
 	"\tEnableIdP\x12!.bridge.admin.v1.EnableIdPRequest\x1a\".bridge.admin.v1.EnableIdPResponse\x12[\n" +
@@ -1630,7 +1798,7 @@ func file_bridge_admin_v1_admin_proto_rawDescGZIP() []byte {
 	return file_bridge_admin_v1_admin_proto_rawDescData
 }
 
-var file_bridge_admin_v1_admin_proto_msgTypes = make([]protoimpl.MessageInfo, 26)
+var file_bridge_admin_v1_admin_proto_msgTypes = make([]protoimpl.MessageInfo, 28)
 var file_bridge_admin_v1_admin_proto_goTypes = []any{
 	(*StatusRequest)(nil),           // 0: bridge.admin.v1.StatusRequest
 	(*RefreshMetadataResponse)(nil), // 1: bridge.admin.v1.RefreshMetadataResponse
@@ -1650,32 +1818,34 @@ var file_bridge_admin_v1_admin_proto_goTypes = []any{
 	(*Disabled)(nil),                // 15: bridge.admin.v1.Disabled
 	(*DisablePersonRequest)(nil),    // 16: bridge.admin.v1.DisablePersonRequest
 	(*DisablePersonResponse)(nil),   // 17: bridge.admin.v1.DisablePersonResponse
-	(*EnablePersonRequest)(nil),     // 18: bridge.admin.v1.EnablePersonRequest
-	(*EnablePersonResponse)(nil),    // 19: bridge.admin.v1.EnablePersonResponse
-	(*DisableIdPRequest)(nil),       // 20: bridge.admin.v1.DisableIdPRequest
-	(*DisableIdPResponse)(nil),      // 21: bridge.admin.v1.DisableIdPResponse
-	(*EnableIdPRequest)(nil),        // 22: bridge.admin.v1.EnableIdPRequest
-	(*EnableIdPResponse)(nil),       // 23: bridge.admin.v1.EnableIdPResponse
-	(*ListDisabledRequest)(nil),     // 24: bridge.admin.v1.ListDisabledRequest
-	(*ListDisabledResponse)(nil),    // 25: bridge.admin.v1.ListDisabledResponse
-	(*timestamppb.Timestamp)(nil),   // 26: google.protobuf.Timestamp
+	(*SetGuardRequest)(nil),         // 18: bridge.admin.v1.SetGuardRequest
+	(*SetGuardResponse)(nil),        // 19: bridge.admin.v1.SetGuardResponse
+	(*EnablePersonRequest)(nil),     // 20: bridge.admin.v1.EnablePersonRequest
+	(*EnablePersonResponse)(nil),    // 21: bridge.admin.v1.EnablePersonResponse
+	(*DisableIdPRequest)(nil),       // 22: bridge.admin.v1.DisableIdPRequest
+	(*DisableIdPResponse)(nil),      // 23: bridge.admin.v1.DisableIdPResponse
+	(*EnableIdPRequest)(nil),        // 24: bridge.admin.v1.EnableIdPRequest
+	(*EnableIdPResponse)(nil),       // 25: bridge.admin.v1.EnableIdPResponse
+	(*ListDisabledRequest)(nil),     // 26: bridge.admin.v1.ListDisabledRequest
+	(*ListDisabledResponse)(nil),    // 27: bridge.admin.v1.ListDisabledResponse
+	(*timestamppb.Timestamp)(nil),   // 28: google.protobuf.Timestamp
 }
 var file_bridge_admin_v1_admin_proto_depIdxs = []int32{
 	2,  // 0: bridge.admin.v1.RefreshMetadataResponse.status:type_name -> bridge.admin.v1.StatusResponse
-	26, // 1: bridge.admin.v1.StatusResponse.started:type_name -> google.protobuf.Timestamp
+	28, // 1: bridge.admin.v1.StatusResponse.started:type_name -> google.protobuf.Timestamp
 	3,  // 2: bridge.admin.v1.StatusResponse.federation:type_name -> bridge.admin.v1.Federation
 	4,  // 3: bridge.admin.v1.StatusResponse.counts:type_name -> bridge.admin.v1.Counts
-	26, // 4: bridge.admin.v1.Federation.valid_until:type_name -> google.protobuf.Timestamp
-	26, // 5: bridge.admin.v1.Federation.last_refresh:type_name -> google.protobuf.Timestamp
+	28, // 4: bridge.admin.v1.Federation.valid_until:type_name -> google.protobuf.Timestamp
+	28, // 5: bridge.admin.v1.Federation.last_refresh:type_name -> google.protobuf.Timestamp
 	7,  // 6: bridge.admin.v1.ListIdPsResponse.idps:type_name -> bridge.admin.v1.IdP
 	10, // 7: bridge.admin.v1.ListClientsResponse.clients:type_name -> bridge.admin.v1.Client
 	13, // 8: bridge.admin.v1.RevokePersonResponse.revoked:type_name -> bridge.admin.v1.Revoked
-	26, // 9: bridge.admin.v1.Disabled.since:type_name -> google.protobuf.Timestamp
-	26, // 10: bridge.admin.v1.Disabled.until:type_name -> google.protobuf.Timestamp
-	26, // 11: bridge.admin.v1.DisablePersonRequest.until:type_name -> google.protobuf.Timestamp
+	28, // 9: bridge.admin.v1.Disabled.since:type_name -> google.protobuf.Timestamp
+	28, // 10: bridge.admin.v1.Disabled.until:type_name -> google.protobuf.Timestamp
+	28, // 11: bridge.admin.v1.DisablePersonRequest.until:type_name -> google.protobuf.Timestamp
 	15, // 12: bridge.admin.v1.DisablePersonResponse.disabled:type_name -> bridge.admin.v1.Disabled
 	13, // 13: bridge.admin.v1.DisablePersonResponse.revoked:type_name -> bridge.admin.v1.Revoked
-	26, // 14: bridge.admin.v1.DisableIdPRequest.until:type_name -> google.protobuf.Timestamp
+	28, // 14: bridge.admin.v1.DisableIdPRequest.until:type_name -> google.protobuf.Timestamp
 	15, // 15: bridge.admin.v1.DisableIdPResponse.disabled:type_name -> bridge.admin.v1.Disabled
 	13, // 16: bridge.admin.v1.DisableIdPResponse.revoked:type_name -> bridge.admin.v1.Revoked
 	15, // 17: bridge.admin.v1.ListDisabledResponse.people:type_name -> bridge.admin.v1.Disabled
@@ -1686,22 +1856,24 @@ var file_bridge_admin_v1_admin_proto_depIdxs = []int32{
 	9,  // 22: bridge.admin.v1.AdminService.ListClients:input_type -> bridge.admin.v1.ListClientsRequest
 	12, // 23: bridge.admin.v1.AdminService.RevokePerson:input_type -> bridge.admin.v1.RevokePersonRequest
 	16, // 24: bridge.admin.v1.AdminService.DisablePerson:input_type -> bridge.admin.v1.DisablePersonRequest
-	18, // 25: bridge.admin.v1.AdminService.EnablePerson:input_type -> bridge.admin.v1.EnablePersonRequest
-	20, // 26: bridge.admin.v1.AdminService.DisableIdP:input_type -> bridge.admin.v1.DisableIdPRequest
-	22, // 27: bridge.admin.v1.AdminService.EnableIdP:input_type -> bridge.admin.v1.EnableIdPRequest
-	24, // 28: bridge.admin.v1.AdminService.ListDisabled:input_type -> bridge.admin.v1.ListDisabledRequest
-	2,  // 29: bridge.admin.v1.AdminService.Status:output_type -> bridge.admin.v1.StatusResponse
-	1,  // 30: bridge.admin.v1.AdminService.RefreshMetadata:output_type -> bridge.admin.v1.RefreshMetadataResponse
-	8,  // 31: bridge.admin.v1.AdminService.ListIdPs:output_type -> bridge.admin.v1.ListIdPsResponse
-	11, // 32: bridge.admin.v1.AdminService.ListClients:output_type -> bridge.admin.v1.ListClientsResponse
-	14, // 33: bridge.admin.v1.AdminService.RevokePerson:output_type -> bridge.admin.v1.RevokePersonResponse
-	17, // 34: bridge.admin.v1.AdminService.DisablePerson:output_type -> bridge.admin.v1.DisablePersonResponse
-	19, // 35: bridge.admin.v1.AdminService.EnablePerson:output_type -> bridge.admin.v1.EnablePersonResponse
-	21, // 36: bridge.admin.v1.AdminService.DisableIdP:output_type -> bridge.admin.v1.DisableIdPResponse
-	23, // 37: bridge.admin.v1.AdminService.EnableIdP:output_type -> bridge.admin.v1.EnableIdPResponse
-	25, // 38: bridge.admin.v1.AdminService.ListDisabled:output_type -> bridge.admin.v1.ListDisabledResponse
-	29, // [29:39] is the sub-list for method output_type
-	19, // [19:29] is the sub-list for method input_type
+	20, // 25: bridge.admin.v1.AdminService.EnablePerson:input_type -> bridge.admin.v1.EnablePersonRequest
+	18, // 26: bridge.admin.v1.AdminService.SetGuard:input_type -> bridge.admin.v1.SetGuardRequest
+	22, // 27: bridge.admin.v1.AdminService.DisableIdP:input_type -> bridge.admin.v1.DisableIdPRequest
+	24, // 28: bridge.admin.v1.AdminService.EnableIdP:input_type -> bridge.admin.v1.EnableIdPRequest
+	26, // 29: bridge.admin.v1.AdminService.ListDisabled:input_type -> bridge.admin.v1.ListDisabledRequest
+	2,  // 30: bridge.admin.v1.AdminService.Status:output_type -> bridge.admin.v1.StatusResponse
+	1,  // 31: bridge.admin.v1.AdminService.RefreshMetadata:output_type -> bridge.admin.v1.RefreshMetadataResponse
+	8,  // 32: bridge.admin.v1.AdminService.ListIdPs:output_type -> bridge.admin.v1.ListIdPsResponse
+	11, // 33: bridge.admin.v1.AdminService.ListClients:output_type -> bridge.admin.v1.ListClientsResponse
+	14, // 34: bridge.admin.v1.AdminService.RevokePerson:output_type -> bridge.admin.v1.RevokePersonResponse
+	17, // 35: bridge.admin.v1.AdminService.DisablePerson:output_type -> bridge.admin.v1.DisablePersonResponse
+	21, // 36: bridge.admin.v1.AdminService.EnablePerson:output_type -> bridge.admin.v1.EnablePersonResponse
+	19, // 37: bridge.admin.v1.AdminService.SetGuard:output_type -> bridge.admin.v1.SetGuardResponse
+	23, // 38: bridge.admin.v1.AdminService.DisableIdP:output_type -> bridge.admin.v1.DisableIdPResponse
+	25, // 39: bridge.admin.v1.AdminService.EnableIdP:output_type -> bridge.admin.v1.EnableIdPResponse
+	27, // 40: bridge.admin.v1.AdminService.ListDisabled:output_type -> bridge.admin.v1.ListDisabledResponse
+	30, // [30:41] is the sub-list for method output_type
+	19, // [19:30] is the sub-list for method input_type
 	19, // [19:19] is the sub-list for extension type_name
 	19, // [19:19] is the sub-list for extension extendee
 	0,  // [0:19] is the sub-list for field type_name
@@ -1718,7 +1890,7 @@ func file_bridge_admin_v1_admin_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_bridge_admin_v1_admin_proto_rawDesc), len(file_bridge_admin_v1_admin_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   26,
+			NumMessages:   28,
 			NumExtensions: 0,
 			NumServices:   1,
 		},
