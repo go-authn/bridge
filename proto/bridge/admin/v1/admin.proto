@@ -211,7 +211,8 @@ message SetGuardResponse {
   // entry refuses from now on, because it is strict and the person they
   // belong to is not named by the record. Zero for any other mode.
   int32 cut = 2;
-  // warnings are what the operator must read: the cut above, in words.
+  // warnings are what the operator must read: the cut above, in words; what a
+  // linked-only entry refuses; or that the entry already had the mode.
   repeated string warnings = 3;
 }
 

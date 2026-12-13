@@ -594,7 +594,9 @@ func (s *server) setGuard(username, mode, by string) (guardChange, error) {
 		return guardChange{}, err
 	}
 	c := guardChange{found: true}
-	if was.guardMode() == mode {
+	// An entry from before the field loads as linked-only but holds no mode:
+	// setting it is a change, it records the mode and ends the start-up alert.
+	if was.Mode == mode {
 		c.warnings = append(c.warnings, fmt.Sprintf("the entry for %q is already %s: nothing changed", username, mode))
 		return c, nil
 	}

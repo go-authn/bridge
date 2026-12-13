@@ -6,7 +6,12 @@ v0.23.6 are described in their [GitHub releases](https://github.com/go-authn/bri
 ## Unreleased
 
 - `SetGuard` to `strict` now says how many live grants the switch cuts, in
-  the answer (`SetGuardResponse.cut`, plus a warning) and in the log. The
+  the answer (`SetGuardResponse.cut`, plus a warning) and in the log; to
+  `linked-only` it warns what the entry refuses; to the mode an entry already
+  holds it answers that nothing changed, and cuts nothing again. An entry from
+  before the field holds no mode, so setting it `linked-only` is a change that
+  records the mode. The help of `bridge_guard_refusals_total` names the
+  refresh-token requests it counts. The
   refusal line of a kept refresh token is throttled like the login and account
   ones, and a refresh from the wrong client is answered as any other wrong
   client before the guard mode is looked at, so the answer no longer tells a

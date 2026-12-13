@@ -1226,7 +1226,8 @@ type SetGuardResponse struct {
 	// entry refuses from now on, because it is strict and the person they
 	// belong to is not named by the record. Zero for any other mode.
 	Cut int32 `protobuf:"varint,2,opt,name=cut,proto3" json:"cut,omitempty"`
-	// warnings are what the operator must read: the cut above, in words.
+	// warnings are what the operator must read: the cut above, in words; what a
+	// linked-only entry refuses; or that the entry already had the mode.
 	Warnings      []string `protobuf:"bytes,3,rep,name=warnings,proto3" json:"warnings,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
