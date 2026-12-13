@@ -1224,7 +1224,8 @@ type SetGuardResponse struct {
 	Found bool `protobuf:"varint,1,opt,name=found,proto3" json:"found,omitempty"`
 	// cut is how many live grants -- refresh tokens and access tokens -- the
 	// entry refuses from now on, because it is strict and the person they
-	// belong to is not named by the record. Zero for any other mode.
+	// belong to is not named by the record. Zero for any other mode, and when
+	// the entry was already strict (it keeps refusing those grants).
 	Cut int32 `protobuf:"varint,2,opt,name=cut,proto3" json:"cut,omitempty"`
 	// warnings are what the operator must read: the cut above, in words; what a
 	// linked-only entry refuses; or that the entry already had the mode.
