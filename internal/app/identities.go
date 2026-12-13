@@ -48,8 +48,10 @@ type identities struct {
 	bytes  int                 // sum of size
 	idpsOf map[string][]string // row key -> the IdPs it holds
 	perIdP map[string]int      // IdP -> rows that hold it
-	// bytesOfIdP is the bytes of the rows that hold an IdP: a row held by two
-	// IdPs counts for both. An IdP is held to a quarter of maxBytes.
+	// bytesOfIdP is the bytes of the rows that hold an IdP: a row held by
+	// several IdPs is charged to them in equal parts, so the IdPs' bytes add up
+	// to the bytes of the record. A login is held to a quarter of maxBytes for
+	// its own IdP.
 	bytesOfIdP map[string]int
 
 	maxRows, maxBytes int // the bounds, a field so that a test can lower them
@@ -192,8 +194,7 @@ func (r *identities) countIdPsLocked(key string, idps []string, oldSize, size in
 // idpShareOf is what one of n institutions is charged for a row of size bytes
 // that they all hold: an equal part, rounded up, so that what is taken off
 // equals what was added. A row shared by two institutions is not charged in
-// full to each, which would let one institution's identifiers use up the
-// share of another.
+// full to each, so what the institutions hold adds up to what the record holds.
 func idpShareOf(size, n int) int {
 	if n <= 1 {
 		return size
