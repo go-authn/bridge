@@ -181,7 +181,7 @@ jobs:
         run: npm ci --prefix internal/app/testdata/openid-client --no-audit --no-fund
       - name: pebble
         run: go -C "${{ github.workspace }}/tools/pebble" install github.com/letsencrypt/pebble/v2/cmd/pebble
-      - run: go test -race -count=1 ./...
+      - run: go test -race -count=1 -timeout=30m ./...
         env:
           BRIDGE_REQUIRE_JUDGE: "1"
           BRIDGE_REQUIRE_BROWSER: "1"
@@ -295,7 +295,7 @@ jobs:
           # keep the default, which would catch a real hang there.
           case "${{ matrix.goarch }}" in
             amd64|arm64) go test -count=1 -timeout=20m ./... ;;
-            riscv64) e="$(qemu_for riscv64)" || exit 1; echo "running riscv64 under $e"; GOARCH=riscv64 go test -count=1 -timeout=40m -exec="$e" ./... ;;
+            riscv64) e="$(qemu_for riscv64)" || exit 1; echo "running riscv64 under $e"; GOARCH=riscv64 go test -count=1 -timeout=90m -exec="$e" ./... ;;
             loong64) e="$(qemu_for loongarch64)" || exit 1; echo "running loong64 under $e"; GOARCH=loong64 go test -count=1 -timeout=40m -exec="$e" ./... ;;
             ppc64le) e="$(qemu_for ppc64le)" || exit 1; echo "running ppc64le under $e"; GOARCH=ppc64le go test -count=1 -timeout=40m -exec="$e" ./... ;;
             s390x) e="$(qemu_for s390x)" || exit 1; echo "running s390x under $e"; GOARCH=s390x   go test -count=1 -timeout=40m -exec="$e" ./... ;;
