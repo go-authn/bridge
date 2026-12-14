@@ -12,6 +12,9 @@ v0.23.6 are described in their [GitHub releases](https://github.com/go-authn/bri
   lists such a family (and ends it, where it answered "no such session"), and
   the people an institution vouched for include the holder of such a grant.
   The portal no longer lists a grant whose family has ended.
+- Reading the identity record back from the store groups the rows that share
+  an identifier in one linear pass and writes each merged row once, however
+  the rows chain together.
 - Configuration: two entity IDs where one is the other followed by `!` (the way
   a subject is written, entity ID then `!` then identifier) are refused at load,
   among the `saml { idps }` and the local entity ID.

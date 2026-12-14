@@ -136,17 +136,19 @@ func rowKeys(r identityRow) []string {
 // union is the identifiers, usernames and IdPs of all rows, without repeats.
 func union(rows ...identityRow) identityRow {
 	var u identityRow
-	add := func(dst *[]string, l []string) {
+	seen := map[string]bool{}
+	add := func(dst *[]string, l []string, kind string) {
 		for _, s := range l {
-			if !slices.Contains(*dst, s) {
+			if k := kind + "\x00" + s; !seen[k] {
+				seen[k] = true
 				*dst = append(*dst, s)
 			}
 		}
 	}
 	for _, r := range rows {
-		add(&u.IDs, r.IDs)
-		add(&u.Names, r.Names)
-		add(&u.IdPs, r.IdPs)
+		add(&u.IDs, r.IDs, "i")
+		add(&u.Names, r.Names, "n")
+		add(&u.IdPs, r.IdPs, "p")
 	}
 	return u
 }
@@ -244,39 +246,76 @@ func (r *identities) index() error {
 	sort.Strings(keys)
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	// The rows that share an identifier, directly or through others, are one
+	// person: the groups are found in one pass over the identifiers (a union
+	// of sets whose root is the smallest key), and each group is merged and
+	// written once, so the work is linear in what the store holds however the
+	// rows chain together.
+	parent := make(map[string]string, len(keys))
+	var find func(k string) string
+	find = func(k string) string {
+		for parent[k] != k {
+			parent[k] = parent[parent[k]]
+			k = parent[k]
+		}
+		return k
+	}
+	join := func(a, b string) {
+		ra, rb := find(a), find(b)
+		switch {
+		case ra < rb:
+			parent[rb] = ra
+		case rb < ra:
+			parent[ra] = rb
+		}
+	}
 	for _, key := range keys {
-		row := loaded[key]
-		conflict := map[string]bool{}
-		for _, k := range rowKeys(row) {
+		parent[key] = key
+	}
+	owner := map[string]string{}
+	for _, key := range keys {
+		for _, k := range rowKeys(loaded[key]) {
+			if o, ok := owner[k]; ok {
+				join(o, key)
+			} else {
+				owner[k] = key
+			}
 			if g, ok := r.byKey[k]; ok && g != key {
-				conflict[g] = true
+				if _, held := loaded[g]; held {
+					join(g, key)
+				}
 			}
 		}
-		if len(conflict) == 0 {
-			r.setLocked(key, row)
+	}
+	members := map[string][]string{}
+	var roots []string
+	for _, key := range keys {
+		root := find(key)
+		if _, ok := members[root]; !ok {
+			roots = append(roots, root)
+		}
+		members[root] = append(members[root], key)
+	}
+	for _, target := range roots {
+		group := members[target]
+		if len(group) == 1 {
+			r.setLocked(target, loaded[target])
 			continue
 		}
-		target, parts := key, []identityRow{row}
-		for g := range conflict {
-			if g < target {
-				target = g
-			}
+		parts := make([]identityRow, 0, len(group))
+		for _, g := range group {
 			parts = append(parts, loaded[g])
 		}
 		merged := union(parts...)
 		// target is a key the table already holds, which put never refuses
 		// (only a new key meets the bound).
 		_ = r.rows.put(target, merged, r.now().Add(identityForever))
-		for g := range conflict {
+		for _, g := range group {
 			if g != target {
 				r.rows.take(g)
 				r.dropLocked(g)
 			}
 		}
-		if key != target {
-			r.rows.take(key)
-		}
-		loaded[target] = merged
 		r.setLocked(target, merged)
 	}
 	return nil
