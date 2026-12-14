@@ -136,17 +136,19 @@ func rowKeys(r identityRow) []string {
 // union is the identifiers, usernames and IdPs of all rows, without repeats.
 func union(rows ...identityRow) identityRow {
 	var u identityRow
-	add := func(dst *[]string, l []string) {
+	seen := map[string]bool{}
+	add := func(dst *[]string, l []string, kind string) {
 		for _, s := range l {
-			if !slices.Contains(*dst, s) {
+			if k := kind + "\x00" + s; !seen[k] {
+				seen[k] = true
 				*dst = append(*dst, s)
 			}
 		}
 	}
 	for _, r := range rows {
-		add(&u.IDs, r.IDs)
-		add(&u.Names, r.Names)
-		add(&u.IdPs, r.IdPs)
+		add(&u.IDs, r.IDs, "i")
+		add(&u.Names, r.Names, "n")
+		add(&u.IdPs, r.IdPs, "p")
 	}
 	return u
 }
@@ -237,6 +239,16 @@ func (r *identities) index() error {
 		loaded[k] = e.v
 	}
 	r.rows.mu.Unlock()
+	// What the record holds is bounded when it is written (observe); a store
+	// holding more is refused here, before any merging, so that the work of
+	// the merge below is bounded by the record's bounds.
+	total := 0
+	for _, row := range loaded {
+		total += rowBytes(row)
+	}
+	if len(loaded) > r.maxRows || total > r.maxBytes {
+		return errIdentityFull
+	}
 	keys := make([]string, 0, len(loaded))
 	for k := range loaded {
 		keys = append(keys, k)
