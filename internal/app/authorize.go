@@ -386,21 +386,26 @@ func (s *server) nestedInFederation(entityID string) bool {
 		(strings.HasPrefix(other, entityID+"!") || strings.HasPrefix(entityID, other+"!")) {
 		return true
 	}
-	md := s.fed.Metadata()
-	if md == nil {
-		return false
-	}
 	ix := s.nestedIdx.Load()
-	if ix == nil || ix.md != md {
-		ix = newNestedIndex(md)
-		s.nestedIdx.Store(ix)
+	if md := s.fed.Metadata(); md != nil {
+		if ix == nil || ix.md != md {
+			ix = newNestedIndex(md)
+			s.nestedIdx.Store(ix)
+		}
+	}
+	// With no metadata in use (it passed its validUntil and no refresh
+	// succeeded) the last index answers: grants already issued (refused) stay
+	// held to the rule the document set while it was valid. With none ever built
+	// there is nothing to answer from.
+	if ix == nil {
+		return false
 	}
 	if _, ok := ix.parents[entityID]; ok {
 		return true
 	}
 	for i := 0; i < len(entityID); i++ {
 		if entityID[i] == '!' {
-			if _, ok := md.IdPs[entityID[:i]]; ok {
+			if _, ok := ix.md.IdPs[entityID[:i]]; ok {
 				return true
 			}
 		}

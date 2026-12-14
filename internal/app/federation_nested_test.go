@@ -56,8 +56,9 @@ func TestAFederationIdPNestedInAnotherIsNotAllowed(t *testing.T) {
 	}
 	// A grant bought through one of the pair before is held to the same rule,
 	// and a person of an unrelated IdP, or of the local accounts, is not.
-	if why := f.s.refused(&person{username: "bob@" + idpScope, idp: nested, subject: nested + "!bob"}); why == "" {
-		t.Error("a grant bought through a nested IdP is still served")
+	bob := &person{username: "bob@" + idpScope, idp: nested, subject: nested + "!bob"}
+	if why := f.s.refused(bob); why != "institution nested with another" {
+		t.Errorf("a grant bought through a nested IdP: refused for %q", why)
 	}
 	if why := f.s.refused(&person{username: "bob@other-univ.example", idp: otherIdP, subject: otherIdP + "!bob"}); why != "" {
 		t.Errorf("a person of an unrelated IdP is refused: %s", why)
@@ -71,6 +72,15 @@ func TestAFederationIdPNestedInAnotherIsNotAllowed(t *testing.T) {
 	}
 	if ix := f.s.nestedIdx.Load(); ix == nil || ix.md != f.s.fed.Metadata() {
 		t.Error("the index is not the one of the metadata in use")
+	}
+	// The document passes its validUntil and no refresh succeeds: there is no
+	// metadata in use, and a grant bought before stays held to the rule.
+	f.s.fed.Now = func() time.Time { return time.Now().Add(48 * time.Hour) }
+	if f.s.fed.Metadata() != nil {
+		t.Fatal("the metadata is still in use after its validUntil: the test measures nothing")
+	}
+	if why := f.s.refused(bob); why != "institution nested with another" {
+		t.Errorf("a grant bought through a nested IdP once the metadata lapsed: refused for %q", why)
 	}
 	// A configuration that lists its IdPs is checked when it is loaded, not here:
 	// the federation's nested entry does not refuse a listed one.

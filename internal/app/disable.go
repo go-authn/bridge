@@ -356,7 +356,7 @@ func (s *server) refused(who *person) string {
 		// An IdP the federation holds beside another it is nested with is not
 		// one a new login may use (allowedIdP); what it bought before is held to
 		// the same rule, or it would outlive the refusal of the person's account.
-		return "institution not configured"
+		return "institution nested with another"
 	case s.localAccountGone(who):
 		// A local account is held to the file as a federated person is to the
 		// configuration: delete it there and what it bought stops with it.
