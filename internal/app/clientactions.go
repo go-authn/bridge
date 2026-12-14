@@ -365,10 +365,14 @@ func (r revoked) view() map[string]int {
 func (s *server) revokeClient(id string) revoked {
 	var r revoked
 	var families, rts []string
-	s.refresh.each(func(rt string, g *refreshGrant) {
+	// The families of rotations being served too: their token is in no store,
+	// and the rotation finds its family gone and takes back what it made.
+	s.eachRefresh(func(rt string, g *refreshGrant) {
 		if g.client != nil && g.client.ID == id {
 			families = append(families, g.family)
-			rts = append(rts, rt)
+			if rt != "" {
+				rts = append(rts, rt)
+			}
 		}
 	})
 	for _, rt := range rts {
