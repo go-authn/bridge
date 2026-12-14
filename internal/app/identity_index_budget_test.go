@@ -59,6 +59,12 @@ func TestIndexRepairsAStoreHoldingStaleRows(t *testing.T) {
 	if len(r.groups) != 1 {
 		t.Fatalf("%d groups, want 1", len(r.groups))
 	}
+	// The store itself is repaired: the stale rows are gone, the smallest key stays.
+	r.rows.mu.Lock()
+	defer r.rows.mu.Unlock()
+	if _, ok := r.rows.m["p-0"]; !ok || len(r.rows.m) != 1 {
+		t.Fatalf("the store holds %d rows, want only p-0", len(r.rows.m))
+	}
 }
 
 // The merge of rows that share identifiers does not repeat an identifier, and
