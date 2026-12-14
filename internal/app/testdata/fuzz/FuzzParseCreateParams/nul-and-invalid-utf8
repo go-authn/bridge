@@ -1,0 +1,8 @@
+go test fuzz v1
+string("a\x00b\xff")
+string("none")
+string("http://a")
+string("groups")
+string("both")
+string("{")
+string("720h1ns")

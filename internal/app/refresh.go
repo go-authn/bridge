@@ -189,7 +189,7 @@ func (s *server) rotate(w http.ResponseWriter, r *http.Request, client *clientBl
 		tokenError(w, http.StatusBadRequest, "invalid_grant", "the refresh token was revoked")
 		return
 	}
-	if err := s.stillThere(client); err != nil {
+	if err := s.stillAnswers(client); err != nil {
 		s.logf("token: %v", err)
 		s.refresh.take(hashToken(next))
 		s.revokeFamily(g.family)

@@ -5,6 +5,27 @@ v0.23.6 are described in their [GitHub releases](https://github.com/go-authn/bri
 
 ## Unreleased
 
+- Client registration, step 6c review fixes: disable refuses a pending client
+  (it could be made active again with no approval by disable then enable);
+  rotating a disabled client forces overlap 0 and enable clears any previous
+  secret, so the secret of before the disable never answers again; a token or
+  refresh exchange that authenticated with a secret replaced before it finished
+  (rotate with revoke) is refused and its family revoked. Tests: the refusal
+  table now asserts each expected status.
+- Client registration, step 6c: the portal can create, rotate, disable, enable
+  and delete a stored client (`/account/clients/new`, and forms on
+  `/account/clients/<id>`), each through the per-action WebAuthn gate, the audit,
+  the notice, the hourly limit, the conditional write and the ceiling. Pages in
+  seven languages, one same-origin script, the same CSP plus `connect-src
+  'self'`. The secret of a creation or a rotation is shown once and is in no log,
+  audit row, notice or URL. Where design #142 is open the stricter choice was
+  taken: a creation outside the ceiling is refused (403) instead of made
+  pending; an enable of a client now outside the ceiling is refused; a rotation
+  of a `private_key_jwt` or `none` client is refused; `auth` and `accounts` have
+  no default; a rotation with revoke has no overlap. Deferred: the second
+  administrator's approval and the 7-day pending sweep (design step 6 bundles
+  them with the pending state) and editing a client (design 6.1 has no edit
+  route). The client list page no longer says "read only".
 - `SetGuard` to `strict` now says how many live grants the switch cuts, in
   the answer (`SetGuardResponse.cut`, plus a warning) and in the log; to
   `linked-only` it warns what the entry refuses; to the mode an entry already
@@ -44,7 +65,6 @@ v0.23.6 are described in their [GitHub releases](https://github.com/go-authn/bri
   nothing links; a merge past 64 identifiers leaves two rows; the admin socket
   and local accounts are not guarded; identifiers are kept for 100 years
   (`identityForever`), with no expiry for a person who has no entry in force.
-
 - Client registration, step 6 part (b2): every client change by an
   administrator is now audited, notified and rate-limited. A hash-chained,
   HMAC-signed audit record is stored per change (admin, action, client, name,

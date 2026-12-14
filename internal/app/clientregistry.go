@@ -405,14 +405,30 @@ func (r *clientRegistry) commitLocked(puts map[string]*storedClient) error {
 	werr := r.writeFileLocked(gen, valid)
 	next, rerr := r.read()
 	if rerr != nil {
-		return errors.Join(werr, rerr)
+		// Stored, but not served until the next start; the causes may name a path
+		// or database text, so they go to the log only.
+		r.logf("client registry: the change is stored, but the registry could not be read back: %v", errors.Join(werr, rerr))
+		return errRegistryReadBack
 	}
 	r.snap.Store(next)
 	if werr != nil {
-		return fmt.Errorf("the change is stored, but the registry file beside the salt file could not be written (it is rewritten at the next start): %w", werr)
+		// The cause names a path on the server: it goes to the log, not to the
+		// error that the browser may be shown.
+		r.logf("client registry: the change is stored, but the registry file could not be written (it is rewritten at the next start): %v", werr)
+		return errRegistryFileNotWritten
 	}
 	return nil
 }
+
+// errRegistryReadBack: the change is stored but could not be read back, so it is
+// not served yet. A failure, but one that has happened (see gatedAction.stored).
+var errRegistryReadBack = errors.New("the change is stored, but the registry could not be read back; restart the process")
+
+// errRegistryFileNotWritten is what commitLocked returns when the change IS
+// stored and served and only the registry file beside the salt file could not be
+// written. It is not a refusal: an action treats it as done, with a warning
+// (errors.Is). Its text carries no path.
+var errRegistryFileNotWritten = errors.New("the change is stored, but the registry file could not be written (it is rewritten at the next start)")
 
 // newClientIn is what a registration supplies.
 type newClientIn struct {
@@ -490,6 +506,11 @@ func (r *clientRegistry) create(in newClientIn) (*storedClient, string, error) {
 		return nil, "", err
 	}
 	if err := r.commitLocked(map[string]*storedClient{id: c}); err != nil {
+		if errors.Is(err, errRegistryFileNotWritten) {
+			// Stored and served: the caller gets the client and its one secret
+			// with the error, and decides what to say.
+			return c, secret, err
+		}
 		return nil, "", err
 	}
 	return c, secret, nil
@@ -645,14 +666,43 @@ func (s *server) clientByID(id string) (*clientBlock, bool) {
 // is as it was (the configuration is read once); a stored one is looked up, and
 // any failure is errClientGone.
 func (s *server) stillThere(c *clientBlock) error {
+	_, err := s.stillThereBlock(c)
+	return err
+}
+
+// stillThereBlock is stillThere that also returns the block it found, nil for a
+// block with nothing to look up.
+func (s *server) stillThereBlock(c *clientBlock) (*clientBlock, error) {
 	if c == nil || !c.stored {
-		return nil
+		return nil, nil
 	}
 	if s.clients == nil {
-		return errClientGone
+		return nil, errClientGone
 	}
-	if _, err := s.clients.lookup(c.ID); err != nil {
-		return fmt.Errorf("%w: %s: %v", errClientGone, c.ID, err)
+	cur, err := s.clients.lookup(c.ID)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %s: %v", errClientGone, c.ID, err)
 	}
-	return nil
+	return cur, nil
+}
+
+// stillAnswers is stillThere for a block the client has just authenticated with:
+// it also asks that the secret it was given -- the current or the previous one of
+// the block -- still answers. A rotation that revokes ends the secret a leak
+// may have used (RFC 6749 6, OWASP ASVS V4): an exchange that authenticated with
+// it before the rotation must not hand out a token after it.
+func (s *server) stillAnswers(c *clientBlock) error {
+	cur, err := s.stillThereBlock(c)
+	if err != nil {
+		return err
+	}
+	if cur == nil || c.secretHash == "" {
+		return nil
+	}
+	for _, h := range []string{c.secretHash, c.secretHashPrev} {
+		if h != "" && (h == cur.secretHash || h == cur.secretHashPrev) {
+			return nil
+		}
+	}
+	return fmt.Errorf("%w: %s: its secret was replaced", errClientGone, c.ID)
 }

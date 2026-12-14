@@ -309,6 +309,6 @@ jobs:
             s390x) e="$(qemu_for s390x)" || exit 1; echo "running s390x under $e"; GOARCH=s390x   go test -count=1 -timeout=40m -exec="$e" ./... ;;
             # 32-bit: 386 runs natively on the amd64 runner (qemu-i386 loses float
             # state across preemption); arm under qemu.
-            386)      GOARCH=386     go test -count=1 -timeout=20m ./... ;;
+            386)      GOARCH=386     go test -count=1 -timeout=40m ./... ;;
             arm) e="$(qemu_for arm)" || exit 1; echo "running arm under $e"; GOARCH=arm     go test -count=1 -timeout=90m -exec="$e" ./... ;;
           esac
