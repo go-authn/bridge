@@ -704,7 +704,10 @@ func (r *clientRegistry) endPending(id, by, credential string, want *[sha256.Siz
 				return err
 			}
 		}
-		if !c.Revived {
+		// A pending row with no RequestedAt was made pending by a release before
+		// requests were recorded (requarantine, accept-rollback): it once served, so
+		// it is a revived one and is disabled, never destroyed.
+		if !c.Revived && c.RequestedAt != 0 {
 			tombstoneRow(c, by, now)
 			tombstone = true
 			return nil
