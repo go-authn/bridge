@@ -664,6 +664,21 @@ func hclFiles(paths []string) ([]string, error) {
 	return out, nil
 }
 
+// nestedEntityIDs finds two entity IDs where one is the other followed by "!":
+// a subject is written entity ID + "!" + identifier, so the longer of the two
+// is also a subject of the shorter, and the records kept under each could not
+// be told apart.
+func nestedEntityIDs(ids []string) (outer, inner string, found bool) {
+	for _, a := range ids {
+		for _, b := range ids {
+			if a != b && strings.HasPrefix(b, a+"!") {
+				return a, b, true
+			}
+		}
+	}
+	return "", "", false
+}
+
 // check is everything that can be said wrong about a configuration before
 // anybody tries to log in through it.
 func (c *config) check() error {
@@ -822,6 +837,13 @@ func (c *config) check() error {
 	// a federated value in the local accounts' namespace would be
 	// indistinguishable from a local group. Its groups are held to its scopes.
 	c.Claims.oneIdP = len(c.SAML.IdPs) == 1 && c.Local == nil
+	ids := slices.Clone(c.SAML.IdPs)
+	if c.Local != nil {
+		ids = append(ids, c.localEntityID())
+	}
+	if a, b, ok := nestedEntityIDs(ids); ok {
+		return fmt.Errorf("saml: entity ID %q begins with %q followed by \"!\", the way a subject is written (entity ID, \"!\", identifier): the two could not be told apart", b, a)
+	}
 	if c.Local != nil {
 		c.Claims.localScope = c.Local.Scope
 	}

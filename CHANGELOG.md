@@ -5,6 +5,9 @@ v0.23.6 are described in their [GitHub releases](https://github.com/go-authn/bri
 
 ## Unreleased
 
+- Configuration: two entity IDs where one is the other followed by `!` (the way
+  a subject is written, entity ID then `!` then identifier) are refused at load,
+  among the `saml { idps }` and the local entity ID.
 - Client registration, step 6c review fixes: disable refuses a pending client
   (it could be made active again with no approval by disable then enable);
   rotating a disabled client forces overlap 0 and enable clears any previous
