@@ -462,7 +462,7 @@ func accountSubject(username string) map[string]any {
 // refresh families, honoured tokens, certificates.
 func (s *server) peopleOf(entityID string) []string {
 	seen := map[string]bool{}
-	s.refresh.each(func(_ string, g *refreshGrant) {
+	s.eachRefresh(func(_ string, g *refreshGrant) { // a grant being rotated names its person too
 		if g.who.idp == entityID && g.who.username != "" {
 			seen[g.who.username] = true
 		}

@@ -51,6 +51,11 @@ func TestARevocationDuringARotationEndsItsFamily(t *testing.T) {
 			s.eachRefresh(func(_ string, g *refreshGrant) { idp = g.who.idp })
 			_, _ = s.revokeIdP(idp)
 		},
+		"client": func(s *server) {
+			var id string
+			s.eachRefresh(func(_ string, g *refreshGrant) { id = g.client.ID })
+			s.revokeClient(id)
+		},
 		"person": func(s *server) {
 			var u string
 			s.eachRefresh(func(_ string, g *refreshGrant) { u = g.who.username })
@@ -95,6 +100,43 @@ func TestSubjectsOfSeesAGrantBeingRotated(t *testing.T) {
 	got := f.s.subjectsOf("carol@x.example")
 	if len(got) != 1 || got[0] != "sub-carol" {
 		t.Fatalf("subjectsOf = %q, want the subject of the grant being rotated", got)
+	}
+}
+
+// A family whose token is being rotated is still the person's application, and
+// the institution still names the person: the portal lists it, so that it can
+// be ended, and the institution's people are all told.
+func TestARotationIsListedAndNamed(t *testing.T) {
+	f := newFixture(t, deviceClients)
+	until := time.Now().Add(time.Hour)
+	who := &person{username: "carol@x.example", subject: "sub-carol", idp: "https://idp.example.org"}
+	f.s.refresh.put("h", &refreshGrant{family: "fam", until: until, who: who, client: &clientBlock{ID: "c"}}, until)
+	f.s.families.put("fam", nil, until)
+	if _, ok := f.s.takeRefresh("h"); !ok {
+		t.Fatal("takeRefresh found nothing")
+	}
+	if got := f.s.grantsOf(who); len(got) != 1 {
+		t.Errorf("grantsOf lists %d families during the rotation, want 1", len(got))
+	}
+	if got := f.s.peopleOf(who.idp); len(got) != 1 || got[0] != who.username {
+		t.Errorf("peopleOf = %q during the rotation, want the person", got)
+	}
+	// The next token is stored as well: still one row for the family.
+	f.s.refresh.put("n", &refreshGrant{family: "fam", until: until, who: who, client: &clientBlock{ID: "c"}}, until)
+	if got := f.s.grantsOf(who); len(got) != 1 {
+		t.Errorf("grantsOf lists %d rows for one family", len(got))
+	}
+}
+
+// A grant whose family has ended is not an application of the person: its
+// token stays in the store until it expires, and cannot be used.
+func TestAnEndedFamilyIsNotListed(t *testing.T) {
+	f := newFixture(t, deviceClients)
+	until := time.Now().Add(time.Hour)
+	who := &person{username: "carol@x.example", subject: "sub-carol", idp: "https://idp.example.org"}
+	f.s.refresh.put("h", &refreshGrant{family: "gone", until: until, who: who, client: &clientBlock{ID: "c"}}, until)
+	if got := f.s.grantsOf(who); len(got) != 0 {
+		t.Errorf("grantsOf lists %d ended families", len(got))
 	}
 }
 

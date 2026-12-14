@@ -5,6 +5,13 @@ v0.23.6 are described in their [GitHub releases](https://github.com/go-authn/bri
 
 ## Unreleased
 
+- Applications and institutions listings and revocations now see a refresh being
+  served, as a revocation by person or by institution already did: the
+  disable and delete of a stored client end a family whose token is being
+  rotated (before, the rotation went on and returned a new token), the portal
+  lists such a family (and ends it, where it answered "no such session"), and
+  the people an institution vouched for include the holder of such a grant.
+  The portal no longer lists a grant whose family has ended.
 - Configuration: two entity IDs where one is the other followed by `!` (the way
   a subject is written, entity ID then `!` then identifier) are refused at load,
   among the `saml { idps }` and the local entity ID.

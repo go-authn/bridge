@@ -299,13 +299,22 @@ func familyID(family string) string { return hashToken(family)[:16] }
 
 func sameWho(a, b *person) bool { return a.idp == b.idp && a.subject == b.subject }
 
-// grantsOf is the person's live refresh-token families, newest first.
+// grantsOf is the person's live refresh-token families, newest first, one row
+// per family: a family whose token is being rotated is in the list (its token
+// is in no store for a moment), and a grant whose family has ended is not (its
+// token stays in the store until it expires, and cannot be used).
 func (s *server) grantsOf(who *person) []*refreshGrant {
 	var out []*refreshGrant
-	s.refresh.each(func(_ string, g *refreshGrant) {
-		if sameWho(g.who, who) {
+	seen := map[string]bool{}
+	s.eachRefresh(func(_ string, g *refreshGrant) {
+		if sameWho(g.who, who) && !seen[g.family] {
+			seen[g.family] = true
 			out = append(out, g)
 		}
+	})
+	out = slices.DeleteFunc(out, func(g *refreshGrant) bool {
+		_, alive := s.families.get(g.family)
+		return !alive
 	})
 	slices.SortFunc(out, func(a, b *refreshGrant) int { return b.created.Compare(a.created) })
 	return out
@@ -860,8 +869,8 @@ func (s *server) accountAppsRevoke(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var rts []string
-	s.refresh.each(func(rt string, g *refreshGrant) {
-		if g.family == family {
+	s.eachRefresh(func(rt string, g *refreshGrant) {
+		if g.family == family && rt != "" {
 			rts = append(rts, rt)
 		}
 	})
