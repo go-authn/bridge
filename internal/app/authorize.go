@@ -368,7 +368,36 @@ func (s *server) setLoginCookie(w http.ResponseWriter, id string, l *login) bool
 // that wrote it as its own would otherwise be, with an empty `idps`, the local
 // accounts' namesake.
 func (s *server) allowedIdP(entityID string) bool {
-	return entityID != s.cfg.localEntityID() && !s.disabled.idp(entityID, s.now()) && configuredIdP(s.cfg, entityID)
+	return entityID != s.cfg.localEntityID() && !s.disabled.idp(entityID, s.now()) &&
+		configuredIdP(s.cfg, entityID) && !s.nestedInFederation(entityID)
+}
+
+// nestedInFederation says whether an IdP the configuration does not list is
+// ambiguous with another entity ID: one is the other followed by "!", the way a
+// subject is written (entity ID, "!", identifier), so the records kept under
+// the two could not be told apart. A configuration that lists its IdPs is
+// checked for this when it is loaded (nestedEntityIDs); with `idps` empty the
+// federation's metadata is what is left, with the local accounts' entity ID.
+func (s *server) nestedInFederation(entityID string) bool {
+	if len(s.cfg.SAML.IdPs) != 0 {
+		return false
+	}
+	nested := func(other string) bool {
+		return other != entityID && (strings.HasPrefix(other, entityID+"!") || strings.HasPrefix(entityID, other+"!"))
+	}
+	if nested(s.cfg.localEntityID()) {
+		return true
+	}
+	md := s.fed.Metadata()
+	if md == nil {
+		return false
+	}
+	for id := range md.IdPs {
+		if nested(id) {
+			return true
+		}
+	}
+	return false
 }
 
 // configuredIdP says whether the configuration still has the identity source
