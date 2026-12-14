@@ -387,7 +387,11 @@ func TestTheNotificationCarriesNoSecretAndIsSigned(t *testing.T) {
 	if len(g.hook.events) != 2 {
 		t.Fatalf("%d events, want 2 (added, requested)", len(g.hook.events))
 	}
+	// The two deliveries are concurrent: take the request by name, not by position.
 	ev := g.hook.events[1]
+	if g.hook.events[0].Event == "removal.requested" {
+		ev = g.hook.events[0]
+	}
 	if ev.Event != "removal.requested" || ev.Login != "alice" || ev.Mail != "alice@mesocentre.example" || ev.Key != passkeyKey(phone.ID)[:16] ||
 		ev.Link != g.s.cfg.Issuer+"/account" || ev.Issuer != g.s.cfg.Issuer || ev.Effective == "" || ev.Time == "" {
 		t.Errorf("the event: %+v", ev)

@@ -1,0 +1,180 @@
+// SPDX-License-Identifier: BSD-3-Clause
+
+package app
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"slices"
+	"time"
+)
+
+// The administrator's view of the local accounts' passkeys, and the action that
+// removes one: the web equivalent of `local-account passkeys <login>` and
+// `local-account remove-passkey <login> <id>`. The action goes through the same
+// gate as every other action of the portal (a fresh assertion with user
+// verification, from an attested administrator key, CSRF, the hourly limit and
+// the audit chain), and removes through the same store function as the CLI.
+
+// adminKeyRow is one passkey on the page.
+type adminKeyRow struct {
+	Key      string // the first sixteen characters, as the account page shows it
+	Created  string
+	LastUsed string // "" when never used
+	Model    string // the MDS name of the model, or its AAGUID when the metadata has no name
+	Unproven bool   // no attestation was kept: the model was never proved
+	Backup   bool
+	Pending  bool // a removal is already scheduled
+	// Blocked is set on the signed-in administrator's last standing key: the
+	// page offers no button for it (the action would refuse anyway).
+	Blocked bool
+}
+
+// adminAccountRow is one account with passkeys.
+type adminAccountRow struct {
+	Login string
+	Keys  []adminKeyRow
+}
+
+// accountsWithPasskeys is every login that holds a passkey, sorted, and its
+// keys oldest first. Reading each account goes through passkeys(), which carries
+// out the removals that came due.
+func (s *passkeyStore) accountsWithPasskeys() (map[string][]*passkeyRecord, []string, error) {
+	seen := map[string]bool{}
+	var logins []string
+	var bad error
+	err := s.each(kindPasskey, func(_ string, raw []byte) {
+		var r passkeyRecord
+		if err := json.Unmarshal(raw, &r); err != nil {
+			bad = err
+			return
+		}
+		if r.Login != "" && !seen[r.Login] {
+			seen[r.Login] = true
+			logins = append(logins, r.Login)
+		}
+	})
+	if err == nil {
+		err = bad
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	slices.Sort(logins)
+	out := make(map[string][]*passkeyRecord, len(logins))
+	for _, l := range logins {
+		list, err := s.passkeys(l)
+		if err != nil {
+			return nil, nil, err
+		}
+		if len(list) > 0 {
+			out[l] = list
+		} else {
+			logins = slices.DeleteFunc(logins, func(x string) bool { return x == l })
+		}
+	}
+	return out, logins, nil
+}
+
+// modelOf is the name of the authenticator model a key was proved to be, and
+// false when it never was.
+func (s *server) modelOf(rec *passkeyRecord) (string, bool) {
+	if rec.AttestedAAGUID == "" {
+		return "", false
+	}
+	if s.attest != nil {
+		if e, err := s.attest.entry(rec.AttestedAAGUID); err == nil {
+			if d := e.Description(); d != "" {
+				return d, true
+			}
+		}
+	}
+	return rec.AttestedAAGUID, true
+}
+
+// accountAdminPasskeys is /account/clients/passkeys: the passkeys of every local
+// account, each with a "remove" action. The forms do nothing by themselves; the
+// gate script asks for the administrator's key and finishes.
+func (s *server) accountAdminPasskeys(w http.ResponseWriter, r *http.Request) {
+	csrf, ok := s.clientsEntry(w, r)
+	if !ok {
+		return
+	}
+	_, sess, _ := s.session(r)
+	admin := sess.who.username
+	by, logins, err := s.passkeys.accountsWithPasskeys()
+	if err != nil {
+		s.logf("account: admin passkeys: reading the passkeys: %v", err)
+		s.page(w, http.StatusInternalServerError, "The passkeys could not be read.")
+		return
+	}
+	var rows []adminAccountRow
+	for _, l := range logins {
+		row := adminAccountRow{Login: l}
+		for _, p := range by[l] {
+			k := adminKeyRow{Key: p.key()[:16], Created: p.Created.UTC().Format(accountTimeLayout), Backup: p.BackupEligible, Pending: p.pending()}
+			if !p.LastUsed.IsZero() {
+				k.LastUsed = p.LastUsed.UTC().Format(accountTimeLayout)
+			}
+			if m, proved := s.modelOf(p); proved {
+				k.Model = m
+			} else {
+				k.Unproven = true
+			}
+			k.Blocked = l == admin && standing(by[l], p) < 1
+			row.Keys = append(row.Keys, k)
+		}
+		rows = append(rows, row)
+	}
+	pageHeadersScript(w, "'self'")
+	w.WriteHeader(http.StatusOK)
+	s.show(w, "adminpasskeys", map[string]any{"CSRF": csrf, "Accounts": rows})
+}
+
+// runRemovePasskey is the action "remove-passkey": login and key (the ID the
+// page and `local-account passkeys` show, at least eight characters). It removes
+// at once, as the command does: the page is for an administrator who is dealing
+// with a lost or stolen key, and a delay would defeat that. The one thing the
+// command does not refuse, and this does, is removing the administrator's own
+// last standing key: the command is run on the host by an operator, who is the
+// recovery path; the page is run by the administrator, who would be locking
+// themselves out of the portal.
+func runRemovePasskey(s *server, in *gatedAction) (any, *actionError) {
+	login, key := in.Params["login"], in.Params["key"]
+	if login == "" || key == "" {
+		return nil, &actionError{http.StatusBadRequest, "login and key are required"}
+	}
+	s.accountMu.Lock()
+	defer s.accountMu.Unlock()
+	list, err := s.passkeys.passkeys(login)
+	if err != nil {
+		s.logf("account: admin passkeys: reading the passkeys of %s: %v", login, err)
+		return nil, &actionError{http.StatusInternalServerError, "the passkeys could not be read"}
+	}
+	target, err := s.passkeys.findPasskey(login, key)
+	if err != nil {
+		return nil, &actionError{http.StatusNotFound, "no such account or passkey"}
+	}
+	if login == in.Admin && standing(list, target) < 1 {
+		return nil, &actionError{http.StatusConflict, "this is your own last passkey: add another before removing it"}
+	}
+	rec, err := s.passkeys.removePasskey(login, target.key())
+	if err != nil {
+		// findPasskey resolved it a moment ago, under the same lock: this is the
+		// store failing, not a missing key.
+		s.logf("account: admin passkeys: removing %s of %s: %v", target.key()[:16], login, err)
+		return nil, &actionError{http.StatusInternalServerError, "the passkey could not be removed"}
+	}
+	s.logf("account: audit: admin %s removed passkey %s of %s from %s", in.Admin, rec.key()[:16], login, in.Addr)
+	// The audit row has no client; its name carries the target instead, so the
+	// row and the mail to the other administrators say what was done to whom.
+	in.preName = login + "/" + rec.key()[:16]
+	s.keyEvent("removal.done", login, rec, time.Time{}, in.Addr)
+	if s.noticeTo(login) == "" {
+		in.warnings = append(in.warnings, fmt.Sprintf("%s has no mail address on record: nobody was told", login))
+	} else {
+		s.noticeEnqueue(login, mailEvent{Kind: "removed-by-admin", At: s.now(), FullKey: rec.key(), Key: rec.key()[:16], Created: rec.Created, By: in.Admin, Addr: textField(in.Addr)})
+	}
+	return map[string]any{"removed": rec.key()[:16], "login": login}, nil
+}

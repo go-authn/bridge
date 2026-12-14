@@ -674,6 +674,30 @@ meanwhile gives 409). A refused action changes nothing. Editing a client is not 
   a request created pending is deleted, one that once served is disabled. Request,
   approve, reject and expire are audited.
 
+### Removing another account's passkey
+
+`/account/clients/passkeys` (linked from `/account/clients`) lists, for every
+local account, its passkeys: the ID (16 hex characters), when it was created and
+last used, the authenticator model the metadata service proved or "model not
+proved", whether it is backup-eligible, and whether a removal is pending. Each
+has a **Remove** button: the web equivalent of
+`local-account remove-passkey <login> <id>`, and the same store function, so the
+tokens and codes that key bought end with it. It is the action `remove-passkey`
+of the per-action gate above (an assertion by an administrator's own passkey, the
+CSRF token, the 20 an hour), and it takes effect at once: `passkey_removal_delay`
+applies to the holder's own requests, not to an administrator. The log gets
+`account: audit: admin alice removed passkey <id> of bob from <address>`; the
+audit record has no client and carries `bob/<id>` as its name; the holder is mailed
+the removal notice (kind "removed by the administrator alice"; an account with no
+mail address on record is removed anyway, and the answer warns that nobody was
+told). An unknown login or ID is refused (404) and changes nothing.
+
+An administrator cannot remove **their own last** passkey from the page (409, and
+the page shows no button): the portal is reached by that key, so it would lock the
+administrator out. `local-account remove-passkey` has no such guard, on purpose:
+it runs on the host, as the operator, and is the recovery path for a lost key (the
+same is allowed on the page for any other account, including its last key).
+
 ### First use of a portal client
 
 A client registered from the web is typed in by an administrator, so the first

@@ -58,6 +58,8 @@ func defaultClientActions() map[string]*clientActionSpec {
 		"delete":  {Client: true, Run: runDeleteClient},
 		"approve": {Client: true, Run: runApproveClient},
 		"reject":  {Client: true, Run: runRejectClient},
+		// Not about a client: it removes a passkey of a local account.
+		"remove-passkey": {Params: map[string]int{"login": 64, "key": 64}, Run: runRemovePasskey},
 	}
 }
 
