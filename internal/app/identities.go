@@ -239,16 +239,6 @@ func (r *identities) index() error {
 		loaded[k] = e.v
 	}
 	r.rows.mu.Unlock()
-	// What the record holds is bounded when it is written (observe); a store
-	// holding more is refused here, before any merging, so that the work of
-	// the merge below is bounded by the record's bounds.
-	total := 0
-	for _, row := range loaded {
-		total += rowBytes(row)
-	}
-	if len(loaded) > r.maxRows || total > r.maxBytes {
-		return errIdentityFull
-	}
 	keys := make([]string, 0, len(loaded))
 	for k := range loaded {
 		keys = append(keys, k)
@@ -256,39 +246,76 @@ func (r *identities) index() error {
 	sort.Strings(keys)
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	// The rows that share an identifier, directly or through others, are one
+	// person: the groups are found in one pass over the identifiers (a union
+	// of sets whose root is the smallest key), and each group is merged and
+	// written once, so the work is linear in what the store holds however the
+	// rows chain together.
+	parent := make(map[string]string, len(keys))
+	var find func(k string) string
+	find = func(k string) string {
+		for parent[k] != k {
+			parent[k] = parent[parent[k]]
+			k = parent[k]
+		}
+		return k
+	}
+	join := func(a, b string) {
+		ra, rb := find(a), find(b)
+		switch {
+		case ra < rb:
+			parent[rb] = ra
+		case rb < ra:
+			parent[ra] = rb
+		}
+	}
 	for _, key := range keys {
-		row := loaded[key]
-		conflict := map[string]bool{}
-		for _, k := range rowKeys(row) {
+		parent[key] = key
+	}
+	owner := map[string]string{}
+	for _, key := range keys {
+		for _, k := range rowKeys(loaded[key]) {
+			if o, ok := owner[k]; ok {
+				join(o, key)
+			} else {
+				owner[k] = key
+			}
 			if g, ok := r.byKey[k]; ok && g != key {
-				conflict[g] = true
+				if _, held := loaded[g]; held {
+					join(g, key)
+				}
 			}
 		}
-		if len(conflict) == 0 {
-			r.setLocked(key, row)
+	}
+	members := map[string][]string{}
+	var roots []string
+	for _, key := range keys {
+		root := find(key)
+		if _, ok := members[root]; !ok {
+			roots = append(roots, root)
+		}
+		members[root] = append(members[root], key)
+	}
+	for _, target := range roots {
+		group := members[target]
+		if len(group) == 1 {
+			r.setLocked(target, loaded[target])
 			continue
 		}
-		target, parts := key, []identityRow{row}
-		for g := range conflict {
-			if g < target {
-				target = g
-			}
+		parts := make([]identityRow, 0, len(group))
+		for _, g := range group {
 			parts = append(parts, loaded[g])
 		}
 		merged := union(parts...)
 		// target is a key the table already holds, which put never refuses
 		// (only a new key meets the bound).
 		_ = r.rows.put(target, merged, r.now().Add(identityForever))
-		for g := range conflict {
+		for _, g := range group {
 			if g != target {
 				r.rows.take(g)
 				r.dropLocked(g)
 			}
 		}
-		if key != target {
-			r.rows.take(key)
-		}
-		loaded[target] = merged
 		r.setLocked(target, merged)
 	}
 	return nil

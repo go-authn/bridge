@@ -1,54 +1,64 @@
 package app
 
 import (
-	"errors"
 	"fmt"
 	"testing"
 	"time"
 )
 
-// A store holding more than the record's bounds is refused when it is indexed,
-// before any merging, and a record within them is indexed as before.
-func TestIndexRefusesAStoreBeyondTheBounds(t *testing.T) {
-	fill := func(r *identities, n int) {
-		later := time.Now().Add(time.Hour)
-		for i := range n {
-			row := identityRow{IDs: []string{fmt.Sprintf("id-%d", i)}}
-			if err := r.rows.put(fmt.Sprintf("p-%d", i), row, later); err != nil {
-				t.Fatal(err)
-			}
-		}
-	}
-	t.Run("rows", func(t *testing.T) {
-		r := newIdentities(time.Now)
-		r.maxRows = 3
-		fill(r, 4)
-		if err := r.index(); !errors.Is(err, errIdentityFull) {
-			t.Fatalf("index of 4 rows at a bound of 3 = %v, want errIdentityFull", err)
-		}
-		if len(r.groups) != 0 {
-			t.Fatalf("%d rows indexed by a refused index", len(r.groups))
-		}
-	})
-	t.Run("bytes", func(t *testing.T) {
-		r := newIdentities(time.Now)
-		fill(r, 4)
-		r.maxBytes = 3 * rowBytes(identityRow{IDs: []string{"id-0"}})
-		if err := r.index(); !errors.Is(err, errIdentityFull) {
-			t.Fatalf("index beyond the byte bound = %v, want errIdentityFull", err)
-		}
-	})
-	t.Run("within", func(t *testing.T) {
-		r := newIdentities(time.Now)
-		r.maxRows = 4
-		fill(r, 4)
-		if err := r.index(); err != nil {
+// Rows that chain through shared identifiers (row i shares one with row i+1)
+// are one person, and are merged in time linear in what the store holds.
+func TestIndexMergesAChainOfRowsInLinearTime(t *testing.T) {
+	const n = 20000
+	r := newIdentities(time.Now)
+	r.maxRows = n + 1
+	r.maxBytes = 1 << 30
+	later := time.Now().Add(time.Hour)
+	for i := range n {
+		row := identityRow{IDs: []string{fmt.Sprintf("id-%d", i), fmt.Sprintf("id-%d", i+1)}}
+		if err := r.rows.put(fmt.Sprintf("p-%06d", i), row, later); err != nil {
 			t.Fatal(err)
 		}
-		if len(r.groups) != 4 {
-			t.Fatalf("%d rows indexed, want 4", len(r.groups))
+	}
+	start := time.Now()
+	if err := r.index(); err != nil {
+		t.Fatal(err)
+	}
+	if d := time.Since(start); d > 5*time.Second {
+		t.Fatalf("indexing a chain of %d rows took %v", n, d)
+	}
+	if len(r.groups) != 1 {
+		t.Fatalf("%d groups, want 1", len(r.groups))
+	}
+	for _, keys := range r.groups {
+		if len(keys) != n+1 {
+			t.Fatalf("%d lookup keys in the merged row, want %d", len(keys), n+1)
 		}
-	})
+	}
+}
+
+// A store that holds a merged row beside the stale rows it was merged from (a
+// crash between the write and the removals) is indexed, not refused, even when
+// it holds more than the record's bounds: the next index repairs it.
+func TestIndexRepairsAStoreHoldingStaleRows(t *testing.T) {
+	r := newIdentities(time.Now)
+	r.maxRows = 2
+	later := time.Now().Add(time.Hour)
+	put := func(k string, ids ...string) {
+		if err := r.rows.put(k, identityRow{IDs: ids}, later); err != nil {
+			t.Fatal(err)
+		}
+	}
+	put("p-0", "a", "b", "c")
+	put("p-1", "a")
+	put("p-2", "b")
+	put("p-3", "c")
+	if err := r.index(); err != nil {
+		t.Fatalf("index = %v, want nil", err)
+	}
+	if len(r.groups) != 1 {
+		t.Fatalf("%d groups, want 1", len(r.groups))
+	}
 }
 
 // The merge of rows that share identifiers does not repeat an identifier, and
