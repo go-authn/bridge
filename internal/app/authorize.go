@@ -382,22 +382,51 @@ func (s *server) nestedInFederation(entityID string) bool {
 	if len(s.cfg.SAML.IdPs) != 0 {
 		return false
 	}
-	nested := func(other string) bool {
-		return other != entityID && (strings.HasPrefix(other, entityID+"!") || strings.HasPrefix(entityID, other+"!"))
-	}
-	if nested(s.cfg.localEntityID()) {
+	if other := s.cfg.localEntityID(); other != entityID &&
+		(strings.HasPrefix(other, entityID+"!") || strings.HasPrefix(entityID, other+"!")) {
 		return true
 	}
 	md := s.fed.Metadata()
 	if md == nil {
 		return false
 	}
-	for id := range md.IdPs {
-		if nested(id) {
-			return true
+	ix := s.nestedIdx.Load()
+	if ix == nil || ix.md != md {
+		ix = newNestedIndex(md)
+		s.nestedIdx.Store(ix)
+	}
+	if _, ok := ix.parents[entityID]; ok {
+		return true
+	}
+	for i := 0; i < len(entityID); i++ {
+		if entityID[i] == '!' {
+			if _, ok := md.IdPs[entityID[:i]]; ok {
+				return true
+			}
 		}
 	}
 	return false
+}
+
+// nestedIndex is, for one federation metadata, every string that some IdP's
+// entity ID continues with "!": so that asking whether an entity ID is nested
+// costs the length of the ID, not the number of IdPs (the choose page asks once
+// per IdP).
+type nestedIndex struct {
+	md      *saml.Metadata
+	parents map[string]struct{}
+}
+
+func newNestedIndex(md *saml.Metadata) *nestedIndex {
+	ix := &nestedIndex{md: md, parents: map[string]struct{}{}}
+	for id := range md.IdPs {
+		for i := 0; i < len(id); i++ {
+			if id[i] == '!' {
+				ix.parents[id[:i]] = struct{}{}
+			}
+		}
+	}
+	return ix
 }
 
 // configuredIdP says whether the configuration still has the identity source

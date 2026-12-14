@@ -50,8 +50,10 @@ type server struct {
 	ssfEvents  *ttl[string]
 	sp         *saml.SP
 	fed        *saml.Federation
-	log        io.Writer
-	now        func() time.Time
+	// nestedIdx is the index nestedInFederation keeps for the metadata in use.
+	nestedIdx atomic.Pointer[nestedIndex]
+	log       io.Writer
+	now       func() time.Time
 
 	// usedLogins are the handles of logins an IdP has answered for: a login
 	// lives in its cookie (loginseal.go), and this is what makes it single-use.

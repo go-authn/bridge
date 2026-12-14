@@ -54,6 +54,16 @@ func TestAFederationIdPNestedInAnotherIsNotAllowed(t *testing.T) {
 	if !f.s.nestedInFederation(local + "!x") {
 		t.Error("an entity ID that extends the local accounts' is allowed")
 	}
+	// The choose page asks once per IdP: an answer must not walk (or copy) the
+	// federation's IdPs each time, whose count is not ours to bound. Once the
+	// index is built, a question allocates nothing that grows with them.
+	f.s.nestedInFederation(otherIdP)
+	if n := testing.AllocsPerRun(50, func() { f.s.nestedInFederation(otherIdP) }); n > 2 {
+		t.Errorf("nestedInFederation allocates %v times a call: it rebuilds its index", n)
+	}
+	if ix := f.s.nestedIdx.Load(); ix == nil || ix.md != f.s.fed.Metadata() {
+		t.Error("the index is not the one of the metadata in use")
+	}
 	// A configuration that lists its IdPs is checked when it is loaded, not here:
 	// the federation's nested entry does not refuse a listed one.
 	f.s.cfg.SAML.IdPs = []string{idpEntity}
