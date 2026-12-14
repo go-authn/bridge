@@ -20,7 +20,7 @@ import (
 func TestAFederationIdPNestedInAnotherIsNotAllowed(t *testing.T) {
 	f := newFixture(t, "")
 	if len(f.s.cfg.SAML.IdPs) != 0 {
-		t.Skip("the fixture lists its IdPs")
+		t.Fatal("the fixture lists its IdPs: the test measures nothing")
 	}
 	nested := idpEntity + "!inner"
 	fed := &samltest.Federation{Signer: f.fedKey.samltest(), IdPs: []*samltest.IdP{
@@ -54,6 +54,14 @@ func TestAFederationIdPNestedInAnotherIsNotAllowed(t *testing.T) {
 	if !f.s.nestedInFederation(local + "!x") {
 		t.Error("an entity ID that extends the local accounts' is allowed")
 	}
+	// A grant bought through one of the pair before is held to the same rule,
+	// and a person of an unrelated IdP, or of the local accounts, is not.
+	if why := f.s.refused(&person{username: "bob@" + idpScope, idp: nested, subject: nested + "!bob"}); why == "" {
+		t.Error("a grant bought through a nested IdP is still served")
+	}
+	if why := f.s.refused(&person{username: "bob@other-univ.example", idp: otherIdP, subject: otherIdP + "!bob"}); why != "" {
+		t.Errorf("a person of an unrelated IdP is refused: %s", why)
+	}
 	// The choose page asks once per IdP: an answer must not walk (or copy) the
 	// federation's IdPs each time, whose count is not ours to bound. Once the
 	// index is built, a question allocates nothing that grows with them.
@@ -77,7 +85,7 @@ func TestAFederationIdPNestedInAnotherIsNotAllowed(t *testing.T) {
 func TestNestingWithoutFederationMetadata(t *testing.T) {
 	f := newFixture(t, "")
 	if len(f.s.cfg.SAML.IdPs) != 0 {
-		t.Skip("the fixture lists its IdPs")
+		t.Fatal("the fixture lists its IdPs: the test measures nothing")
 	}
 	f.s.fed = &saml.Federation{}
 	if f.s.fed.Metadata() != nil {
