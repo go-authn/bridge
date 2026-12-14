@@ -542,8 +542,9 @@ every request:
    verified attestation** (see "How a model is proved", below). The check reads
    only an `attested_aaguid` the bridge itself wrote after verifying an
    attestation statement; a model the authenticator merely *reports* is never
-   trusted. A key enrolled before this existed, or with attestation `none`, has
-   none: it still signs in, it does not open the page. The model must also still
+   trusted. A key enrolled before this existed has none: it still signs in, it
+   does not open the page. A new administrator key without proof is refused at
+   enrolment (see "How a model is proved"). The model must also still
    be one the FIDO metadata trusts when the key is used.
 4. A `mail` block exists (otherwise the page is a 404) and the account is not
    already there.
@@ -823,8 +824,8 @@ then proves the model in three steps, and records the AAGUID in
    same AAGUID as the authenticator data (WebAuthn §8.2). For this proof the
    certificate must carry the `id-fido-gen-ce-aaguid` extension (§8.2.1: not
    critical, a 16-byte OCTET STRING equal to the authenticator data's AAGUID);
-   a certificate without it, or with a different value, proves nothing. The
-   key is still stored, as below. Self attestation and
+   a certificate without it, or with a different value, proves nothing, and an
+   administrator's registration is then refused, as below. Self attestation and
    `none` verify but prove no model, and give no AAGUID. Formats other than
    `packed` and `none` are refused.
 2. The FIDO Metadata Service (MDS3) knows that AAGUID and reports none of
@@ -833,10 +834,20 @@ then proves the model in three steps, and records the AAGUID in
 3. The certificate chain leads to one of the `attestationRootCertificates` the
    metadata lists for that model.
 
-A registration that does not prove its model is **still stored** (the person can
-sign in with it) and is not marked; the reason goes to the log
-(`the new passkey is stored WITHOUT a proven model: ...`) and the JSON answer says
-`"attested": false`. The metadata is never fetched while a request waits: one
+For an **administrator** (a login in `admins`), a registration that does not
+prove an allowed model is **refused and nothing is stored**: attestation `none`
+or self, no `id-fido-gen-ce-aaguid`, a broken trust path, a model outside
+`admin_aaguids`, a model below `admin_min_certification`, or no current
+metadata. The invitation is **not used up**: the same link can be used again
+with the right key. The log says why
+(`administrator <login>: the new passkey is REFUSED, no proven allowed model:
+...`); the person is shown only: an administrator account needs a security key
+of an approved model, use the hardware security key (not a password manager or
+the phone) and allow the browser to share the key's make and model (HTTP 403).
+When the metadata is missing or expired the message is "try again later" (HTTP
+503). The same applies when an administrator adds a key from the account page.
+Everybody else's registration is unchanged: stored, `"attested": false`.
+Keys already stored are not touched (see "Upgrading to v0.57.0"). The metadata is never fetched while a request waits: one
 goroutine downloads the blob (signature chain pinned to the GlobalSign root, CRLs
 checked), keeps it in `mds_dir`, and refreshes it at half of what its
 `nextUpdate` leaves, between an hour and a day (after a failure: 15 minutes,
@@ -2084,6 +2095,26 @@ device codes of one person lock out everybody. Every request is bounded: 1 MiB,
 `claims { username = "uid" }` or `"mail"` needs `saml { idps }` to list exactly
 one IdP: neither is held to an IdP's scopes, so with two, one names the
 other's people.
+
+## Upgrading to v0.57.0
+
+**An administrator's new passkey must be proved, or the enrolment fails.**
+Until now a key of an unproved model (attestation `none` or self, as a synced
+password-manager passkey gives) was stored for a login in `local { admins }`
+and merely did not open the administrator page. Now `verifyEnrolment` refuses
+it, stores nothing and leaves the invitation usable, whenever the model is not
+proved, not in `admin_aaguids`, below `admin_min_certification`, or the FIDO
+metadata is not loaded.
+
+- **Existing keys keep working.** Nothing is migrated or deleted: an unproved
+  administrator key stored earlier still signs in and still does not open the
+  administrator page. Only NEW enrolments (invitation or "add a key") are
+  refused. Remove such a key with `local-account remove-passkey` once the
+  administrator has a proven one.
+- Non-administrator enrolment is unchanged.
+- Before restarting, make sure the metadata can load (`mds_dir`, outbound
+  HTTPS): while it cannot, no administrator can enrol and is told to try again
+  later.
 
 ## Upgrading to v0.20.0
 

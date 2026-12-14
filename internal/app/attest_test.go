@@ -285,15 +285,45 @@ func packedAO(t testing.TB, a *webauthntest.Authenticator, rpID string, cd []byt
 	if err != nil {
 		t.Fatal(err)
 	}
+	stmt := map[string]any{"alg": -7, "sig": sig}
+	if len(x5c) > 0 { // none: self attestation
+		stmt["x5c"] = x5c
+	}
 	out, err := em.Marshal(map[string]any{
 		"fmt":      "packed",
-		"attStmt":  map[string]any{"alg": -7, "sig": sig, "x5c": x5c},
+		"attStmt":  stmt,
 		"authData": ad,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	return out
+}
+
+// selfPackedAO is a registration by a with SELF attestation: a packed statement
+// with no certificate, signed by the credential's own key (a fresh one here,
+// whose COSE form replaces a's) and carrying model aaguid.
+func selfPackedAO(t testing.TB, a *webauthntest.Authenticator, rpID string, cd []byte, aaguid [16]byte) []byte {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	em, err := cbor.CTAP2EncOptions().EncMode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cose, err := em.Marshal(map[int]any{
+		1: 2, 3: -7, -1: 1,
+		-2: key.PublicKey.X.FillBytes(make([]byte, 32)),
+		-3: key.PublicKey.Y.FillBytes(make([]byte, 32)),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	own := *a
+	own.COSE = cose
+	return packedAO(t, &own, rpID, cd, aaguid, key)
 }
 
 // makeAO builds the attestationObject of a registration, given the authenticator
@@ -368,6 +398,54 @@ func (e *adminEnv) enrolAs(login string, mk makeAO) (status int, attested bool, 
 	return res.StatusCode, ans.Attested, convey, a
 }
 
+// enrolRefused runs login's invitation to the end with the registration mk
+// makes. It returns the finish's status and body, the authenticator, and the
+// invitation token, for the caller to check the invitation was not used up.
+func (e *adminEnv) enrolRefused(login string, mk makeAO) (status int, body string, a *webauthntest.Authenticator, tok string) {
+	e.t.Helper()
+	a = mustAuth(e.t, webauthn.AlgES256)
+	b := newBrowser(e.t)
+	tok = e.invite(login)
+	st, h, ch, _ := e.enrollBegin(b, tok)
+	if st != http.StatusOK {
+		e.t.Fatalf("begin: %d", st)
+	}
+	cd, _ := a.Register(e.s.cfg.rpID(), e.s.cfg.origin(), ch, webauthntest.Options{})
+	res := e.postJSON(b, "/local/enroll/finish", map[string]any{
+		"handle": h, "id": b64(a.ID), "clientDataJSON": b64(cd), "attestationObject": b64(mk(a, cd)), "transports": []string{"usb"},
+	})
+	return res.StatusCode, readBody(res), a, tok
+}
+
+// wantRefusedUnstored: the status is want, the person was told the generic
+// message (and nothing of why), the log has the precise reason, the key is not
+// stored and the invitation is still there to be used.
+func (e *adminEnv) wantRefusedUnstored(status int, body string, a *webauthntest.Authenticator, tok string, want int, why string) {
+	e.t.Helper()
+	if status != want {
+		e.t.Fatalf("status %d, want %d: %s\n%s", status, want, body, e.log())
+	}
+	msg := "clé de sécurité d'un modèle approuvé"
+	if want == http.StatusServiceUnavailable {
+		msg = "réessayez plus tard"
+	}
+	if !strings.Contains(body, msg) {
+		e.t.Errorf("the page does not say %q: %s", msg, body)
+	}
+	if strings.Contains(body, why) || strings.Contains(body, yubikeyBio) || strings.Contains(body, "admin_") {
+		e.t.Errorf("the answer reveals more than the generic message: %s", body)
+	}
+	if !strings.Contains(e.log(), "REFUSED") || !strings.Contains(e.log(), why) {
+		e.t.Errorf("the log does not say why (%q):\n%s", why, e.log())
+	}
+	if _, ok, _ := e.s.passkeys.passkey(passkeyKey(a.ID)); ok {
+		e.t.Error("a refused key was stored")
+	}
+	if rec, err := e.s.passkeys.peekInvite(tok); err != nil || rec == nil {
+		e.t.Errorf("the invitation is used up: %v", err)
+	}
+}
+
 func (e *adminEnv) provenModel(a *webauthntest.Authenticator) string {
 	e.t.Helper()
 	rec, ok, err := e.s.passkeys.passkey(passkeyKey(a.ID))
@@ -401,15 +479,26 @@ func TestAnAdministratorsAttestedKeyIsProvedAndOpensThePage(t *testing.T) {
 	}
 }
 
-// Every statement that does not PROVE the model: the key is still enrolled
-// (it signs in), but it is not marked as proven, and the log says why.
-func TestAKeyThatDoesNotProveItsModelIsStoredUnproved(t *testing.T) {
+// Every statement that does not PROVE an allowed model is REFUSED for an
+// administrator: nothing is stored, the invitation stays usable, the person is
+// told the generic message and the log says why.
+func TestAnAdministratorsKeyThatDoesNotProveItsModelIsRefused(t *testing.T) {
 	other := func(e *adminEnv) pkiCA { return newAttCA(e.t, e.s.now()) }
 	for _, c := range []struct {
 		name  string
 		setup func(e *adminEnv) makeAO
 		why   string
 	}{
+		{"self attestation", func(e *adminEnv) makeAO {
+			return func(a *webauthntest.Authenticator, cd []byte) []byte {
+				return selfPackedAO(e.t, a, e.s.cfg.rpID(), cd, aaguidBytes(e.t, yubikeyBio))
+			}
+		}, "prove no model"},
+		{"a proven model that admin_aaguids does not allow", func(e *adminEnv) makeAO {
+			e.mds.set(e.mds.entry(yubikeyBio, "FIDO_CERTIFIED_L1", e.attCA.cert), e.mds.entry(someOtherAA, "FIDO_CERTIFIED_L1", e.attCA.cert))
+			e.mds.load(e.s.attest)
+			return e.attestedBy(e.attCA, someOtherAA)
+		}, "is not in admin_aaguids"},
 		{"no attestation", func(e *adminEnv) makeAO { return noAttestation(e) }, "prove no model"},
 		{"a chain to a root the metadata does not list", func(e *adminEnv) makeAO {
 			return e.attestedBy(other(e), yubikeyBio)
@@ -454,22 +543,67 @@ func TestAKeyThatDoesNotProveItsModelIsStoredUnproved(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			e := newAdminEnv(t)
-			st, attested, _, a := e.enrolAs("carol", c.setup(e))
-			if st != http.StatusOK || attested {
-				t.Fatalf("status %d, attested %v", st, attested)
+			mk := c.setup(e)
+			want := http.StatusForbidden
+			if c.why == "not loaded" || c.why == "expired" { // no current metadata: try again later
+				want = http.StatusServiceUnavailable
 			}
-			if got := e.provenModel(a); got != "" {
-				t.Errorf("the key is marked proven: %q", got)
-			}
-			if !strings.Contains(e.log(), "WITHOUT a proven model") || !strings.Contains(e.log(), c.why) {
-				t.Errorf("the log does not say why (%q):\n%s", c.why, e.log())
-			}
+			st, body, a, tok := e.enrolRefused("carol", mk)
+			e.wantRefusedUnstored(st, body, a, tok, want, c.why)
 		})
 	}
 }
 
+// A non-administrator's key with attestation "none" is stored as before, and a
+// refused administrator's invitation can still be used by a proven key.
+func TestANonAdministratorsNoneAttestationKeyIsStored(t *testing.T) {
+	e := newAdminEnv(t)
+	st, attested, _, a := e.enrolAs("dave", noAttestation(e))
+	if st != http.StatusOK || attested {
+		t.Fatalf("status %d, attested %v", st, attested)
+	}
+	if got := e.provenModel(a); got != "" {
+		t.Errorf("the key is marked proven: %q", got)
+	}
+}
+
+// The refusal leaves the invitation alone: the same link then enrols a proven key.
+func TestARefusedAdministratorsInvitationEnrolsAProvenKeyAfterwards(t *testing.T) {
+	e := newAdminEnv(t)
+	st, body, _, tok := e.enrolRefused("carol", noAttestation(e))
+	e.wantRefusedUnstored(st, body, mustAuth(t, webauthn.AlgES256), tok, http.StatusForbidden, "prove no model")
+	a := mustAuth(t, webauthn.AlgES256)
+	b := newBrowser(t)
+	st, h, ch, _ := e.enrollBegin(b, tok)
+	if st != http.StatusOK {
+		t.Fatalf("the invitation was used up: begin %d", st)
+	}
+	cd, _ := a.Register(e.s.cfg.rpID(), e.s.cfg.origin(), ch, webauthntest.Options{})
+	res := e.postJSON(b, "/local/enroll/finish", map[string]any{
+		"handle": h, "id": b64(a.ID), "clientDataJSON": b64(cd), "attestationObject": b64(e.attestedBy(e.attCA, yubikeyBio)(a, cd)),
+	})
+	if readBody(res); res.StatusCode != http.StatusOK || e.provenModel(a) != yubikeyBio {
+		t.Fatalf("a proven key with the same invitation: %d", res.StatusCode)
+	}
+}
+
+// The English text is served to a browser that prefers it.
+func TestTheRefusalMessageFollowsTheLanguage(t *testing.T) {
+	r := &enrolRefusal{reason: errors.New("x")}
+	if m := r.message(langFR); !strings.Contains(m, "gestionnaire de mots de passe") {
+		t.Errorf("French: %s", m)
+	}
+	if m := r.message(langEN); !strings.Contains(m, "password manager") {
+		t.Errorf("English: %s", m)
+	}
+	r.metadata = true
+	if m := r.message(langFR); !strings.Contains(m, "réessayez plus tard") {
+		t.Errorf("French, metadata: %s", m)
+	}
+}
+
 // A registration that does not verify is refused for an administrator too: the
-// failure is not swallowed into "stored without a proven model".
+// failure is not swallowed.
 func TestAnAdministratorsBrokenRegistrationIsRefusedNotStored(t *testing.T) {
 	e := newAdminEnv(t)
 	st, attested, _, a := e.enrolAs("carol", func(*webauthntest.Authenticator, []byte) []byte { return []byte("not cbor") })
@@ -497,10 +631,8 @@ func TestVerifyEnrolmentReturnsTheVerificationError(t *testing.T) {
 // reason for that, not the one for a model since revoked.
 func TestAnUnprovedKeyIsRefusedForItsMissingProof(t *testing.T) {
 	e := newAdminEnv(t)
-	st, _, _, a := e.enrolAs("carol", noAttestation(e))
-	if st != http.StatusOK {
-		t.Fatalf("enrol: %d", st)
-	}
+	// A key stored before unproven administrator keys were refused at enrolment.
+	a := e.keyOf("carol", "")
 	rec, _, _ := e.s.passkeys.passkey(passkeyKey(a.ID))
 	sess := e.forge("carol", rec.key())
 	st, body := e.invitePost(sess, "erin", "erin@elsewhere.example", "Erin")
@@ -581,11 +713,18 @@ func TestAnAdministratorAddsAProvedKeyFromTheAccountPage(t *testing.T) {
 		}
 		body := readBody(res)
 		json.Unmarshal([]byte(body), &ans)
-		if res.StatusCode != http.StatusOK || ans.Attested != c.want {
+		if c.want {
+			if res.StatusCode != http.StatusOK || !ans.Attested || e.provenModel(a) != yubikeyBio {
+				t.Fatalf("%s: %d %s", c.name, res.StatusCode, body)
+			}
+			continue
+		}
+		// No proof: refused with the generic message, nothing stored.
+		if res.StatusCode != http.StatusForbidden || !strings.Contains(body, "modèle approuvé") {
 			t.Fatalf("%s: %d %s", c.name, res.StatusCode, body)
 		}
-		if got := e.provenModel(a); (got == yubikeyBio) != c.want {
-			t.Errorf("%s: proven model %q", c.name, got)
+		if _, ok, _ := e.s.passkeys.passkey(passkeyKey(a.ID)); ok {
+			t.Errorf("%s: a refused key was stored", c.name)
 		}
 	}
 }
@@ -706,7 +845,7 @@ func TestWithoutAVerifierNothingIsTrusted(t *testing.T) {
 		t.Error("a nil verifier trusts a model")
 	}
 	s := &server{cfg: &config{Local: &localBlock{adminSet: map[string]bool{"alice": true}}}}
-	if got := s.attestationFor("alice"); got != "none" {
-		t.Errorf("without a verifier an administrator is asked for %q", got)
+	if got := s.attestationFor("alice"); got != "direct" {
+		t.Errorf("without a verifier an administrator is asked for %q, want direct (the enrolment is then refused)", got)
 	}
 }

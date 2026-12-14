@@ -804,6 +804,12 @@ func (s *server) localEnrollFinish(w http.ResponseWriter, r *http.Request) {
 	}
 	cred, attested, err := s.verifyEnrolment(cer.login, cer.challenge, cd, ao)
 	if err != nil {
+		// ⛔ An administrator's key of no proven allowed model: nothing is stored
+		// and the invitation stays usable (it is burnt below, after this).
+		if rf := enrolRefusalOf(err); rf != nil {
+			refuse(rf.status(), rf.message(chooseLang(r)), err)
+			return
+		}
 		refuse(http.StatusForbidden, "this passkey was refused", err)
 		return
 	}

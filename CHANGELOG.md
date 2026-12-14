@@ -5,6 +5,12 @@ v0.23.6 are described in their [GitHub releases](https://github.com/go-authn/bri
 
 ## Unreleased
 
+- An administrator's new passkey is refused at enrolment (invitation or "add a
+  key") unless its model is proved, allowed by `admin_aaguids` and not below
+  `admin_min_certification`, and the metadata is current. Nothing is stored,
+  the invitation stays usable, the log gives the reason and the page a short
+  message (403, or 503 "try again later" without metadata). Keys already
+  stored and non-administrator enrolment are unchanged.
 - Applications and institutions listings and revocations now see a refresh being
   served, as a revocation by person or by institution already did: the
   disable and delete of a stored client end a family whose token is being

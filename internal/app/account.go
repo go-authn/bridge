@@ -750,6 +750,10 @@ func (s *server) accountAddFinish(w http.ResponseWriter, r *http.Request) {
 	}
 	cred, attested, err := s.verifyEnrolment(login, cer.challenge, cd, ao)
 	if err != nil {
+		if rf := enrolRefusalOf(err); rf != nil {
+			refuse(rf.status(), rf.message(chooseLang(r)), err)
+			return
+		}
 		refuse(http.StatusForbidden, "this passkey was refused", err)
 		return
 	}

@@ -283,11 +283,17 @@ the bridge checks against the FIDO Metadata Service. The host needs:
 
 The attestation certificate must also carry the `id-fido-gen-ce-aaguid`
 extension (WebAuthn §8.2.1), equal to the authenticator's AAGUID. A key whose
-certificate lacks it is still stored and signs in, but is not proved; the log
-names the missing extension. Current YubiKeys carry it.
+certificate lacks it is REFUSED when an administrator enrols it: nothing is
+stored, the invitation stays usable, and the log names the missing extension.
+Current YubiKeys carry it. The same refusal applies to attestation `none` or
+self (a password-manager or phone passkey), a model outside `admin_aaguids` or
+below `admin_min_certification`; the person is told to use the hardware key of
+an approved model and to let the browser share its make and model. Keys stored
+before this rule keep working (see "Upgrading to v0.57.0" in the README).
 
 The service starts without the metadata (the log says `mds: ... could not be
-loaded` and retries); until it is in, no administrator key is proved and the
+loaded` and retries); until it is in, no administrator key is proved, an
+administrator's enrolment is refused with "try again later" and the
 invitation page refuses. Existing administrators add their key again, as the
 README describes ("Registering an administrator's key again").
 

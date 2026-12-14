@@ -110,7 +110,16 @@ func newAdminEnv(t *testing.T) *adminEnv {
 // keyOf enrols login with a key whose model was PROVED to be aaguid.
 func (e *adminEnv) keyOf(login, aaguid string) *webauthntest.Authenticator {
 	e.t.Helper()
+	// The fixture enrols with attestation "none", which an administrator's
+	// enrolment refuses: login is taken out of the set for the enrolment, and the
+	// key is then marked proven as the metadata would have.
+	l := e.s.cfg.Local
+	was := l.adminSet[login]
+	delete(l.adminSet, login)
 	a := e.enrolled(login, webauthn.AlgES256)
+	if was {
+		l.adminSet[login] = true
+	}
 	rec, ok, err := e.s.passkeys.passkey(passkeyKey(a.ID))
 	if err != nil || !ok {
 		e.t.Fatalf("the key is not stored: %v", err)
@@ -366,7 +375,7 @@ func TestTheInvitationIsRefusedUnlessEveryConditionHolds(t *testing.T) {
 		}},
 		{"a key of another model", 403, func(e *adminEnv) *accountSess { return sessOf(e, "bob", someOtherAA) }},
 		{"a key whose model is only SELF-REPORTED", 403, func(e *adminEnv) *accountSess {
-			a := e.enrolled("bob", webauthn.AlgES256)
+			a := e.keyOf("bob", "")
 			rec, _, _ := e.s.passkeys.passkey(passkeyKey(a.ID))
 			rec.AAGUID = []byte{0x9d, 0xd8, 0xd5, 0x93, 0x22, 0x13, 0x43, 0x8a, 0x97, 0xf8, 0xd6, 0xb8, 0x13, 0xd5, 0x1c, 0x27}
 			if err := e.s.passkeys.savePasskey(rec); err != nil {

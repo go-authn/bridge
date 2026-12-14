@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"sync"
 	"time"
 
@@ -193,35 +194,100 @@ func (v *attestVerifier) prove(att webauthn.Attestation) (string, error) {
 // be proved, "none" for everybody else (the browser then asks the person
 // nothing, and learns nothing of the key's make).
 func (s *server) attestationFor(login string) string {
-	if s.attest != nil && s.cfg.Local.adminSet[login] {
+	if s.isAdminLogin(login) {
 		return "direct"
 	}
 	return "none"
 }
 
-// verifyEnrolment verifies a registration, and for an administrator tries to
-// prove the model. It returns the proven AAGUID, "" when none was proved: a
-// passkey that is not proved is still stored and still signs in, it only does
-// not open the administrator page. The reason is logged, never sent.
+// isAdminLogin says whether login is in local { admins }.
+func (s *server) isAdminLogin(login string) bool {
+	return s.cfg.Local != nil && s.cfg.Local.adminSet[login]
+}
+
+// enrolRefusal is the refusal of an administrator's passkey: the registration
+// is valid, but it does not prove an allowed model, so nothing is stored and
+// the invitation is not used up. The error text is the precise reason, for the
+// log; the person is shown message, which names no model, level or step.
+type enrolRefusal struct {
+	reason error
+	// metadata is true when the cause is on the service's side (no current FIDO
+	// metadata), so that trying again later can work.
+	metadata bool
+}
+
+func (e *enrolRefusal) Error() string { return e.reason.Error() }
+func (e *enrolRefusal) Unwrap() error { return e.reason }
+
+// status is 503 for a missing metadata blob, else 403.
+func (e *enrolRefusal) status() int {
+	if e.metadata {
+		return http.StatusServiceUnavailable
+	}
+	return http.StatusForbidden
+}
+
+// message is what the enrolment page shows: French, or English when the
+// person's browser prefers it (the page's own catalogue is not used because the
+// text is an answer of the API, shown after "Échec : ").
+func (e *enrolRefusal) message(lang string) string {
+	fr := lang != langEN
+	switch {
+	case e.metadata && fr:
+		return "Le service ne peut pas vérifier votre clé de sécurité pour le moment : réessayez plus tard."
+	case e.metadata:
+		return "The service cannot check your security key right now: try again later."
+	case fr:
+		return "Un compte administrateur exige une clé de sécurité d'un modèle approuvé. Utilisez la clé de sécurité matérielle, pas un gestionnaire de mots de passe ni le téléphone, et autorisez le navigateur à communiquer la marque et le modèle de la clé."
+	}
+	return "An administrator account needs a security key of an approved model. Use the hardware security key, not a password manager or the phone, and allow the browser to share the key's make and model."
+}
+
+// enrolRefusalOf is err as an enrolRefusal, nil when it is not one.
+func enrolRefusalOf(err error) *enrolRefusal {
+	var r *enrolRefusal
+	if errors.As(err, &r) {
+		return r
+	}
+	return nil
+}
+
+// verifyEnrolment verifies a registration. For an administrator it also
+// requires the model to be PROVED and allowed, and returns the proven AAGUID;
+// for everybody else it returns "".
+//
+// ⛔ An administrator's key that is not proved is REFUSED (an *enrolRefusal),
+// never stored: a synced password-manager passkey ("none" attestation) once got
+// enrolled for an administrator because it was stored unproved. Refused are:
+// no attestation certificate (none, self), no id-fido-gen-ce-aaguid, a broken
+// trust path, a model outside admin_aaguids or below admin_min_certification,
+// a model the metadata reports compromised, and no current metadata at all. The
+// reason is logged, and the person is told only the generic message.
 func (s *server) verifyEnrolment(login string, challenge, clientData, attestationObject []byte) (webauthn.Credential, string, error) {
 	cred, att, err := s.relyingParty().VerifyRegistrationAttested(challenge, clientData, attestationObject, webauthn.Policy{RequireUV: true})
-	if err != nil || s.attestationFor(login) != "direct" {
+	if err != nil || !s.isAdminLogin(login) {
 		return cred, "", err
 	}
-	// The registration is valid and will be stored. Proving the model asks for
-	// more (the leaf's id-fido-gen-ce-aaguid extension, §8.2.1), and a key that
-	// fails that is stored unproved like any other, never refused: so the
-	// stricter policy is a second verification of the same registration.
+	refuse := func(err error, metadata bool) (webauthn.Credential, string, error) {
+		return webauthn.Credential{}, "", &enrolRefusal{reason: fmt.Errorf("administrator %s: the new passkey is REFUSED, no proven allowed model: %w", login, err), metadata: metadata}
+	}
+	if s.attest == nil || s.attest.current() == nil {
+		return refuse(errors.New("the FIDO metadata is not loaded, or has expired"), true)
+	}
+	// Proving the model asks for more than a valid registration (the leaf's
+	// id-fido-gen-ce-aaguid extension, §8.2.1): the stricter policy is a second
+	// verification of the same registration.
 	strict := webauthn.Policy{RequireUV: true, RequireAAGUIDExtension: true}
 	_, att, err = s.relyingParty().VerifyRegistrationAttested(challenge, clientData, attestationObject, strict)
 	if err != nil {
-		s.logf("local: %s: the new passkey is stored WITHOUT a proven model: %v", login, err)
-		return cred, "", nil
+		return refuse(err, false)
 	}
 	id, err := s.attest.prove(att)
 	if err != nil {
-		s.logf("local: %s: the new passkey is stored WITHOUT a proven model: %v", login, err)
-		return cred, "", nil
+		return refuse(err, false)
+	}
+	if !s.cfg.Local.aaguidSet[id] {
+		return refuse(fmt.Errorf("model %s is not in admin_aaguids", id), false)
 	}
 	return cred, id, nil
 }
