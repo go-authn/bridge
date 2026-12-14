@@ -15,6 +15,9 @@ v0.23.6 are described in their [GitHub releases](https://github.com/go-authn/bri
 - Reading the identity record back from the store groups the rows that share
   an identifier in one linear pass and writes each merged row once, however
   the rows chain together.
+- The alert logged when a login cannot be recorded names the institution whose
+  share of the record is full, which is not always the one that logged in (a
+  login can join rows that another institution is charged for).
 - Configuration: two entity IDs where one is the other followed by `!` (the way
   a subject is written, entity ID then `!` then identifier) are refused at load,
   among the `saml { idps }` and the local entity ID.

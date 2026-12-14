@@ -13,6 +13,7 @@ package app
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -499,7 +500,7 @@ func TestOneInstitutionCannotFillTheRecord(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := r.observe(at("A", "a3")); err != errIdentityIdPFull {
+	if err := r.observe(at("A", "a3")); !errors.Is(err, errIdentityIdPFull) {
 		t.Errorf("a third row at A: %v, want %v", err, errIdentityIdPFull)
 	}
 	if err := r.observe(at("B", "b1")); err != nil {
