@@ -488,6 +488,13 @@ func (s *server) clientActionFinish(w http.ResponseWriter, r *http.Request) {
 		refuse(fmt.Sprintf("%s: %v", rec.Login, err))
 		return
 	}
+	// ⛔ The same bar at sign-in: no backup-eligible key, no backed-up assertion
+	// (adminhw.go); the checks above already hold the model and its metadata.
+	if ar := s.adminKeyCheck(rec, res.BackupState); ar != nil {
+		s.auditAdminRefusal(ar, s.clientAddr(r))
+		refuse(ar.Error())
+		return
+	}
 	// The counter is written only to a row that is still there: a key removed
 	// while it was being verified (by its owner, or by the operator who cuts a
 	// lost key off) is never written back, and does not authorise the action.

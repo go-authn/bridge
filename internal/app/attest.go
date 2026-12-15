@@ -140,11 +140,15 @@ func (v *attestVerifier) current() *mds.Blob {
 	return b
 }
 
+// errMetadataUnavailable is "no current FIDO metadata": a fault on the
+// service's side that waiting can cure, unlike a model found untrustworthy.
+var errMetadataUnavailable = errors.New("the FIDO metadata is not loaded, or has expired")
+
 // entry is the metadata of a model that may still be trusted.
 func (v *attestVerifier) entry(aaguid string) (*mds.Entry, error) {
 	b := v.current()
 	if b == nil {
-		return nil, errors.New("the FIDO metadata is not loaded, or has expired")
+		return nil, errMetadataUnavailable
 	}
 	e := b.Lookup(aaguid)
 	if e == nil {
@@ -238,9 +242,9 @@ func (e *enrolRefusal) message(lang string) string {
 	case e.metadata:
 		return "The service cannot check your security key right now: try again later."
 	case fr:
-		return "Un compte administrateur exige une clé de sécurité d'un modèle approuvé. Utilisez la clé de sécurité matérielle, pas un gestionnaire de mots de passe ni le téléphone, et autorisez le navigateur à communiquer la marque et le modèle de la clé."
+		return "Un compte administrateur exige une clé de sécurité d'un modèle approuvé. Utilisez la clé de sécurité matérielle, pas un gestionnaire de mots de passe, une clé synchronisée ni le téléphone, et autorisez le navigateur à communiquer la marque et le modèle de la clé."
 	}
-	return "An administrator account needs a security key of an approved model. Use the hardware security key, not a password manager or the phone, and allow the browser to share the key's make and model."
+	return "An administrator account needs a security key of an approved model. Use the hardware security key, not a password manager, a synced passkey or the phone, and allow the browser to share the key's make and model."
 }
 
 // enrolRefusalOf is err as an enrolRefusal, nil when it is not one.
@@ -272,7 +276,7 @@ func (s *server) verifyEnrolment(login string, challenge, clientData, attestatio
 		return webauthn.Credential{}, "", &enrolRefusal{reason: fmt.Errorf("administrator %s: the new passkey is REFUSED, no proven allowed model: %w", login, err), metadata: metadata}
 	}
 	if s.attest == nil || s.attest.current() == nil {
-		return refuse(errors.New("the FIDO metadata is not loaded, or has expired"), true)
+		return refuse(errMetadataUnavailable, true)
 	}
 	// Proving the model asks for more than a valid registration (the leaf's
 	// id-fido-gen-ce-aaguid extension, §8.2.1): the stricter policy is a second
@@ -288,6 +292,13 @@ func (s *server) verifyEnrolment(login string, challenge, clientData, attestatio
 	}
 	if !s.cfg.Local.aaguidSet[id] {
 		return refuse(fmt.Errorf("model %s is not in admin_aaguids", id), false)
+	}
+	// ⛔ A synced passkey (iCloud Keychain, Google Password Manager, Bitwarden...)
+	// leaves the hardware: backup eligibility (BE) is fixed at creation and says
+	// the credential may be copied to other devices. BS (backed up) cannot be set
+	// without BE, so refusing BE refuses both.
+	if cred.BackupEligible {
+		return refuse(errors.New("the passkey is backup eligible (BE=1): a synced passkey is not a hardware-only key"), false)
 	}
 	return cred, id, nil
 }

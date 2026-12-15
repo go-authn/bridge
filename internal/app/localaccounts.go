@@ -100,6 +100,14 @@ type localBlock struct {
 	// signing in but no longer opens the administrator page. Needs admins.
 	AdminMinCertification string `hcl:"admin_min_certification,optional"`
 
+	// AdminsOnly makes every local account an administrator: accounts_file may
+	// list only logins that are in admins (the check refuses the others, naming
+	// them), and no invitation is made for a login that is not. Together with the
+	// rule that an administrator signs in only with a proven hardware key of an
+	// allowed model (never a synced passkey), it means local accounts can only be
+	// reached with such a key. Needs admins.
+	AdminsOnly bool `hcl:"admins_only,optional"`
+
 	store        *localStore
 	removalDelay time.Duration
 	adminSet     map[string]bool

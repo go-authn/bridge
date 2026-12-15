@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/url"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -414,6 +415,9 @@ func (l *localBlock) checkAdmins(c *config) error {
 		l.minCert = lv
 	}
 	if len(l.Admins) == 0 {
+		if l.AdminsOnly {
+			return errors.New("admins_only without admins")
+		}
 		if len(l.AdminAAGUIDs) > 0 {
 			return errors.New("admin_aaguids without admins")
 		}
@@ -456,7 +460,29 @@ func (l *localBlock) checkAdmins(c *config) error {
 		}
 		l.aaguidSet[n] = true
 	}
+	if l.AdminsOnly {
+		var extra []string
+		for id := range l.store.current().ids {
+			if !l.adminSet[id] {
+				extra = append(extra, id)
+			}
+		}
+		if len(extra) > 0 {
+			slices.Sort(extra)
+			return fmt.Errorf("admins_only: %s in accounts_file but not in admins", strings.Join(extra, ", "))
+		}
+	}
 	return nil
+}
+
+// adminsOnlyRefusal is the error for an invitation of login when admins_only
+// is set and login is not in admins; nil otherwise. A new account can never be
+// in admins (the list is read at load, after the account exists).
+func (l *localBlock) adminsOnlyRefusal(login string) error {
+	if l == nil || !l.AdminsOnly || slices.Contains(l.Admins, login) {
+		return nil
+	}
+	return fmt.Errorf("admins_only: %q is not in admins; local accounts are administrators only, with a hardware key", login)
 }
 
 // normAAGUID is an AAGUID in its canonical form, lowercase 8-4-4-4-12; the
