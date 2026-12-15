@@ -7,6 +7,9 @@ var catJA = map[string]string{
 	"skip": "本文へスキップ",
 	"help": "ヘルプ",
 
+	"links.nav": "リンク",
+	"bg.credit": "背景写真：",
+
 	"lang.nav": "言語",
 	"lang.go":  "適用",
 

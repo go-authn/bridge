@@ -15,6 +15,11 @@ v0.23.6 are described in their [GitHub releases](https://github.com/go-authn/bri
   another one of its entity IDs, or the local accounts', followed by `!` is no
   longer allowed to log people in, the same ambiguity the configuration check
   refuses among the IdPs it lists.
+- The `branding` block takes a background photo (`background_file`, JPEG, PNG
+  or WebP, 2 MiB and 4096 px at most, header decoded at load, with a required
+  `background_credit` shown in the footer) and up to 8 `link` blocks shown in
+  the footer of every page. The photo is a same-origin hashed asset, not drawn
+  on the auto-submit page; no inline style is added.
 - Applications and institutions listings and revocations now see a refresh being
   served, as a revocation by person or by institution already did: the
   disable and delete of a stored client end a family whose token is being

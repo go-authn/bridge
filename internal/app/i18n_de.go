@@ -7,6 +7,9 @@ var catDE = map[string]string{
 	"skip": "Zum Inhalt springen",
 	"help": "Hilfe",
 
+	"links.nav": "Links",
+	"bg.credit": "Hintergrundfoto:",
+
 	"lang.nav": "Sprache",
 	"lang.go":  "Übernehmen",
 

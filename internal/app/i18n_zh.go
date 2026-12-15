@@ -8,6 +8,9 @@ var catZH = map[string]string{
 	"skip": "跳到正文",
 	"help": "帮助",
 
+	"links.nav": "链接",
+	"bg.credit": "背景照片：",
+
 	"lang.nav": "语言",
 	"lang.go":  "应用",
 
