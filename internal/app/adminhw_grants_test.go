@@ -4,6 +4,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"os"
 	"runtime"
@@ -64,6 +65,49 @@ func TestAGrantOfAnAdministratorWhoseKeyIsRefusedIsRefused(t *testing.T) {
 				t.Errorf("a non-administrator's grant: %q", why)
 			}
 		})
+	}
+}
+
+// Every token passes issue(), so it refuses an administrator whose key no
+// longer signs in, and says why.
+func TestIssueRefusesAnAdministratorWhoseKeyIsRefused(t *testing.T) {
+	e := newAdminEnv(t)
+	bob := e.keyOf("bob", yubikeyBio)
+	client, ok := e.s.cfg.client("web")
+	if !ok {
+		t.Fatal("fixture has no web client")
+	}
+	grant := func() *person {
+		rec, _, _ := e.s.passkeys.passkey(passkeyKey(bob.ID))
+		acct, _ := e.s.cfg.Local.store.get("bob")
+		return e.s.localPerson(acct, rec)
+	}
+	if _, _, err := e.s.issue(client, grant(), []string{"openid"}, "", "x"); errors.Is(err, errDisabled) {
+		t.Fatalf("control: the clean key's token is refused: %v", err)
+	}
+	e.tweak(bob, func(r *passkeyRecord) { r.BackupEligible = true })
+	_, _, err := e.s.issue(client, grant(), []string{"openid"}, "", "x")
+	if !errors.Is(err, errDisabled) || !strings.Contains(err.Error(), refusalAdminKey) {
+		t.Errorf("a token for a refused administrator key: %v, want errDisabled naming %q", err, refusalAdminKey)
+	}
+}
+
+// issue asks about the key BEFORE the kind of account: a refused administrator
+// key at a client that takes no local account is a refused key, not a refused
+// kind. (The look after the token is stored would otherwise give the same
+// refusal, so only the order tells the two guards apart.)
+func TestIssueAsksAboutTheAdministratorKeyBeforeTheKind(t *testing.T) {
+	e := newAdminEnv(t)
+	bob := e.keyOf("bob", yubikeyBio)
+	client, _ := e.s.cfg.client("web")
+	fed := *client
+	fed.Accounts = []string{accountsFederated}
+	e.tweak(bob, func(r *passkeyRecord) { r.BackupEligible = true })
+	rec, _, _ := e.s.passkeys.passkey(passkeyKey(bob.ID))
+	acct, _ := e.s.cfg.Local.store.get("bob")
+	who := e.s.localPerson(acct, rec)
+	if _, _, err := e.s.issue(&fed, who, []string{"openid"}, "", "x"); !errors.Is(err, errDisabled) {
+		t.Fatalf("a refused key at a client taking no local account: %v, want errDisabled", err)
 	}
 }
 
