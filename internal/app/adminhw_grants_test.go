@@ -4,7 +4,9 @@ package app
 
 import (
 	"context"
+	"net/http"
 	"os"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -143,6 +145,97 @@ func TestAdminsOnlyIsAskedWhenTheFileChanges(t *testing.T) {
 	}
 	if _, ok := st.get("dave"); !ok {
 		t.Error("an administrator is no longer served")
+	}
+}
+
+// The reason and the kind of each refusal of a grant are the service's answer
+// (a 503 for an outage, a sign-in again for a refusal): asserted one by one.
+func TestAdminGrantRefusalSaysWhyAndWhetherItIsAnOutage(t *testing.T) {
+	e := newAdminEnv(t)
+	bob := e.keyOf("bob", yubikeyBio)
+	rec, _, _ := e.s.passkeys.passkey(passkeyKey(bob.ID))
+	acct, _ := e.s.cfg.Local.store.get("bob")
+	who := e.s.localPerson(acct, rec)
+	if r := e.s.adminGrantRefusal(who); r != nil {
+		t.Fatalf("control: %v", r)
+	}
+	noKey := *who
+	noKey.credential = ""
+	if r := e.s.adminGrantRefusal(&noKey); r == nil || r.outage || !strings.Contains(r.Error(), "records no passkey") {
+		t.Errorf("a grant with no passkey: %v", r)
+	}
+	gone := *who
+	gone.credential = "no-such-row"
+	if r := e.s.adminGrantRefusal(&gone); r == nil || r.outage || !strings.Contains(r.Error(), "reading the passkey of a grant") {
+		t.Errorf("a grant whose row is absent: %v", r)
+	}
+	saved := e.s.passkeys
+	e.s.passkeys = nil
+	r := e.s.adminGrantRefusal(who)
+	e.s.passkeys = saved
+	if r == nil || !r.outage || !strings.Contains(r.Error(), "no passkey database") {
+		t.Errorf("no passkey database: %v", r)
+	}
+}
+
+// The client gate answers a metadata outage 503, and does not hold it against
+// the address.
+func TestTheClientGateAnswersAMetadataOutageWith503(t *testing.T) {
+	e := newGateEnv(t)
+	st, h, ch := e.begin(e.sess, e.probeReq("one"))
+	if st != http.StatusOK {
+		t.Fatalf("begin: %d %s", st, h)
+	}
+	// The metadata is current for the session's own check (adminRefusal) and
+	// has expired by the time the gate asks about the credential it was handed:
+	// the clock jumps only inside adminKeyCheck.
+	real := e.s.attest.now
+	e.s.attest.now = func() time.Time {
+		pcs := make([]uintptr, 32)
+		frames := runtime.CallersFrames(pcs[:runtime.Callers(2, pcs)])
+		for {
+			f, more := frames.Next()
+			if strings.HasSuffix(f.Function, ".adminKeyCheck") {
+				return real().AddDate(10, 0, 0)
+			}
+			if !more {
+				return real()
+			}
+		}
+	}
+	before := e.failedAttempts()
+	st, body := e.finish(e.sess, e.alice, "alice", h, ch, webauthntest.Options{}, nil)
+	if st != http.StatusServiceUnavailable {
+		t.Fatalf("finish during the outage: %d %s", st, body)
+	}
+	if e.ranCount() != 0 {
+		t.Errorf("the action ran %d times during the outage", e.ranCount())
+	}
+	if e.failedAttempts() != before {
+		t.Errorf("an outage counted against the address: %d -> %d", before, e.failedAttempts())
+	}
+}
+
+// Without admins_only a reload says nothing about outsiders.
+func TestAReloadWithoutAdminsOnlyLogsNoOutsiders(t *testing.T) {
+	path := writeAccountsFile(t, adminAccountsText())
+	st, err := newLocalStore(path, localScope, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	clock := time.Now()
+	st.now = func() time.Time { return clock }
+	var logged []string
+	st.logf = func(f string, a ...any) { logged = append(logged, f+" "+strings.Join(argStrings(a), " ")) }
+	if err := os.WriteFile(path, []byte(adminAccountsText()+"\naccount \"mallory\" {\n  name = \"Mallory\"\n}\n"), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	clock = clock.Add(5 * time.Second)
+	if _, ok := st.get("mallory"); !ok {
+		t.Fatal("control: a new account is served without admins_only")
+	}
+	if strings.Contains(strings.Join(logged, "\n"), "admins_only refuses") {
+		t.Errorf("outsiders logged without admins_only: %v", logged)
 	}
 }
 
