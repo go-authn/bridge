@@ -303,12 +303,19 @@ An administrator also signs in only with that proven hardware key: at sign-in a
 key with no proven model, a model removed from `admin_aaguids` or reported
 compromised, or a backup eligible (BE=1) or backed up (BS=1) key is refused with
 a fixed message and an audit line in the log (a synced passkey has left the
-hardware). With no current metadata the answer is 503. `admins_only = true`
-makes every local account an administrator (`authn-bridge check` names any
-account that is not).
+hardware). With no current metadata the answer is 503. The same holds for
+what the administrator already holds: a refresh token, ticket or certificate
+of a refused key is refused and the administrator signs in again. There is no
+break-glass: with metadata or CRL egress blocked past `nextUpdate`,
+administrators are refused until it returns. `admins_only = true` makes every
+local account an administrator (`authn-bridge check` names any account that is
+not; a login outside `admins` is never served, even when added to the accounts
+file while running).
 
 Pick the models with `authn-bridge mds-aaguids --match "YubiKey Bio" --hcl`
-(offline from `mds_dir`; add `--fetch` the first time) and paste the block:
+(reads the cache of `mds_dir`; add `--fetch` the first time, as the service
+user and never as root: `sudo -u <user> authn-bridge mds-aaguids --fetch ...`,
+refused unless that user owns `mds_dir`) and paste the block:
 
 ```hcl
 local {

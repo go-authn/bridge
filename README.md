@@ -898,10 +898,23 @@ which keys are backup eligible.
 **`admins_only = true`** (in `local`; refused without `admins`): every local
 account is an administrator. Load and `authn-bridge check` refuse an
 `accounts_file` login that is not in `admins`, naming it, and
-`local-account invite` and the web invitation refuse such a login.
+`local-account invite` and the web invitation refuse such a login. It is
+enforced at every use as well: a login outside `admins`, including one added to
+the accounts file while running, is not served (a log line names it).
+
+**Existing grants.** The rule holds for what an administrator already bought: a
+refresh token, a Kerberos ticket or an SSH certificate is refused once the key
+it came from is unproven, synced, removed from `admin_aaguids` or reported
+compromised, and the administrator signs in again. With no current metadata the
+grant is refused as an outage (503 at `/token`, the refresh token is kept).
+There is no break-glass: if the metadata or CRL egress is blocked past its
+`nextUpdate`, administrators are refused until it returns.
 
 **Choosing the models.** `authn-bridge mds-aaguids --match "YubiKey Bio"` lists
-the models of the metadata held in `mds_dir` (`--fetch` downloads it) and
+the models of the metadata held in `mds_dir` (`--fetch` downloads it; it stores
+as the invoking user and refuses unless that user owns `mds_dir`, so run it as
+the service user, `sudo -u <user> authn-bridge mds-aaguids --fetch ...`, never
+as root) and
 `--hcl` prints a block to paste, commented with the description and
 certification; a compromised model is a comment, never a value:
 
