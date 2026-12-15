@@ -347,6 +347,11 @@ type localStore struct {
 	mod     time.Time
 	size    int64
 	checked time.Time
+
+	// only, when not nil, is the set of logins this store serves (local
+	// { admins_only }): get answers "no" for any other, whether it was in the
+	// file at start-up or came in with a later read.
+	only map[string]bool
 }
 
 func newLocalStore(path, scope string, trusted []string) (*localStore, error) {
@@ -374,6 +379,7 @@ func (st *localStore) current() *localAccounts {
 				var next *localAccounts
 				if next, err = parseAccounts(b, st.path, st.scope, st.trusted); err == nil {
 					st.cur = next
+					st.logOutsiders(next)
 				}
 			}
 			if err != nil {
@@ -388,5 +394,26 @@ func (st *localStore) current() *localAccounts {
 
 func (st *localStore) get(login string) (*directory.Identity, bool) {
 	id, ok := st.current().ids[login]
+	if ok && st.only != nil && !st.only[login] {
+		return nil, false
+	}
 	return id, ok
+}
+
+// logOutsiders says, once per read, which logins of next admins_only does not
+// serve. Called with st.mu held.
+func (st *localStore) logOutsiders(next *localAccounts) {
+	if st.only == nil {
+		return
+	}
+	var out []string
+	for id := range next.ids {
+		if !st.only[id] {
+			out = append(out, id)
+		}
+	}
+	if len(out) > 0 {
+		slices.Sort(out)
+		st.logf("local: %s now holds %s, not in admins: admins_only refuses them until they are listed in admins and the service is restarted", st.path, strings.Join(out, ", "))
+	}
 }

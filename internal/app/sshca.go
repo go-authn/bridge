@@ -147,7 +147,7 @@ func (s *server) withdrawn(w http.ResponseWriter, jti, user, kind, serial string
 	it, live := s.issued.get(jti)
 	who := it.who()
 	who.username = user
-	if live && s.refused(who) == "" {
+	if live && s.grantRefused(who) == "" {
 		return false
 	}
 	if err := s.certs.revokeOne(kind, serial, now); err != nil {

@@ -404,6 +404,7 @@ func (l *localBlock) check(c *config) error {
 // checkAdmins validates admins and admin_aaguids, and builds their sets.
 func (l *localBlock) checkAdmins(c *config) error {
 	l.adminSet, l.aaguidSet, l.minCert = nil, nil, mds.LevelNone
+	l.store.only = nil
 	if l.AdminMinCertification != "" {
 		lv, err := mds.ParseLevel(l.AdminMinCertification)
 		if err != nil {
@@ -471,6 +472,9 @@ func (l *localBlock) checkAdmins(c *config) error {
 			slices.Sort(extra)
 			return fmt.Errorf("admins_only: %s in accounts_file but not in admins", strings.Join(extra, ", "))
 		}
+		// Held at every use, not only here: the file is read again while the
+		// service runs, and a login that comes in with a later read is not served.
+		l.store.only = l.adminSet
 	}
 	return nil
 }

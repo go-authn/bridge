@@ -7,10 +7,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"slices"
 	"strings"
 	"text/tabwriter"
 	"time"
+	"unicode"
 
 	"github.com/go-authn/fido/mds"
 	"github.com/go-hamadryad/hamadryad/cobra"
@@ -48,6 +50,17 @@ func mdsStatus(e *mds.Entry) (current, compromised string) {
 	return current, ""
 }
 
+// oneLine is s with every control character (a newline would end the comment
+// of an --hcl line inside a block the operator pastes) replaced by a space.
+func oneLine(s string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) || r == ' ' || r == ' ' {
+			return ' '
+		}
+		return r
+	}, s)
+}
+
 // newMDSAAGUIDsCmd is `authn-bridge mds-aaguids --match <word>`: the AAGUIDs of
 // the verified FIDO metadata whose description (or AAGUID) contains word, with
 // their certification level and status, to choose the models of
@@ -62,7 +75,10 @@ func newMDSAAGUIDsCmd(out io.Writer) *cobra.Command {
 case-insensitive part of the description or the AAGUID), with the description,
 the CURRENT certification level and the status. It reads the cache of mds_dir
 (default ` + defaultMDSDir + `) and verifies it again; --fetch downloads the blob
-when there is no verified cache. Nothing is written except by --fetch.
+when there is no verified cache. Nothing is written except by --fetch, which
+stores it as the user who runs the command and so refuses unless that user owns
+mds_dir: run it as the service user, never as root. Verifying the cache may
+refresh the CRLs it depends on when they are stale.
 
 --hcl prints a block to paste into the local block: one commented AAGUID per
 model. A model the metadata reports compromised or revoked is printed
@@ -73,6 +89,13 @@ commented out, since this service would refuse it anyway.`,
 				return errors.New("--match is required: a part of the model's description, such as \"YubiKey Bio\"")
 			}
 			dir := orDefault(dir, defaultMDSDir)
+			// ⛔ A download is stored as the user who runs it: refused unless that
+			// user owns the directory, or the service could not refresh it later.
+			if fetch {
+				if p := mdsDirProblem(dir, os.Getuid()); p != "" {
+					return errors.New("--fetch refused: " + p)
+				}
+			}
 			b, err := mdsLoad(cmd.Context(), dir, fetch)
 			if err != nil {
 				return fmt.Errorf("the FIDO metadata: %w", err)
@@ -88,7 +111,7 @@ commented out, since this service would refuse it anyway.`,
 				for _, e := range es {
 					cur, bad := mdsStatus(e)
 					lv := e.CertificationLevel(now)
-					note := fmt.Sprintf("%s, certification %s, status %s", e.Description(), lv, orDefault(cur, "none"))
+					note := fmt.Sprintf("%s, certification %s, status %s", oneLine(e.Description()), lv, orDefault(cur, "none"))
 					if bad != "" {
 						fmt.Fprintf(o, "  # REFUSED (%s) %q, # %s\n", bad, e.AAGUID, note)
 						continue

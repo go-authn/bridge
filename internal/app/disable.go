@@ -369,6 +369,24 @@ func (s *server) refused(who *person) string {
 	return ""
 }
 
+// grantRefused is refused for a grant that is RENEWED or ISSUED from a person
+// (refresh token, ticket, certificate, token): what an administrator bought
+// before the rule, or with a key the metadata has since condemned, is held to
+// the rule now (adminhw.go). An account-page session is judged by its own
+// handlers, which name the precise reason.
+func (s *server) grantRefused(who *person) string {
+	if why := s.refused(who); why != "" {
+		return why
+	}
+	if r := s.adminGrantRefusal(who); r != nil {
+		if r.outage {
+			return refusalAdminOutage
+		}
+		return refusalAdminKey
+	}
+	return ""
+}
+
 // disabledPerson says whether who is a person disabled, under any username
 // or identifier recorded for them (identities.go), or under a sub any of those
 // is known by.
@@ -421,6 +439,11 @@ func (s *server) loginRefused(who *person) string {
 const (
 	refusalUnlinked   = "not linked to a known person"
 	refusalUnrecorded = "cannot be recorded"
+
+	// An administrator's grant whose key the administrator rule now refuses, or
+	// whose key cannot be judged because the FIDO metadata is not current.
+	refusalAdminKey    = "administrator key no longer allowed"
+	refusalAdminOutage = "administrator key cannot be checked"
 )
 
 // guardRefusal logs and counts a guard refusal, and returns its reason.

@@ -82,6 +82,34 @@ func (s *server) adminKeyCheck(rec *passkeyRecord, backupState bool) *adminKeyRe
 	return nil
 }
 
+// adminGrantRefusal holds a grant already issued (a refresh token, a Kerberos
+// ticket, an SSH certificate: everything refused() guards) to the same rule as a
+// sign-in: the key it was bought with must still pass adminKeyCheck. It is nil
+// for a grant that is not a local administrator's. A grant that records no key
+// is refused: it cannot be shown to come from a hardware key, and the
+// administrator signs in again.
+//
+// ⛔ A metadata outage answers outage=true: the caller refuses the use without
+// spending or revoking the grant (a refresh token must survive the outage).
+func (s *server) adminGrantRefusal(who *person) *adminKeyRefusal {
+	if s.cfg.Local == nil || who.idp != s.cfg.localEntityID() || !s.isAdminLogin(who.username) {
+		return nil
+	}
+	if who.credential == "" {
+		return &adminKeyRefusal{reason: fmt.Errorf("administrator %s: a grant that records no passkey", who.username)}
+	}
+	if s.passkeys == nil {
+		return &adminKeyRefusal{reason: errors.New("no passkey database"), outage: true}
+	}
+	rec, ok, err := s.passkeys.passkey(who.credential)
+	if err != nil || !ok {
+		// localAccountGone has judged the row's absence; an unreadable database
+		// is the service's fault, not the grant's.
+		return &adminKeyRefusal{reason: fmt.Errorf("administrator %s: reading the passkey of a grant: %v", who.username, err), outage: err != nil}
+	}
+	return s.adminKeyCheck(rec, false)
+}
+
 // shortKeyID is the first characters of the key's stored id, enough to find it
 // in `local-account passkeys` and not enough to be a secret.
 func shortKeyID(rec *passkeyRecord) string {

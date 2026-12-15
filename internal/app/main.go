@@ -125,7 +125,9 @@ func newRootCmd(out io.Writer) *cobra.Command {
 				if l.AdminsOnly {
 					fmt.Fprintln(out, "admins_only   every local account is an administrator: hardware key only, no synced passkey")
 				}
-				// Read-only and offline: the cache of mds_dir, never a download.
+				// The cache of mds_dir, never a download of the blob. Not offline:
+				// verifying the cache may fetch the CRLs it is checked against when
+				// they are stale, and store them as the invoking user.
 				if b, err := mdsLoad(cmd.Context(), l.MDSDir, false); err != nil {
 					fmt.Fprintf(out, "warning       admin_aaguids not checked against the FIDO metadata: %v\n", err)
 				} else {

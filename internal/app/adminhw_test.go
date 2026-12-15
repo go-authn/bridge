@@ -271,7 +271,7 @@ func TestTheClientGateRefusesAnAdministratorsSyncedPasskey(t *testing.T) {
 	}
 	before := e.refusedCount()
 	st, body := e.finish(e.sess, e.alice, "alice", h, ch, beOptions, nil)
-	if st != http.StatusForbidden && st != http.StatusUnauthorized {
+	if st != http.StatusUnauthorized {
 		t.Fatalf("finish: %d %s", st, body)
 	}
 	if e.ranCount() != 1 {

@@ -265,7 +265,7 @@ func (s *server) issue(client *clientBlock, who *person, scopes []string, nonce 
 	if err := s.stillThere(client); err != nil {
 		return nil, "", err
 	}
-	if why := s.refused(who); why != "" {
+	if why := s.grantRefused(who); why != "" {
 		return nil, "", fmt.Errorf("%w: %s (%s via %s)", errDisabled, why, orUnnamed(who.username), who.idp)
 	}
 	if s.sessionEnded(who.sid) {
@@ -324,7 +324,7 @@ func (s *server) issue(client *clientBlock, who *person, scopes []string, nonce 
 	// A disable between the check above and this put would not find the
 	// token it is revoking: the disable is recorded before it revokes, so
 	// looking again after the put closes the window.
-	if why := s.refused(who); why != "" {
+	if why := s.grantRefused(who); why != "" {
 		s.issued.take(jti)
 		return nil, "", fmt.Errorf("%w: %s (%s via %s)", errDisabled, why, orUnnamed(who.username), who.idp)
 	}
@@ -423,7 +423,7 @@ func (s *server) userinfo(w http.ResponseWriter, r *http.Request) {
 		info = it.info
 		if !ok {
 			err = errRevoked
-		} else if _, machine := s.machineName(claims); !machine && s.refused(it.who()) != "" {
+		} else if _, machine := s.machineName(claims); !machine && s.grantRefused(it.who()) != "" {
 			// Held to the disabled list as every other use of a grant is,
 			// strict entries included: revocation only reaches what the record
 			// ties to the person (subjectsOf), refused() reaches the rest.

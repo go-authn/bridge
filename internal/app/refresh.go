@@ -101,7 +101,15 @@ func (s *server) rotate(w http.ResponseWriter, r *http.Request, client *clientBl
 		// is the one below, the same as without a strict entry (the token is
 		// spent and its family revoked), or a wrong client could tell a live
 		// grant of a disabled person from a bogus token.
-		if why := s.refused(peek.who); why == refusalUnlinked && peek.client.ID == client.ID {
+		//
+		// The same for an administrator's key that cannot be judged because the
+		// FIDO metadata is not current: the service's fault, so the token is not
+		// spent (a refusal of the KEY, refusalAdminKey, does spend it below).
+		if why := s.grantRefused(peek.who); why == refusalAdminOutage && peek.client.ID == client.ID {
+			s.logf("token: %s (%s via %s)", why, orUnnamed(peek.who.username), peek.who.idp)
+			tokenError(w, http.StatusServiceUnavailable, "temporarily_unavailable", "the administrator key cannot be checked right now: try again later")
+			return
+		} else if why == refusalUnlinked && peek.client.ID == client.ID {
 			// Every refusal is counted, as at the login; the line is throttled.
 			s.counters.inc("bridge_guard_refusals_total", "unlinked")
 			if s.refusalLogDue("token", peek.who, why) {
