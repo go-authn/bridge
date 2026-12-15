@@ -297,6 +297,35 @@ administrator's enrolment is refused with "try again later" and the
 invitation page refuses. Existing administrators add their key again, as the
 README describes ("Registering an administrator's key again").
 
+#### Hardware keys only
+
+An administrator also signs in only with that proven hardware key: at sign-in a
+key with no proven model, a model removed from `admin_aaguids` or reported
+compromised, or a backup eligible (BE=1) or backed up (BS=1) key is refused with
+a fixed message and an audit line in the log (a synced passkey has left the
+hardware). With no current metadata the answer is 503. `admins_only = true`
+makes every local account an administrator (`authn-bridge check` names any
+account that is not).
+
+Pick the models with `authn-bridge mds-aaguids --match "YubiKey Bio" --hcl`
+(offline from `mds_dir`; add `--fetch` the first time) and paste the block:
+
+```hcl
+local {
+  admins        = ["alice"]
+  admins_only   = true
+  admin_aaguids = [
+    "9dd8d593-2213-438a-97f8-d6b813d51c27", # YubiKey Bio - FIDO Edition, certification L1
+    "d8522d9f-575b-4866-88a9-ba99fa02f35b", # YubiKey Bio - Multi-protocol Edition, certification L2
+  ]
+}
+```
+
+**Upgrade note.** An administrator whose only key is unproven or synced is
+locked out. Recovery: `authn-bridge local-account invite --config
+/etc/authn-bridge alice` (a new key, proved, BE=0), then `authn-bridge
+local-account remove-passkey` for the old one.
+
 ### Branding (optional)
 
 The pages are neutral go-authn pages until a `branding` block gives them your
