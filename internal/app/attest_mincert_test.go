@@ -98,26 +98,18 @@ func TestAModelDowngradedLaterIsNoLongerTrusted(t *testing.T) {
 	}
 }
 
-// At registration a key whose model is below the minimum is stored, signs in,
-// and is simply not proven: it never opens the administrator page.
-func TestAKeyBelowTheMinimumIsStoredWithoutAProvenModel(t *testing.T) {
+// At registration an administrator's key whose model is below the minimum is
+// REFUSED and not stored, the invitation stays usable, and the log says why.
+func TestAKeyBelowTheMinimumIsRefusedAtEnrolment(t *testing.T) {
 	e := newAdminEnv(t)
 	e.s.attest.minCert = mds.L2
 	e.mds.set(e.mds.reportsEntryWithRoot(yubikeyBio, e.attCA.cert.Raw, l1History...))
 	e.mds.load(e.s.attest)
-	st, attested, _, a := e.enrolAs("carol", e.attestedBy(e.attCA, yubikeyBio))
-	if st != http.StatusOK || attested {
-		t.Fatalf("status %d, attested %v", st, attested)
-	}
-	if got := e.provenModel(a); got != "" {
-		t.Errorf("the key is marked proven: %q", got)
-	}
-	if !strings.Contains(e.log(), "below admin_min_certification L2") {
-		t.Errorf("the log does not say why:\n%s", e.log())
-	}
+	st, body, a, inv := e.enrolRefused("carol", e.attestedBy(e.attCA, yubikeyBio))
+	e.wantRefusedUnstored(st, body, a, inv, http.StatusForbidden, "below admin_min_certification L2")
 	e.mds.set(e.mds.reportsEntryWithRoot(yubikeyBio, e.attCA.cert.Raw, bioHistory...))
 	e.mds.load(e.s.attest)
-	st, attested, _, _ = e.enrolAs("carol", e.attestedBy(e.attCA, yubikeyBio))
+	st, attested, _, _ := e.enrolAs("carol", e.attestedBy(e.attCA, yubikeyBio))
 	if st != http.StatusOK || !attested {
 		t.Fatalf("an L2 model: status %d, attested %v", st, attested)
 	}

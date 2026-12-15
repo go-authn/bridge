@@ -271,7 +271,7 @@ func TestTheGateRefusesFinish(t *testing.T) {
 	e := newGateEnv(t)
 	bobKey := e.keyOf("bob", yubikeyBio)
 	bobSess := e.signedIn(bobKey, "bob")
-	plainKey := e.enrolled("alice", webauthn.AlgES256) // enrolled, never attested
+	plainKey := e.keyOf("alice", "") // enrolled, never attested
 
 	begin := func(s *accountSess) (string, []byte) {
 		st, h, ch := e.begin(s, e.probeReq("go"))
