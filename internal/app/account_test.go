@@ -84,7 +84,19 @@ func (f *fixture) stepUpBegin() (string, []byte) {
 	return o.Handle, decB64(f.t, o.PublicKey["challenge"].(string))
 }
 
+// hardwareFor gives an administrator's default assertion the flags of a
+// hardware key (UP and UV, neither BE nor BS): an administrator's key is
+// never backup eligible, so the default flags of webauthntest (BE and BS)
+// would be a synced passkey.
+func (f *fixture) hardwareFor(login string, o webauthntest.Options) webauthntest.Options {
+	if f.s.isAdminLogin(login) && !o.NoDefaultFlags {
+		o.NoDefaultFlags, o.Flags = true, webauthn.FlagUP|webauthn.FlagUV
+	}
+	return o
+}
+
 func (f *fixture) assertionBody(a *webauthntest.Authenticator, login, handle string, challenge []byte, o webauthntest.Options) map[string]string {
+	o = f.hardwareFor(login, o)
 	cd, ad, sig := a.Assert(f.s.cfg.rpID(), f.s.cfg.origin(), challenge, o)
 	return map[string]string{
 		"handle": handle, "id": b64(a.ID), "clientDataJSON": b64(cd),
