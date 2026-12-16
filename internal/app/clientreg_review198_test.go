@@ -7,6 +7,7 @@ package app
 import (
 	"net/http"
 	"testing"
+	"time"
 )
 
 // Review of #198: an enable that turns a never-approved row into a request must
@@ -53,6 +54,30 @@ func TestRejectingAnEnabledNeverApprovedClientLeavesItDisabled(t *testing.T) {
 	}
 	if row := e.reg.snap.Load().clients[id].row; row.NeverApproved || row.Revived {
 		t.Errorf("flags kept after the request ended: %+v", row)
+	}
+}
+
+// A row an earlier build stored as active with its creator as the approver was
+// never seen by a second administrator: after a disable, the creator's enable
+// must not bring it back active.
+func TestACreatorsOwnApprovalDoesNotRestoreAClientOnEnable(t *testing.T) {
+	e := newActionsEnv(t)
+	id := e.must("create", "", goodCreate())["id"].(string)
+	if err := e.reg.change(id, "test", func(c *storedClient, _ time.Time) error {
+		self := c.CreatedBy
+		c.Status, c.ApprovedBy, c.Revived, c.RequestedAt = clientDisabled, &self, false, 0
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if res := e.must("enable", id, nil); res["status"] != clientPending {
+		t.Fatalf("the creator re-enabled its own approval to active: %v", res)
+	}
+	if st, body, _ := e.act("approve", id, nil); st == http.StatusOK {
+		t.Fatalf("the creator approved it: %s", body)
+	}
+	if st, body := e.actBy(e.bob(), "approve", id); st != http.StatusOK {
+		t.Fatalf("a second administrator: %d %s", st, body)
 	}
 }
 

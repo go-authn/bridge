@@ -328,7 +328,7 @@ func runEnableClient(s *server, in *gatedAction) (any, *actionError) {
 			return err
 		}
 		within := s.clients.ceiling.withinCeiling(rs, c.Scopes, c.Accounts)
-		never := c.ApprovedBy == nil || *c.ApprovedBy == ""
+		never := !c.approvedByAnother()
 		if !within || never {
 			if !s.hasOtherAdmin(in.Admin) {
 				return errNeedsSecondAdmin

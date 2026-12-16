@@ -675,7 +675,7 @@ func loadStoredClients(in *clientLoad) *clientLoadResult {
 					// outside then (WithinCeiling false) and names the approver. A row
 					// recorded inside the ceiling that is outside now has not been
 					// seen by a second pair of eyes (design 5.2).
-					approved := !c.WithinCeiling && c.ApprovedBy != nil && *c.ApprovedBy != "" && c.Status == clientActive
+					approved := !c.WithinCeiling && c.approvedByAnother() && c.Status == clientActive
 					if !approved {
 						lc.Outside, lc.Effective = true, clientPending
 					}
@@ -721,6 +721,19 @@ var (
 	storedGrants  = []string{"authorization_code", "refresh_token"}
 	storedSources = []string{"portal", "dcr"}
 )
+
+// approvedByAnother is true when an administrator other than the creator
+// approved the row, or the creator approved a request someone else made (a
+// revival). A build before the second-administrator rule stored a
+// creation inside the ceiling as active with the creator as ApprovedBy: that is
+// no second pair of eyes, and validate does not refuse such a row (it served and
+// must keep serving), so the invariant is read where approval is relied on.
+func (c *storedClient) approvedByAnother() bool {
+	if c.ApprovedBy == nil || *c.ApprovedBy == "" {
+		return false
+	}
+	return *c.ApprovedBy != c.CreatedBy || (c.RequestedBy != "" && c.RequestedBy != *c.ApprovedBy)
+}
 
 // validate is the structure of a row whose MAC held. The MAC proves who wrote
 // it, not that it is well-formed, and a later version of the provider might
