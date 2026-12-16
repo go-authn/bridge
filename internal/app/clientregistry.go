@@ -647,14 +647,15 @@ var (
 // request that never was approved is also the creator's, and the key it was
 // created with is the creator's.
 func checkOtherThanRequester(c *storedClient, by, credential string) error {
-	if by == c.requester() || (!c.Revived && by == c.CreatedBy) {
+	creatorBound := !c.Revived || c.NeverApproved
+	if by == c.requester() || (creatorBound && by == c.CreatedBy) {
 		return errSelfApproval
 	}
 	if credential != "" {
 		if c.RequestedWith == credential {
 			return errSelfApproval
 		}
-		if !c.Revived && c.CreatedWith != nil && c.CreatedWith.Credential == credential {
+		if creatorBound && c.CreatedWith != nil && c.CreatedWith.Credential == credential {
 			return errSelfApproval
 		}
 	}
@@ -686,7 +687,7 @@ func (r *clientRegistry) approveIf(id, by, credential string, want *[sha256.Size
 		}
 		c.WithinCeiling = r.ceiling.withinCeiling(rs, c.Scopes, c.Accounts)
 		ap := by
-		c.Status, c.ApprovedBy = clientActive, &ap
+		c.Status, c.ApprovedBy, c.NeverApproved = clientActive, &ap, false
 		return nil
 	})
 }
@@ -718,7 +719,7 @@ func (r *clientRegistry) endPending(id, by, credential string, want *[sha256.Siz
 			tombstone = true
 			return nil
 		}
-		c.Status, c.ApprovedBy, c.Revived = clientDisabled, nil, false
+		c.Status, c.ApprovedBy, c.Revived, c.NeverApproved = clientDisabled, nil, false, false
 		c.SecretHashPrev, c.SecretPrevUntil = "", 0
 		return nil
 	})

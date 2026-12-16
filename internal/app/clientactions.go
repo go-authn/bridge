@@ -328,11 +328,14 @@ func runEnableClient(s *server, in *gatedAction) (any, *actionError) {
 			return err
 		}
 		within := s.clients.ceiling.withinCeiling(rs, c.Scopes, c.Accounts)
-		if !within || c.ApprovedBy == nil || *c.ApprovedBy == "" {
+		never := c.ApprovedBy == nil || *c.ApprovedBy == ""
+		if !within || never {
 			if !s.hasOtherAdmin(in.Admin) {
 				return errNeedsSecondAdmin
 			}
-			c.Status, c.ApprovedBy, c.WithinCeiling, c.Revived = clientPending, nil, within, true
+			// Revived: ending the request disables the row, never tombstones it.
+			// NeverApproved: the creator still may not approve it.
+			c.Status, c.ApprovedBy, c.WithinCeiling, c.Revived, c.NeverApproved = clientPending, nil, within, true, never
 			c.markRequested(in.Admin, in.Credential, now)
 			pending = true
 			return nil

@@ -128,6 +128,11 @@ type storedClient struct {
 	// instead of tombstoning it.
 	Revived bool `json:"revived,omitempty"`
 
+	// NeverApproved is set when an enable turned a row no second administrator
+	// ever approved into a request: the creator may not approve it (Revived
+	// alone would lift that), and ending it still disables the row.
+	NeverApproved bool `json:"never_approved,omitempty"`
+
 	// RequestedBy, RequestedWith and RequestedAt record who asked for the
 	// approval now pending, with which key, and when. They are written only on
 	// the transition into pending (a creation, an enable, a rollback accepted,

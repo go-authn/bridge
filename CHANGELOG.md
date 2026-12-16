@@ -69,8 +69,10 @@ v0.23.6 are described in their [GitHub releases](https://github.com/go-authn/bri
   a pending client cannot be rotated and an enable into pending skips rotation;
   expiry counts from the request, which a later write does not restart;
   "different credential" is checked against the credential the request was
-  made with (and, for a request that is not a revival, the creation
-  credential), otherwise a different account is required.
+  made with (and, for a request that is not a revival, or a revival of a
+  client no second administrator ever approved, the creation credential); a
+  different account from the requester is always required, and from the
+  creator too for those two cases.
 - Client registration, step 6c: the portal can create, rotate, disable, enable
   and delete a stored client (`/account/clients/new`, and forms on
   `/account/clients/<id>`), each through the per-action WebAuthn gate, the audit,
