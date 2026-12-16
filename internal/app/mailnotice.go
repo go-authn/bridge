@@ -43,6 +43,7 @@ type mailEvent struct {
 	Created   time.Time
 	Effective time.Time
 	Addr, UA  string
+	By        string // "removed-by-admin": the administrator's login
 }
 
 // acctNotices is what is waiting to be mailed to one account, and how the last
@@ -256,8 +257,11 @@ func digestBody(issuer, login string, evs []mailEvent, dropped int) string {
 	for _, ev := range evs {
 		when := ev.At.UTC().Format("2006-01-02 15:04 MST")
 		what := "removal CANCELLED for"
-		if ev.Kind == "requested" {
+		switch ev.Kind {
+		case "requested":
 			what = "removal REQUESTED for"
+		case "removed-by-admin":
+			what = fmt.Sprintf("REMOVED by the administrator %s:", textField(ev.By))
 		}
 		fmt.Fprintf(&b, "- %s: %s the passkey %s (added %s)", when, what, ev.Key, ev.Created.UTC().Format("2006-01-02"))
 		if ev.Kind == "requested" && !ev.Effective.IsZero() {

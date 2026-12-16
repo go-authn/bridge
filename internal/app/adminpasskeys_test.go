@@ -1,0 +1,407 @@
+// SPDX-License-Identifier: BSD-3-Clause
+
+//go:build !nogrpc
+
+package app
+
+import (
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/go-authn/webauthn/webauthntest"
+)
+
+// An administrator removes another account's passkey from the portal: the same
+// store function as `local-account remove-passkey`, behind the per-action gate.
+
+func (e *gateEnv) holds(login, key string) bool {
+	e.t.Helper()
+	list, err := e.s.passkeys.passkeys(login)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	for _, r := range list {
+		if strings.HasPrefix(r.key(), key) {
+			return true
+		}
+	}
+	return false
+}
+
+func (e *gateEnv) count(login string) int {
+	e.t.Helper()
+	list, err := e.s.passkeys.passkeys(login)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	return len(list)
+}
+
+func keyOfAuth(a *webauthntest.Authenticator) string { return passkeyKey(a.ID)[:16] }
+
+func TestAnAdministratorRemovesAnotherAccountsPasskey(t *testing.T) {
+	e := newActionsEnv(t)
+	k1 := e.keyOf("dave", yubikeyBio)
+	k2 := e.keyOf("dave", yubikeyBio)
+	id1, id2 := keyOfAuth(k1), keyOfAuth(k2)
+	before := len(e.sent())
+	res := e.must("remove-passkey", "", map[string]string{"login": "dave", "key": id1})
+	if res["removed"] != id1 || res["login"] != "dave" {
+		t.Fatalf("result %v", res)
+	}
+	if e.holds("dave", id1) || !e.holds("dave", id2) {
+		t.Fatalf("the store holds the wrong keys after the removal")
+	}
+	if l := e.log(); !strings.Contains(l, "admin alice removed passkey "+id1+" of dave") {
+		t.Fatalf("no audit line in the log: %s", l)
+	}
+	rows, err := e.reg.audit.entries()
+	if err != nil {
+		t.Fatal(err)
+	}
+	last := rows[len(rows)-1]
+	if last.Admin != "alice" || last.Action != "remove-passkey" || last.Name != "dave/"+id1 || last.Client != "" {
+		t.Fatalf("audit row %+v", last)
+	}
+	var notice *sentMail
+	for _, m := range e.sent()[before:] {
+		if m.to == "dave@mesocentre.example" {
+			m := m
+			notice = &m
+		}
+	}
+	if notice == nil {
+		t.Fatalf("the holder was not told: %+v", e.sent())
+	}
+	if !strings.Contains(notice.body, "REMOVED by the administrator alice") || !strings.Contains(notice.body, id1) {
+		t.Fatalf("notice: %s", notice.body)
+	}
+}
+
+func TestAnAdministratorMayRemoveAnotherAccountsLastPasskey(t *testing.T) {
+	e := newActionsEnv(t)
+	k := e.keyOf("dave", yubikeyBio)
+	e.must("remove-passkey", "", map[string]string{"login": "dave", "key": keyOfAuth(k)})
+	if e.count("dave") != 0 {
+		t.Fatalf("dave still holds %d keys", e.count("dave"))
+	}
+}
+
+func TestAnAdministratorMayNotRemoveTheirOwnLastPasskey(t *testing.T) {
+	e := newActionsEnv(t)
+	own := keyOfAuth(e.alice)
+	st0 := e.state()
+	st, body, _ := e.act("remove-passkey", "", map[string]string{"login": "alice", "key": own})
+	if st != http.StatusConflict || !strings.Contains(body, "own last passkey") {
+		t.Fatalf("%d %s", st, body)
+	}
+	if !e.holds("alice", own) {
+		t.Fatal("the key was removed")
+	}
+	if got := e.state(); got != st0 {
+		t.Fatalf("state moved: %+v -> %+v", st0, got)
+	}
+	// with a second key, one may go
+	e.keyOf("alice", yubikeyBio)
+	e.must("remove-passkey", "", map[string]string{"login": "alice", "key": own})
+	if e.holds("alice", own) || e.count("alice") != 1 {
+		t.Fatalf("alice holds %d keys", e.count("alice"))
+	}
+}
+
+func TestRemovePasskeyRefusesWhatItCannotResolve(t *testing.T) {
+	e := newActionsEnv(t)
+	k := e.keyOf("dave", yubikeyBio)
+	id := keyOfAuth(k)
+	cases := []struct {
+		name   string
+		params map[string]string
+		status int
+	}{
+		{"unknown login", map[string]string{"login": "nobody", "key": id}, http.StatusNotFound},
+		{"unknown key", map[string]string{"login": "dave", "key": "0123456789abcdef"}, http.StatusNotFound},
+		{"short key", map[string]string{"login": "dave", "key": id[:3]}, http.StatusNotFound},
+		{"missing key", map[string]string{"login": "dave"}, http.StatusBadRequest},
+		{"missing login", map[string]string{"key": id}, http.StatusBadRequest},
+		{"undeclared param", map[string]string{"login": "dave", "key": id, "x": "y"}, http.StatusBadRequest},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			st0 := e.state()
+			st, body, _ := e.act("remove-passkey", "", c.params)
+			if st != c.status {
+				t.Fatalf("%d %s, want %d", st, body, c.status)
+			}
+			if got := e.state(); got != st0 {
+				t.Fatalf("state moved: %+v -> %+v", st0, got)
+			}
+			if !e.holds("dave", id) {
+				t.Fatal("the key was removed")
+			}
+		})
+	}
+}
+
+func TestRemovePasskeyIsGated(t *testing.T) {
+	e := newActionsEnv(t)
+	k := e.keyOf("dave", yubikeyBio)
+	id := keyOfAuth(k)
+	// begin stores the session's CSRF token in the request: one map per call
+	newReq := func() map[string]any {
+		return map[string]any{"action": "remove-passkey", "params": map[string]string{"login": "dave", "key": id}}
+	}
+	req := newReq()
+	st0 := e.state()
+
+	// wrong CSRF
+	bad := &accountSess{cookie: e.sess.cookie, csrf: "wrong"}
+	if st, body, _ := e.begin(bad, req); st != http.StatusForbidden {
+		t.Fatalf("wrong CSRF: %d %s", st, body)
+	}
+	// no session
+	if st, body, _ := e.begin(&accountSess{}, newReq()); st != http.StatusUnauthorized && st != http.StatusForbidden {
+		t.Fatalf("no session: %d %s", st, body)
+	}
+	// a non-administrator, even with a real assertion
+	ds := e.signedIn(k, "dave")
+	st, h, ch := e.begin(ds, newReq())
+	if st == http.StatusOK {
+		st, h = e.finish(ds, k, "dave", h, ch, webauthntest.Options{}, nil)
+	}
+	if st != http.StatusForbidden {
+		t.Fatalf("non-admin: %d %s", st, h)
+	}
+	if !e.holds("dave", id) {
+		t.Fatal("the key was removed")
+	}
+	if got := e.state(); got != st0 {
+		t.Fatalf("state moved: %+v -> %+v", st0, got)
+	}
+	// an assertion by another administrator's key does not stand for alice
+	st, h, ch = e.begin(e.sess, newReq())
+	if st != http.StatusOK {
+		t.Fatalf("begin: %d %s", st, h)
+	}
+	if st, body := e.finish(e.sess, k, "alice", h, ch, webauthntest.Options{}, nil); st == http.StatusOK {
+		t.Fatalf("a foreign key opened the gate: %s", body)
+	}
+	if !e.holds("dave", id) {
+		t.Fatal("the key was removed")
+	}
+}
+
+func TestRemovingAKeyOfAnAccountWithoutMailWarnsTheAdministrator(t *testing.T) {
+	e := newActionsEnv(t)
+	k := e.keyOf("carol", yubikeyBio)
+	before := len(e.sent())
+	a := e.answer("remove-passkey", "", map[string]string{"login": "carol", "key": keyOfAuth(k)})
+	found := false
+	for _, w := range a.Warnings {
+		if strings.Contains(w, "nobody was told") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("warnings %v", a.Warnings)
+	}
+	if e.holds("carol", keyOfAuth(k)) {
+		t.Fatal("the key was not removed")
+	}
+	for _, m := range e.sent()[before:] {
+		if strings.Contains(m.subject, "Passkey removal") {
+			t.Fatalf("a holder notice went out: %+v", m)
+		}
+	}
+}
+
+func TestThePasskeysPageListsTheKeysAndOffersRemoval(t *testing.T) {
+	e := newActionsEnv(t)
+	k := e.keyOf("dave", yubikeyBio)
+	e.enrolled("dave", -7)
+	id := keyOfAuth(k)
+	for lang, unproven := range map[string]string{"fr": "modèle non prouvé", "en": "model not proved"} {
+		res := e.accountReq("GET", "/account/clients/passkeys", e.sess.cookie, nil, "Accept-Language", lang)
+		body := readBody(res)
+		if res.StatusCode != http.StatusOK {
+			t.Fatalf("%s: %d %s", lang, res.StatusCode, body)
+		}
+		for _, want := range []string{id, "Test model", unproven, `data-action="remove-passkey"`, "dave", "alice"} {
+			if !strings.Contains(body, want) {
+				t.Errorf("%s: the page lacks %q", lang, want)
+			}
+		}
+	}
+	// alice's own last key carries no form: exactly the keys of dave have one
+	res := e.accountReq("GET", "/account/clients/passkeys", e.sess.cookie, nil, "Accept-Language", "en")
+	body := readBody(res)
+	if strings.Contains(body, `value="`+keyOfAuth(e.alice)+`"`) {
+		t.Error("alice's own last key is offered for removal")
+	}
+	if n := strings.Count(body, `data-action="remove-passkey"`); n != 2 {
+		t.Errorf("%d removal forms, want 2 (the keys of dave)", n)
+	}
+}
+
+func TestThePasskeysPageIsRefusedToANonAdministrator(t *testing.T) {
+	e := newActionsEnv(t)
+	k := e.keyOf("dave", yubikeyBio)
+	ds := e.signedIn(k, "dave")
+	st, body := e.get("/account/clients/passkeys", ds)
+	if st == http.StatusOK || strings.Contains(body, keyOfAuth(e.alice)) {
+		t.Fatalf("%d %s", st, body)
+	}
+	if st, _ := e.get("/account/clients/passkeys", &accountSess{}); st == http.StatusOK {
+		t.Fatal("served without a session")
+	}
+}
+
+func TestThePasskeysPageIsInSevenLanguages(t *testing.T) {
+	for _, k := range templateKeys(t, "adminpasskeys") {
+		for _, l := range langs {
+			if v, ok := lookup(l, k); !ok || v == "" {
+				t.Errorf("no %q in %s", k, l)
+			}
+		}
+	}
+	e := newActionsEnv(t)
+	e.keyOf("dave", yubikeyBio)
+	seen := map[string]bool{}
+	for _, l := range langs {
+		res := e.accountReq("GET", "/account/clients/passkeys", e.sess.cookie, nil, "Accept-Language", l)
+		body := readBody(res)
+		if res.StatusCode != http.StatusOK {
+			t.Fatalf("%s: %d", l, res.StatusCode)
+		}
+		seen[body] = true
+	}
+	if len(seen) != len(langs) {
+		t.Errorf("%d distinct pages for %d languages", len(seen), len(langs))
+	}
+}
+
+func TestTheDigestSaysWhoRemovedTheKey(t *testing.T) {
+	ev := mailEvent{Kind: "removed-by-admin", By: "alice", Key: "0123456789abcdef"}
+	body := digestBody("https://id.example.org", "bob", []mailEvent{ev}, 0)
+	if !strings.Contains(body, "REMOVED by the administrator alice") {
+		t.Fatalf("%s", body)
+	}
+	if strings.Contains(body, "REQUESTED") {
+		t.Fatalf("%s", body)
+	}
+}
+
+// The store failing under the page and under the action: each answers 500 and
+// changes nothing.
+
+func (e *gateEnv) sqlExec(q string, args ...any) {
+	e.t.Helper()
+	if _, err := e.s.passkeys.b.db.Exec(q, args...); err != nil {
+		e.t.Fatalf("%s: %v", q, err)
+	}
+}
+
+func (e *gateEnv) corruptPasskeyRow() {
+	e.t.Helper()
+	e.sqlExec(`INSERT INTO bridge_state (kind, k, v, expires) VALUES (?, 'corrupt', '{', ?)`, kindPasskey, e.s.now().Add(24*time.Hour).Unix())
+}
+
+func TestTheStoreFailingUnderThePasskeysPage(t *testing.T) {
+	sqliteOnly(t)
+	t.Run("an unreadable row", func(t *testing.T) {
+		e := newActionsEnv(t)
+		e.keyOf("dave", yubikeyBio)
+		e.corruptPasskeyRow()
+		st, body := e.get("/account/clients/passkeys", e.sess)
+		if st != http.StatusInternalServerError || strings.Contains(body, "dave") {
+			t.Fatalf("%d %s", st, body)
+		}
+	})
+	t.Run("a removal that cannot be carried out", func(t *testing.T) {
+		e := newActionsEnv(t)
+		e.keyOf("dave", yubikeyBio)
+		k := e.keyOf("dave", yubikeyBio)
+		list, err := e.s.passkeys.passkeys("dave")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, r := range list {
+			if r.key()[:16] == keyOfAuth(k) {
+				r.RemoveAt = e.s.now().Add(-time.Hour)
+				if err := e.s.passkeys.savePasskey(r); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		e.sqlExec(`CREATE TRIGGER nodelete BEFORE DELETE ON bridge_state BEGIN SELECT RAISE(ABORT, 'refused'); END`)
+		st, body := e.get("/account/clients/passkeys", e.sess)
+		if st != http.StatusInternalServerError || strings.Contains(body, "dave") {
+			t.Fatalf("%d %s", st, body)
+		}
+	})
+}
+
+// The gate reads the administrator's keys first and fails closed on an
+// unreadable row, so the page never reaches the listing; the listing is
+// asked directly, because it must refuse to answer from a store it cannot
+// read in full (a half list would hide an account's keys from the page).
+func TestTheListingRefusesAnUnreadableRow(t *testing.T) {
+	sqliteOnly(t)
+	e := newActionsEnv(t)
+	e.keyOf("dave", yubikeyBio)
+	rows, logins, err := e.s.passkeys.accountsWithPasskeys()
+	if err != nil || len(rows["dave"]) != 1 || len(logins) == 0 {
+		t.Fatalf("a readable store: %v %v %v", rows, logins, err)
+	}
+	e.corruptPasskeyRow()
+	rows, logins, err = e.s.passkeys.accountsWithPasskeys()
+	if err == nil || rows != nil || logins != nil {
+		t.Fatalf("an unreadable row was passed over: %v %v %v", rows, logins, err)
+	}
+}
+
+// With no readable account the per-login reads never run, so only the listing's
+// own checks can refuse an unreadable row.
+func TestTheListingRefusesAnUnreadableRowAlone(t *testing.T) {
+	sqliteOnly(t)
+	e := newActionsEnv(t)
+	// the fixture's administrator holds keys too: take them away
+	e.sqlExec(`DELETE FROM bridge_state WHERE kind = ?`, kindPasskey)
+	e.corruptPasskeyRow()
+	rows, logins, err := e.s.passkeys.accountsWithPasskeys()
+	if err == nil || rows != nil || logins != nil {
+		t.Fatalf("an unreadable row was passed over: %v %v %v", rows, logins, err)
+	}
+}
+
+func TestTheStoreFailingUnderTheRemoval(t *testing.T) {
+	sqliteOnly(t)
+	t.Run("an unreadable row", func(t *testing.T) {
+		e := newActionsEnv(t)
+		id := keyOfAuth(e.keyOf("dave", yubikeyBio))
+		e.corruptPasskeyRow()
+		// the gate itself fails closed on such a row (it cannot read the
+		// administrator's keys), so the action is run past it
+		_, aerr := runRemovePasskey(e.s, &gatedAction{Admin: "alice", Action: "remove-passkey", Params: map[string]string{"login": "dave", "key": id}})
+		if aerr == nil || aerr.status != http.StatusInternalServerError {
+			t.Fatalf("%+v", aerr)
+		}
+	})
+	t.Run("a delete the store refuses", func(t *testing.T) {
+		e := newActionsEnv(t)
+		id := keyOfAuth(e.keyOf("dave", yubikeyBio))
+		e.sqlExec(`CREATE TRIGGER nodelete BEFORE DELETE ON bridge_state WHEN OLD.kind = '` + kindPasskey + `' BEGIN SELECT RAISE(ABORT, 'refused'); END`)
+		st0 := e.state()
+		st, body, _ := e.act("remove-passkey", "", map[string]string{"login": "dave", "key": id})
+		if st != http.StatusInternalServerError {
+			t.Fatalf("%d %s", st, body)
+		}
+		if !e.holds("dave", id) {
+			t.Fatal("the key is gone")
+		}
+		if got := e.state(); got != st0 {
+			t.Fatalf("state moved: %+v -> %+v", st0, got)
+		}
+	})
+}
