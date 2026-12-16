@@ -408,7 +408,13 @@ func (s *server) loginRefused(who *person) string {
 	}
 	strict := s.disabled.strict(s.now())
 	if err := s.identities.observe(who); err != nil {
-		s.logf("identities: ALERT: cannot record the identifiers of a login via %s: %v", who.idp, err)
+		// The institution at its share is not always the one that logs in: a
+		// merge charges the rows of the others.
+		full := fullIdP(err)
+		if full == "" {
+			full = who.idp
+		}
+		s.logf("identities: ALERT: cannot record the identifiers of a login via %s: %v (institution: %s)", who.idp, err, full)
 		if strict {
 			return s.guardRefusal(who, refusalUnrecorded, err)
 		}

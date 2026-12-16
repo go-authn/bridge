@@ -3,6 +3,7 @@
 package app
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -39,7 +40,7 @@ func TestAJoiningLoginIsHeldToTheShareOfEveryInstitutionItCharges(t *testing.T) 
 	// the merged row is shared by A and B, and A's charge rises over its share.
 	join := &person{subject: "B!other", idp: "B", username: "other",
 		ids: []string{small.ids[0], other.ids[0]}}
-	if err := r.observe(join); err != errIdentityIdPFull {
+	if err := r.observe(join); !errors.Is(err, errIdentityIdPFull) {
 		t.Fatalf("a join that takes A over its share: %v, want %v", err, errIdentityIdPFull)
 	}
 	if r.bytesOfIdP["A"] != aBefore || r.bytesOfIdP["B"] != bBefore {

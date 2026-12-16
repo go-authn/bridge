@@ -3,6 +3,7 @@
 package app
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -26,7 +27,7 @@ func TestOneInstitutionCannotFillTheBytesOfTheRecord(t *testing.T) {
 	for n := 0; n < 1000 && err == nil; n++ {
 		err = r.observe(fat(n))
 	}
-	if err != errIdentityIdPFull {
+	if !errors.Is(err, errIdentityIdPFull) {
 		t.Fatalf("institution A, fat rows: %v, want %v", err, errIdentityIdPFull)
 	}
 	// A tops its share up with rows of the smallest size.
@@ -35,7 +36,7 @@ func TestOneInstitutionCannotFillTheBytesOfTheRecord(t *testing.T) {
 			break
 		}
 	}
-	if err != errIdentityIdPFull {
+	if !errors.Is(err, errIdentityIdPFull) {
 		t.Fatalf("institution A, small rows: %v, want %v", err, errIdentityIdPFull)
 	}
 	if r.bytes > r.maxBytes/4 {
