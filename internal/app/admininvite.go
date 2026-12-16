@@ -213,6 +213,11 @@ func (s *server) accountInvite(w http.ResponseWriter, r *http.Request) {
 // so the same invitation can be tried again.
 func (s *server) inviteLocal(req inviteRequest, admin, addr string) (int, string) {
 	lb := s.cfg.Local
+	// ⛔ admins_only: a new account is never an administrator, so none is made.
+	if err := lb.adminsOnlyRefusal(req.Login); err != nil {
+		s.logf("account: invite: REFUSED for %s: %v", admin, err)
+		return http.StatusForbidden, "This provider only has administrator accounts: no account can be created from the web."
+	}
 	s.adminMu.Lock()
 	defer s.adminMu.Unlock()
 	exists, err := accountExists(lb, req.Login)

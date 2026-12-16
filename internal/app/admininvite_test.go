@@ -125,6 +125,9 @@ func (e *adminEnv) keyOf(login, aaguid string) *webauthntest.Authenticator {
 		e.t.Fatalf("the key is not stored: %v", err)
 	}
 	rec.AttestedAAGUID = aaguid
+	if was {
+		rec.BackupEligible, rec.BackupState = false, false // an administrator's key is hardware
+	}
 	if err := e.s.passkeys.savePasskey(rec); err != nil {
 		e.t.Fatal(err)
 	}
@@ -373,7 +376,13 @@ func TestTheInvitationIsRefusedUnlessEveryConditionHolds(t *testing.T) {
 			e.advance(adminStepUpMax + time.Minute)
 			return e.sess
 		}},
-		{"a key of another model", 403, func(e *adminEnv) *accountSess { return sessOf(e, "bob", someOtherAA) }},
+		// The sign-in itself refuses these keys now (TestAnAdministratorKeyIsRefusedAtSignIn);
+		// the page still holds when a session on one is forged.
+		{"a key of another model", 403, func(e *adminEnv) *accountSess {
+			a := e.keyOf("bob", someOtherAA)
+			rec, _, _ := e.s.passkeys.passkey(passkeyKey(a.ID))
+			return e.forge("bob", rec.key())
+		}},
 		{"a key whose model is only SELF-REPORTED", 403, func(e *adminEnv) *accountSess {
 			a := e.keyOf("bob", "")
 			rec, _, _ := e.s.passkeys.passkey(passkeyKey(a.ID))
@@ -381,7 +390,7 @@ func TestTheInvitationIsRefusedUnlessEveryConditionHolds(t *testing.T) {
 			if err := e.s.passkeys.savePasskey(rec); err != nil {
 				e.t.Fatal(err)
 			}
-			return e.signedIn(a, "bob")
+			return e.forge("bob", rec.key())
 		}},
 		{"a bad token", 403, func(e *adminEnv) *accountSess { return &accountSess{cookie: e.sess.cookie, csrf: "x" + e.sess.csrf} }},
 		{"no session", 401, func(e *adminEnv) *accountSess { return &accountSess{csrf: e.sess.csrf} }},

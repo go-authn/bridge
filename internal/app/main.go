@@ -122,6 +122,24 @@ func newRootCmd(out io.Writer) *cobra.Command {
 					inv = "cannot invite from the web: no mail block"
 				}
 				fmt.Fprintf(out, "admins        %d (%s), %d allowed authenticator model(s)\n", len(l.adminSet), inv, len(l.aaguidSet))
+				if l.AdminsOnly {
+					fmt.Fprintln(out, "admins_only   every local account is an administrator: hardware key only, no synced passkey")
+				}
+				// The cache of mds_dir, never a download of the blob. Not offline:
+				// verifying the cache may fetch the CRLs it is checked against when
+				// they are stale, and store them as the invoking user.
+				if b, err := mdsLoad(cmd.Context(), l.MDSDir, false); err != nil {
+					fmt.Fprintf(out, "warning       admin_aaguids not checked against the FIDO metadata: %v\n", err)
+				} else {
+					var ids []string
+					for _, g := range l.AdminAAGUIDs {
+						n, _ := normAAGUID(g)
+						ids = append(ids, n)
+					}
+					for _, w := range adminAAGUIDWarnings(b, ids, l.minCert, time.Now()) {
+						fmt.Fprintf(out, "warning       %s\n", w)
+					}
+				}
 			}
 			if m := cfg.Mail; m != nil {
 				fmt.Fprintln(out, m.checkLine())
@@ -231,6 +249,7 @@ func newRootCmd(out io.Writer) *cobra.Command {
 	root.AddCommand(newSSHCertCmd(out))
 	root.AddCommand(newNFSCertCmd(out))
 	root.AddCommand(newLocalAccountCmd(func() []string { return files }))
+	root.AddCommand(newMDSAAGUIDsCmd(out))
 	root.AddCommand(newClientsCmd(func() []string { return files }))
 	return root
 }

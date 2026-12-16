@@ -602,6 +602,16 @@ func (s *server) accountStepUpFinish(w http.ResponseWriter, r *http.Request) {
 		refuse(fmt.Sprintf("%s: %v", rec.Login, err))
 		return
 	}
+	// ⛔ An administrator's session is opened only by a proven hardware key of an
+	// allowed model (adminhw.go); an outage is 503 and not a failed attempt.
+	if ar := s.adminKeyCheck(rec, res.BackupState); ar != nil {
+		s.auditAdminRefusal(ar, addr)
+		if !ar.outage {
+			s.localLimit.failed(addr, "")
+		}
+		http.Error(w, ar.message(), ar.status())
+		return
+	}
 	was := rec.SignCount
 	rec.SignCount, rec.BackupState, rec.LastUsed = res.SignCount, res.BackupState, s.now()
 	_ = s.fault("verified") // a test acts here

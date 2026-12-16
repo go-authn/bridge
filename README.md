@@ -884,6 +884,64 @@ statuses it is checked at registration **and at each use of the administrator
 page**: a model later downgraded below the minimum, or revoked, keeps signing in
 but no longer opens the page.
 
+**Hardware only, at sign-in too.** An administrator signs in only with a proven
+hardware key. At each sign-in (local login, step-up, client gate) the stored key
+is refused when it has no proven model (stored before attestation was required),
+its model is no longer in `admin_aaguids`, the metadata now reports its model
+compromised, or it is backup eligible (BE=1) or backed up (BS=1). A backup
+eligible credential may be synced to another device (WebAuthn L3 §4, "Backup
+Eligible"): it has left the hardware, so it is refused at enrolment as well. The
+person sees one fixed message (HTTP 403); the log has `local: audit: admin
+sign-in REFUSED ...` with the reason and `bridge_logins_total` counts
+`local_admin_refused`. Without current metadata an administrator gets 503 "try
+again later" (fail closed; not counted as a failed attempt; the refresh loop
+retries), and nobody else is affected.
+
+**Upgrading.** An administrator whose only key is unproven or synced is locked
+out. Recovery is a CLI invitation, `authn-bridge local-account invite --config
+/etc/authn-bridge <login>`, which enrols a new key (proved, BE=0), then
+`local-account remove-passkey` for the old one; `local-account passkeys` shows
+which keys are backup eligible.
+
+**`admins_only = true`** (in `local`; refused without `admins`): every local
+account is an administrator. Load and `authn-bridge check` refuse an
+`accounts_file` login that is not in `admins`, naming it, and
+`local-account invite` and the web invitation refuse such a login. It is
+enforced at every use as well: a login outside `admins`, including one added to
+the accounts file while running, is not served (a log line names it).
+
+**Existing grants.** The rule holds for what an administrator already bought: a
+refresh token, a Kerberos ticket or an SSH certificate is refused once the key
+it came from is unproven, synced, removed from `admin_aaguids` or reported
+compromised, and the administrator signs in again. With no current metadata the
+grant is refused as an outage (503 at `/token`, the refresh token is kept).
+There is no break-glass: if the metadata or CRL egress is blocked past its
+`nextUpdate`, administrators are refused until it returns.
+
+**Choosing the models.** `authn-bridge mds-aaguids --match "YubiKey Bio"` lists
+the models of the metadata held in `mds_dir` (`--fetch` downloads it; it stores
+as the invoking user and refuses unless that user owns `mds_dir`, so run it as
+the service user, `sudo -u <user> authn-bridge mds-aaguids --fetch ...`, never
+as root) and
+`--hcl` prints a block to paste, commented with the description and
+certification; a compromised model is a comment, never a value:
+
+```hcl
+local {
+  admins        = ["alice"]
+  admins_only   = true
+  admin_aaguids = [
+    "9dd8d593-2213-438a-97f8-d6b813d51c27", # YubiKey Bio - FIDO Edition, certification L1
+    "d8522d9f-575b-4866-88a9-ba99fa02f35b", # YubiKey Bio - Multi-protocol Edition, certification L2
+    # REFUSED (REVOKED) "11111111-2222-4333-8444-555555555555", # an old firmware
+  ]
+}
+```
+
+(The AAGUIDs and descriptions are the metadata's; use the command's output, not
+this example.) `authn-bridge check` warns of an `admin_aaguids` entry that is
+absent from the metadata, compromised, or below `admin_min_certification`.
+
 `mds_dir` is optional, defaults to the unit's `StateDirectory`, and is refused
 without `admins`. The host must let the service write that directory, reach
 `https://mds3.fidoalliance.org/` and the CRL distribution points of the

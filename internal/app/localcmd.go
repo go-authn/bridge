@@ -71,6 +71,9 @@ default, 72h at most). Send it over a channel only the person reads.`,
 			if !loginSyntax.MatchString(login) {
 				return badLogin(login)
 			}
+			if err := lb.adminsOnlyRefusal(login); err != nil {
+				return err
+			}
 			if ttl <= 0 || ttl > inviteMaxTTL {
 				return fmt.Errorf("--ttl %s: an invitation lives more than 0 and at most %s", ttl, inviteMaxTTL)
 			}

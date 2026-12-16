@@ -5,6 +5,45 @@ v0.23.6 are described in their [GitHub releases](https://github.com/go-authn/bri
 
 ## Unreleased
 
+- Administrators sign in only with a proven hardware key. At sign-in (local
+  login, step-up, client gate) an administrator's key is refused when it has no
+  proven model (stored before attestation was required), its model left
+  `admin_aaguids`, the metadata now reports its model compromised, or it is
+  backup eligible (BE=1) or backed up (BS=1): a synced passkey leaves the
+  hardware (WebAuthn L3 §4, "Backup Eligible"). Enrolment refuses BE=1 for an
+  administrator too. The person sees one fixed message (403); the log has a
+  `local: audit: admin sign-in REFUSED` line with the reason and
+  `bridge_logins_total{...="local_admin_refused"}` counts it. Without current
+  metadata the answer is 503 "try again later", not counted as a failed
+  attempt; non-administrators are not affected.
+  **Upgrade:** an administrator whose only key is unproven or synced is locked
+  out. Recovery: `authn-bridge local-account invite --config /etc/authn-bridge
+  <login>` (a new key, proved, BE=0), then `local-account remove-passkey` for the
+  old one (`local-account passkeys` shows which keys are backup eligible).
+- The rule also holds for what an administrator already bought: a refresh
+  token, a Kerberos ticket or an SSH certificate is refused (and a refresh
+  token spent) once the key it came from is unproven, synced, removed from
+  `admin_aaguids` or reported compromised; the administrator signs in again.
+  With no current metadata the grant is refused as an outage (503 at `/token`,
+  the refresh token is kept). There is no break-glass: if the metadata or CRL
+  egress is blocked past `nextUpdate`, administrators are refused until it
+  returns.
+- `local { admins_only = true }`: every local account is an administrator.
+  Configuration load and `authn-bridge check` refuse an `accounts_file` login
+  that is not in `admins` (naming it); `local-account invite` and the web
+  invitation refuse a login that is not in `admins`. It is enforced at every
+  use too: a login outside `admins` is not served, including one added to the
+  accounts file while running (a log line names it).
+- `authn-bridge mds-aaguids --fetch` stores as the invoking user and now
+  refuses unless that user owns `mds_dir`: run it as the service user, never as
+  root (`sudo -u <user> authn-bridge mds-aaguids --fetch ...`). `--hcl` prints
+  a description on one line.
+- New read-only command `authn-bridge mds-aaguids --match "YubiKey Bio"` lists
+  the models of the FIDO metadata (cache; `--fetch` downloads) with description,
+  certification and status; `--hcl` prints a ready-to-paste `admin_aaguids`
+  block, a compromised model as a comment. `authn-bridge check` warns of an
+  `admin_aaguids` entry that is absent from the metadata, compromised, or below
+  `admin_min_certification`.
 - An administrator's new passkey is refused at enrolment (invitation or "add a
   key") unless its model is proved, allowed by `admin_aaguids` and not below
   `admin_min_certification`, and the metadata is current. Nothing is stored,
