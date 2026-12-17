@@ -68,12 +68,15 @@ func (s *server) adminKeyCheck(rec *passkeyRecord, backupState bool) *adminKeyRe
 	refuse := func(outage bool, format string, a ...any) *adminKeyRefusal {
 		return &adminKeyRefusal{reason: fmt.Errorf("administrator %s, key %s: "+format, append([]any{rec.Login, shortKeyID(rec)}, a...)...), outage: outage}
 	}
-	switch {
-	case rec.BackupEligible || backupState:
+	if rec.BackupEligible || backupState {
 		return refuse(false, "the passkey is backup eligible or backed up (BE/BS): a synced passkey is not a hardware-only key")
-	case rec.AttestedAAGUID == "":
-		return refuse(false, "the passkey has no proven model (stored without attestation)")
-	case !s.cfg.Local.aaguidSet[rec.AttestedAAGUID]:
+	}
+	// The same condition clientActionFinish held inline before this helper took
+	// it over (#161): a model proven by attestation, and an allowed one.
+	if rec.AttestedAAGUID == "" || !s.cfg.Local.aaguidSet[rec.AttestedAAGUID] {
+		if rec.AttestedAAGUID == "" {
+			return refuse(false, "the passkey has no proven model (stored without attestation)")
+		}
 		return refuse(false, "model %s is not in admin_aaguids", rec.AttestedAAGUID)
 	}
 	if err := s.attest.stillTrusted(rec.AttestedAAGUID); err != nil {
