@@ -51,8 +51,9 @@ func FuzzRegistryRows(f *testing.F) {
 		f.Add([]byte(s))
 	}
 	km := make([]byte, 32)
-	cfg := regConfig(false, "alice", "bob")
+	cfg := regConfig(true, "alice", "bob")
 	blk := &clientRegistrationBlock{RedirectHosts: []string{"app.example.org"}}
+	lenient(blk)
 	if err := blk.check(cfg); err != nil {
 		f.Fatal(err)
 	}

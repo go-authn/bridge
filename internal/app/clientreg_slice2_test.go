@@ -34,8 +34,9 @@ func (r *regFixture) clock() time.Time {
 func newRegFixture(t *testing.T) *regFixture {
 	t.Helper()
 	f, _ := stateFixture(t)
-	cfg := regConfig(false, "alice", "bob")
+	cfg := regConfig(true, "alice", "bob")
 	blk := &clientRegistrationBlock{RedirectHosts: []string{"app.example.org"}}
+	lenient(blk)
 	if err := blk.check(cfg); err != nil {
 		t.Fatal(err)
 	}

@@ -197,21 +197,17 @@ func runCreateClient(s *server, in *gatedAction) (any, *actionError) {
 	if err := (&clientBlock{Accounts: c.Accounts}).checkAccounts(true); err != nil {
 		return nil, &actionError{http.StatusUnprocessableEntity, err.Error()}
 	}
-	rs, err := checkRedirectURIs(c.RedirectURIs, r.issuerHost)
-	if err != nil {
+	if _, err := checkRedirectURIs(c.RedirectURIs, r.issuerHost); err != nil {
 		return nil, &actionError{http.StatusUnprocessableEntity, err.Error()}
 	}
 	c.CreatedBy, c.Credential, c.AAGUID = in.Admin, in.Credential, in.AAGUID
-	if r.ceiling.withinCeiling(rs, c.Scopes, c.Accounts) {
-		c.Status, c.ApprovedBy = clientActive, in.Admin
-	} else {
-		// Design 6.3: outside the ceiling the client is pending until a second
-		// administrator approves it. With one administrator nobody can: refused.
-		if !s.hasOtherAdmin(in.Admin) {
-			return nil, registryFailure(errNeedsSecondAdmin)
-		}
-		c.Status = clientPending
+	// Always two administrators, with no opt-out: every creation is pending
+	// until a different administrator approves it. With one administrator
+	// nobody can: refused.
+	if !s.hasOtherAdmin(in.Admin) {
+		return nil, registryFailure(errNeedsSecondAdmin)
 	}
+	c.Status = clientPending
 	row, secret, err := r.create(c)
 	if err = in.storedAnyway(err); err != nil {
 		return nil, registryFailure(err)
@@ -323,24 +319,23 @@ func runEnableClient(s *server, in *gatedAction) (any, *actionError) {
 		if c.Status != clientDisabled {
 			return errors.New("only a disabled client can be enabled")
 		}
-		// A client that was pending when it was disabled (offline, by the command)
-		// was never approved: enabling it would be an approval with no second pair
-		// of eyes.
-		if c.ApprovedBy == nil {
-			return errors.New("this client was never approved: it cannot be enabled")
-		}
-		// The ceiling may have been tightened since: a client that no longer fits
-		// becomes pending (design 6.6) and needs a second administrator; with one
-		// administrator it is refused.
+		// Enable restores an approval, it never stands in for one. A client no
+		// second administrator approved (a disabled pending row, a rejected or
+		// expired request) becomes pending, and so does one the ceiling no longer
+		// holds (design 6.6); with one administrator it is refused.
 		rs, err := checkRedirectURIs(c.RedirectURIs, s.clients.issuerHost)
 		if err != nil {
 			return err
 		}
-		if !s.clients.ceiling.withinCeiling(rs, c.Scopes, c.Accounts) {
+		within := s.clients.ceiling.withinCeiling(rs, c.Scopes, c.Accounts)
+		never := !c.approvedByAnother()
+		if !within || never {
 			if !s.hasOtherAdmin(in.Admin) {
 				return errNeedsSecondAdmin
 			}
-			c.Status, c.ApprovedBy, c.WithinCeiling, c.Revived = clientPending, nil, false, true
+			// Revived: ending the request disables the row, never tombstones it.
+			// NeverApproved: the creator still may not approve it.
+			c.Status, c.ApprovedBy, c.WithinCeiling, c.Revived, c.NeverApproved = clientPending, nil, within, true, never
 			c.markRequested(in.Admin, in.Credential, now)
 			pending = true
 			return nil

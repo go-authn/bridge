@@ -76,7 +76,7 @@ func TestAChangeStoredButNotWrittenToTheFileIsDoneWithAWarning(t *testing.T) {
 			case "create":
 				id, params = "", with(goodCreate(), "name", "Second one")
 			case "rotate":
-				c := e.must("create", "", goodCreate())
+				c := e.makeActive(goodCreate())
 				id, old = c["id"].(string), c["secret"].(string)
 				params = map[string]string{"revoke": "1"}
 			}
@@ -120,6 +120,10 @@ func TestAChangeStoredButNotWrittenToTheFileIsDoneWithAWarning(t *testing.T) {
 				}
 			case "create":
 				secret, _ := a.Result["secret"].(string)
+				// A creation waits for a second administrator: approve it to serve it.
+				if st, body := e.actBy(e.bob(), "approve", a.Result["id"].(string)); st != http.StatusOK {
+					t.Fatalf("approval: %d %s", st, body)
+				}
 				b, err := e.reg.lookup(a.Result["id"].(string))
 				if err != nil || secret == "" || !b.matchesSecret(e.reg.sk, secret, e.s.now()) {
 					t.Errorf("the client or its secret: %v %q", err, secret)
@@ -156,28 +160,9 @@ func TestAnActionThatStoresAndThenFailsStillLeavesItsRecord(t *testing.T) {
 	e.must("create", "", goodCreate())
 }
 
-// F2: a pending client disabled offline has no approver: the portal's enable
-// does not make it active.
-func TestAPendingClientDisabledOfflineCannotBeEnabledFromThePortal(t *testing.T) {
-	e := newActionsEnv(t)
-	if err := e.reg.requarantine(e.client, "bob"); err != nil {
-		t.Fatal(err)
-	}
-	if err := e.reg.setStatus(e.client, "ops", clientDisabled); err != nil {
-		t.Fatal(err)
-	}
-	e.genBase += 2 // the two offline changes are recorded by recordCLI in production
-	before := e.state()
-	if st, body, _ := e.act("enable", e.client, nil); st != http.StatusUnprocessableEntity {
-		t.Fatalf("%d %s", st, body)
-	}
-	if after := e.state(); after != before {
-		t.Errorf("%+v -> %+v", before, after)
-	}
-	if got := rev160Status(e, e.client); got != clientDisabled {
-		t.Errorf("status %s", got)
-	}
-}
+// F2 (a pending client disabled offline is not made active by the portal's
+// enable) is now held by TestEnablingANeverApprovedClientWaitsForASecondAdministrator
+// in clientreg_step6e_test.go: since step 6e the enable turns it pending again.
 
 func rev160Status(e *gateEnv, id string) string {
 	for _, c := range e.reg.list() {
@@ -197,7 +182,7 @@ func TestAnEnableChecksTheRedirectURIsAgain(t *testing.T) {
 			if name == "issuer" {
 				uri = "https://" + e.reg.issuerHost + "/cb"
 			}
-			e.client = e.must("create", "", goodCreate())["id"].(string)
+			e.client = e.makeActive(goodCreate())["id"].(string)
 			e.must("disable", e.client, nil)
 			err := e.reg.change(e.client, "bob", func(c *storedClient, _ time.Time) error { c.RedirectURIs = []string{uri}; return nil })
 			if err != nil {
@@ -285,7 +270,7 @@ func TestACreateWithTheSameRedirectURITwiceIsRefused(t *testing.T) {
 
 func TestAPendingClientsSecretIsNotRotatedFromThePortal(t *testing.T) {
 	e := newActionsEnv(t)
-	id := e.must("create", "", goodCreate())["id"].(string)
+	id := e.makeActive(goodCreate())["id"].(string)
 	if err := e.reg.requarantine(id, "bob"); err != nil {
 		t.Fatal(err)
 	}
