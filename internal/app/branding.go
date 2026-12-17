@@ -39,17 +39,34 @@ var defaultLogo []byte
 //	  logo_file    = "/etc/authn-bridge/logo.svg"   # SVG or PNG, 256 KiB at most
 //	  accent_color = "#0b6e4f"                      # #rrggbb
 //	  support_url  = "https://help.example.org"     # https or mailto
+//
+//	  background_file = "/etc/authn-bridge/bg.jpg"  # JPEG, PNG or WebP, 2 MiB, 4096 px
+//	  background_credit {                           # required with background_file
+//	    text = "Alice Example, CC BY 4.0"
+//	    url  = "https://photos.example.org/42"      # optional, https
+//	  }
+//	  link "Charter" { url = "https://example.org/charter" }  # up to 8
 //	}
 //
 // Every field is optional. Nothing here is written into a page as markup or
-// style: the name and the URL go through html/template's escaping, the logo is
-// a file served as an image, and the colour becomes four custom properties
-// computed from its six hex digits (brand.css).
+// style: the name and the URLs go through html/template's escaping, the logos
+// and the photo are files served as images, and the colour becomes four custom
+// properties computed from its six hex digits (brand.css). The
+// links and the photo's credit are in the footer of every page.
 type brandingBlock struct {
-	Name        string `hcl:"name,optional"`
-	LogoFile    string `hcl:"logo_file,optional"`
-	AccentColor string `hcl:"accent_color,optional"`
-	SupportURL  string `hcl:"support_url,optional"`
+	Name             string            `hcl:"name,optional"`
+	LogoFile         string            `hcl:"logo_file,optional"`
+	AccentColor      string            `hcl:"accent_color,optional"`
+	SupportURL       string            `hcl:"support_url,optional"`
+	BackgroundFile   string            `hcl:"background_file,optional"`
+	BackgroundCredit *backgroundCredit `hcl:"background_credit,block"`
+	Links            []homeLink        `hcl:"link,block"`
+}
+
+// backgroundCredit is the attribution a photo's licence asks for.
+type backgroundCredit struct {
+	Text string `hcl:"text"`
+	URL  string `hcl:"url,optional"`
 }
 
 const (
@@ -59,6 +76,8 @@ const (
 	maxLogoBytes       = 256 << 10
 	maxLogoPixels      = 2048
 	maxSupportURLBytes = 500
+	maxBrandLinks      = 8
+	maxCreditRunes     = 120
 )
 
 // brand is what the pages and the asset route need, built once at load.
@@ -67,6 +86,10 @@ type brand struct {
 	SupportURL string
 	// URLs of the assets, absolute paths on this origin.
 	CSSURL, BrandCSSURL, LogoURL string
+	// BackgroundURL is the photo behind the pages ("" for none), with its credit.
+	BackgroundURL string
+	Credit        *backgroundCredit
+	Links         []homeLink
 
 	assets map[string]asset // by name, under /assets/
 }
@@ -150,7 +173,60 @@ func (bb *brandingBlock) build() (*brand, error) {
 	ln := contentName("logo", ext, logo)
 	b.LogoURL = "/assets/" + ln
 	b.assets[ln] = asset{logo, typ}
+	if err := in.buildExtras(b); err != nil {
+		return nil, err
+	}
 	return b, nil
+}
+
+// buildExtras validates and prepares the photo, its credit and the
+// links.
+func (in *brandingBlock) buildExtras(b *brand) error {
+	if in.BackgroundFile == "" {
+		if in.BackgroundCredit != nil {
+			return errors.New("branding.background_credit: there is no background_file to credit")
+		}
+	} else {
+		cr := in.BackgroundCredit
+		if cr == nil {
+			return errors.New("branding.background_credit: required with background_file (the photo's licence asks for it)")
+		}
+		if strings.TrimSpace(cr.Text) == "" {
+			return errors.New("branding.background_credit.text: empty")
+		}
+		if err := checkText(cr.Text, maxCreditRunes); err != nil {
+			return fmt.Errorf("branding.background_credit.text: %w", err)
+		}
+		if cr.URL != "" {
+			if err := checkHTTPS(cr.URL); err != nil {
+				return fmt.Errorf("branding.background_credit.url: %w", err)
+			}
+		}
+		img, typ, ext, err := readBackground(in.BackgroundFile)
+		if err != nil {
+			return fmt.Errorf("branding.background_file: %w", err)
+		}
+		n := contentName("bg", ext, img)
+		b.BackgroundURL = "/assets/" + n
+		b.assets[n] = asset{img, typ}
+		b.Credit = &backgroundCredit{Text: cr.Text, URL: cr.URL}
+	}
+	if len(in.Links) > maxBrandLinks {
+		return fmt.Errorf("branding.link: %d links, where %d are the most", len(in.Links), maxBrandLinks)
+	}
+	for _, l := range in.Links {
+		if strings.TrimSpace(l.Name) == "" {
+			return errors.New("branding.link: a link without a name")
+		}
+		if err := checkText(l.Name, maxBrandNameRunes); err != nil {
+			return fmt.Errorf("branding.link %q: name: %w", l.Name, err)
+		}
+		if err := checkHTTPS(l.URL); err != nil {
+			return fmt.Errorf("branding.link %q: url: %w", l.Name, err)
+		}
+	}
+	b.Links = in.Links
+	return nil
 }
 
 func appCSSName() string { return contentName("app", ".css", appCSS) }

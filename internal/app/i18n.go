@@ -103,6 +103,9 @@ var catalogue = map[string][2]string{
 	"skip": {"Aller au contenu", "Skip to content"},
 	"help": {"Aide", "Help"},
 
+	"links.nav": {"Liens", "Links"},
+	"bg.credit": {"Photo d'arrière-plan :", "Background photo:"},
+
 	"lang.nav": {"Langue", "Language"},
 	"lang.go":  {"Valider", "Apply"},
 

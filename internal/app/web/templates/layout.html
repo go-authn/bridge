@@ -8,7 +8,9 @@
 <link rel="stylesheet" href="{{.B.BrandCSSURL}}">
 </head>
 <body class="min-h-screen bg-slate-50 font-sans text-slate-900 antialiased dark:bg-dark-bg dark:text-slate-100">
-<a href="#main" class="skip">{{t "skip"}}</a>
+{{if .Bg}}<img src="{{.B.BackgroundURL}}" alt="" decoding="async" class="pointer-events-none fixed inset-0 -z-20 size-full object-cover">
+<div class="pointer-events-none fixed inset-0 -z-10 bg-slate-50/85 dark:bg-dark-bg/85" aria-hidden="true"></div>
+{{end}}<a href="#main" class="skip">{{t "skip"}}</a>
 <div class="mx-auto flex min-h-screen w-full flex-col px-4 {{if .Wide}}max-w-3xl{{else}}max-w-md{{end}}">
 <header class="flex flex-wrap items-center gap-x-3 gap-y-3 py-6">
 <img src="{{.B.LogoURL}}" alt="" width="36" height="36" class="size-9 rounded-lg object-contain">
@@ -31,10 +33,15 @@
 <main id="main" class="flex-1 pb-8">
 {{end}}
 {{define "foot"}}</main>
-<footer class="flex flex-wrap items-center justify-between gap-2 py-6 muted">
+<footer class="space-y-4 py-6 muted">
+<div class="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
 <span>{{.B.Name}}</span>
-{{if .B.SupportURL}}<a href="{{.B.SupportURL}}" rel="noopener noreferrer">{{t "help"}}</a>{{end}}
-</footer>
+{{if or .B.Links .B.SupportURL}}<nav aria-label="{{t "links.nav"}}"><ul class="flex flex-wrap items-center gap-x-4 gap-y-1">
+{{range .B.Links}}<li><a href="{{.URL}}" rel="noopener noreferrer">{{.Name}}</a></li>
+{{end}}{{if .B.SupportURL}}<li><a href="{{.B.SupportURL}}" rel="noopener noreferrer">{{t "help"}}</a></li>{{end}}</ul></nav>{{end}}
+</div>
+{{if and .Bg .B.Credit}}<p class="text-xs">{{t "bg.credit"}} {{if .B.Credit.URL}}<a href="{{.B.Credit.URL}}" rel="noopener noreferrer">{{.B.Credit.Text}}</a>{{else}}{{.B.Credit.Text}}{{end}}</p>
+{{end}}</footer>
 </div>
 {{if .Switch}}<script src="/ui.js"></script>
 {{end}}</body></html>{{end}}

@@ -7,6 +7,9 @@ var catKO = map[string]string{
 	"skip": "본문으로 건너뛰기",
 	"help": "도움말",
 
+	"links.nav": "링크",
+	"bg.credit": "배경 사진:",
+
 	"lang.nav": "언어",
 	"lang.go":  "적용",
 
