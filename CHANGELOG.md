@@ -50,6 +50,15 @@ v0.23.6 are described in their [GitHub releases](https://github.com/go-authn/bri
   the invitation stays usable, the log gives the reason and the page a short
   message (403, or 503 "try again later" without metadata). Keys already
   stored and non-administrator enrolment are unchanged.
+- With no `saml { idps }` listed, an IdP of the federation whose entity ID is
+  another one of its entity IDs, or the local accounts', followed by `!` is no
+  longer allowed to log people in, the same ambiguity the configuration check
+  refuses among the IdPs it lists.
+- The `branding` block takes a background photo (`background_file`, JPEG, PNG
+  or WebP, 2 MiB and 4096 px at most, header decoded at load, with a required
+  `background_credit` shown in the footer) and up to 8 `link` blocks shown in
+  the footer of every page. The photo is a same-origin hashed asset, not drawn
+  on the auto-submit page; no inline style is added.
 - Applications and institutions listings and revocations now see a refresh being
   served, as a revocation by person or by institution already did: the
   disable and delete of a stored client end a family whose token is being
@@ -60,6 +69,9 @@ v0.23.6 are described in their [GitHub releases](https://github.com/go-authn/bri
 - Reading the identity record back from the store groups the rows that share
   an identifier in one linear pass and writes each merged row once, however
   the rows chain together.
+- The alert logged when a login cannot be recorded names the institution whose
+  share of the record is full, which is not always the one that logged in (a
+  login can join rows that another institution is charged for).
 - Configuration: two entity IDs where one is the other followed by `!` (the way
   a subject is written, entity ID then `!` then identifier) are refused at load,
   among the `saml { idps }` and the local entity ID.
@@ -70,6 +82,28 @@ v0.23.6 are described in their [GitHub releases](https://github.com/go-authn/bri
   refresh exchange that authenticated with a secret replaced before it finished
   (rotate with revoke) is refused and its family revoked. Tests: the refusal
   table now asserts each expected status.
+- Client registration, step 6d, review fixes (four-eyes, OWASP ASVS V4). The
+  requester is recorded once, on the transition into pending, and a later write
+  to a pending row cannot hand the request back to its author; approval checks
+  the request age itself (7 days) and that the requester is not the approver,
+  and re-checks the approver is still an administrator; a create is refused
+  with 403 unless another current administrator exists; a request nobody can
+  approve any more is ended by the sweep (audit row attributed to `(sweep)`);
+  expiry revokes what the client holds; the sweep runs once at start and its
+  loop is joined before the lease is released. Loader exception, unchanged: a
+  client approved outside the ceiling stays active when the ceiling is
+  tightened later.
+- Client registration, step 6d: second-administrator approval of stored
+  clients. A create or enable outside the ceiling becomes pending (403 when the
+  bridge has a single administrator); another administrator approves or rejects
+  it through the per-action WebAuthn gate; self-approval is refused; a request
+  left 7 days is ended by a sweep; a pending client is never served. Audit rows
+  for request, approve, reject and expire; pages in seven languages. Where the
+  design is silent the stricter option was taken: reject also needs a different
+  administrator; an expired request that once served is disabled, not deleted;
+  a pending client cannot be rotated and an enable into pending skips rotation;
+  expiry counts from the request, which a later write does not restart; "different credential" is checked against
+  the creation credential only, otherwise a different account is required.
 - Client registration, step 6c: the portal can create, rotate, disable, enable
   and delete a stored client (`/account/clients/new`, and forms on
   `/account/clients/<id>`), each through the per-action WebAuthn gate, the audit,

@@ -95,6 +95,23 @@ var (
 	errIdentityTooLong = errors.New("an identifier is too long to record")
 )
 
+// idpFullError is errIdentityIdPFull for the institution that is at its share,
+// which is not always the one that logs in: a merge charges the rows of others.
+type idpFullError struct{ idp string }
+
+func (e *idpFullError) Error() string { return errIdentityIdPFull.Error() }
+
+func (e *idpFullError) Is(target error) bool { return target == errIdentityIdPFull }
+
+// fullIdP is the institution an error says is at its share, or "" if it does not.
+func fullIdP(err error) string {
+	var e *idpFullError
+	if errors.As(err, &e) {
+		return e.idp
+	}
+	return ""
+}
+
 func newIdentities(now func() time.Time) *identities {
 	return &identities{
 		rows:   newTTL[identityRow](now),
@@ -430,7 +447,7 @@ func (r *identities) observe(who *person) error {
 	for _, i := range merged.IdPs {
 		if i == who.idp || share > was[i] {
 			if rest[i]+share > r.maxBytes/4 {
-				return errIdentityIdPFull
+				return &idpFullError{idp: i}
 			}
 		}
 	}
@@ -440,7 +457,7 @@ func (r *identities) observe(who *person) error {
 			held = held || slices.Contains(p.IdPs, who.idp)
 		}
 		if !held {
-			return errIdentityIdPFull
+			return &idpFullError{idp: who.idp}
 		}
 	}
 	target := "p-" + token()

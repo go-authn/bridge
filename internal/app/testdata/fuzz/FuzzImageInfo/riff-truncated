@@ -1,0 +1,2 @@
+go test fuzz v1
+[]byte("RIFF\xff\xff\xff\xffWEBPVP8X")

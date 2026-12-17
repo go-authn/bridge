@@ -344,10 +344,20 @@ branding {
   logo_file    = "/etc/authn-bridge/logo.svg"  # SVG or PNG, 256 KiB at most
   accent_color = "#0b6e4f"                     # #rrggbb
   support_url  = "https://aide.example.org"    # https or mailto:
+
+  background_file = "/etc/authn-bridge/bg.jpg" # JPEG, PNG or WebP, 2 MiB, 4096 px
+  background_credit {                          # required with background_file
+    text = "Alice Example, CC BY 4.0"
+    url  = "https://photos.example.org/42"     # optional, https
+  }
+  link "Charter" { url = "https://example.org/charter" }  # up to 8
 }
 ```
 
-All four are optional. The logo file must be readable by the `authn-bridge`
+The background photo, its credit and the footer links are
+checked like the logo (a bad image, a photo without a credit, more than eight
+links, or a non-https URL is refused by `authn-bridge check`).
+All fields are optional. The logo file must be readable by the `authn-bridge`
 user; it is read once, at start, and served from the provider's own origin (no
 CDN, no font, no inline style). An SVG with a script, a style sheet, text or a
 reference to another file is refused, and so is a PNG over 2048 pixels, a colour

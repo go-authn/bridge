@@ -352,6 +352,11 @@ func (s *server) refused(who *person) string {
 		// that was since removed from saml { idps } is held to the
 		// configuration now, as a new login is (acs.go).
 		return "institution not configured"
+	case !s.isLocal(who) && s.nestedInFederation(who.idp):
+		// An IdP the federation holds beside another it is nested with is not
+		// one a new login may use (allowedIdP); what it bought before is held to
+		// the same rule, or it would outlive the refusal of the person's account.
+		return "institution nested with another"
 	case s.localAccountGone(who):
 		// A local account is held to the file as a federated person is to the
 		// configuration: delete it there and what it bought stops with it.
@@ -426,7 +431,13 @@ func (s *server) loginRefused(who *person) string {
 	}
 	strict := s.disabled.strict(s.now())
 	if err := s.identities.observe(who); err != nil {
-		s.logf("identities: ALERT: cannot record the identifiers of a login via %s: %v", who.idp, err)
+		// The institution at its share is not always the one that logs in: a
+		// merge charges the rows of the others.
+		full := fullIdP(err)
+		if full == "" {
+			full = who.idp
+		}
+		s.logf("identities: ALERT: cannot record the identifiers of a login via %s: %v (institution: %s)", who.idp, err, full)
 		if strict {
 			return s.guardRefusal(who, refusalUnrecorded, err)
 		}

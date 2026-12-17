@@ -368,7 +368,70 @@ func (s *server) setLoginCookie(w http.ResponseWriter, id string, l *login) bool
 // that wrote it as its own would otherwise be, with an empty `idps`, the local
 // accounts' namesake.
 func (s *server) allowedIdP(entityID string) bool {
-	return entityID != s.cfg.localEntityID() && !s.disabled.idp(entityID, s.now()) && configuredIdP(s.cfg, entityID)
+	return entityID != s.cfg.localEntityID() && !s.disabled.idp(entityID, s.now()) &&
+		configuredIdP(s.cfg, entityID) && !s.nestedInFederation(entityID)
+}
+
+// nestedInFederation says whether an IdP the configuration does not list is
+// ambiguous with another entity ID: one is the other followed by "!", the way a
+// subject is written (entity ID, "!", identifier), so the records kept under
+// the two could not be told apart. A configuration that lists its IdPs is
+// checked for this when it is loaded (nestedEntityIDs); with `idps` empty the
+// federation's metadata is what is left, with the local accounts' entity ID.
+func (s *server) nestedInFederation(entityID string) bool {
+	if len(s.cfg.SAML.IdPs) != 0 {
+		return false
+	}
+	if other := s.cfg.localEntityID(); other != entityID &&
+		(strings.HasPrefix(other, entityID+"!") || strings.HasPrefix(entityID, other+"!")) {
+		return true
+	}
+	ix := s.nestedIdx.Load()
+	if md := s.fed.Metadata(); md != nil {
+		if ix == nil || ix.md != md {
+			ix = newNestedIndex(md)
+			s.nestedIdx.Store(ix)
+		}
+	}
+	// With no metadata in use (it passed its validUntil and no refresh
+	// succeeded) the last index answers: grants already issued (refused) stay
+	// held to the rule the document set while it was valid. With none ever built
+	// there is nothing to answer from.
+	if ix == nil {
+		return false
+	}
+	if _, ok := ix.parents[entityID]; ok {
+		return true
+	}
+	for i := 0; i < len(entityID); i++ {
+		if entityID[i] == '!' {
+			if _, ok := ix.md.IdPs[entityID[:i]]; ok {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// nestedIndex is, for one federation metadata, every string that some IdP's
+// entity ID continues with "!": so that asking whether an entity ID is nested
+// costs the length of the ID, not the number of IdPs (the choose page asks once
+// per IdP).
+type nestedIndex struct {
+	md      *saml.Metadata
+	parents map[string]struct{}
+}
+
+func newNestedIndex(md *saml.Metadata) *nestedIndex {
+	ix := &nestedIndex{md: md, parents: map[string]struct{}{}}
+	for id := range md.IdPs {
+		for i := 0; i < len(id); i++ {
+			if id[i] == '!' {
+				ix.parents[id[:i]] = struct{}{}
+			}
+		}
+	}
+	return ix
 }
 
 // configuredIdP says whether the configuration still has the identity source
