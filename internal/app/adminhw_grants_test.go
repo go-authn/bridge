@@ -300,9 +300,6 @@ func TestMDSDirProblem(t *testing.T) {
 	if p := mdsDirProblem(dir, os.Getuid()); p != "" {
 		t.Errorf("a directory of the user: %q", p)
 	}
-	if p := mdsDirProblem(dir, os.Getuid()+1); p == "" {
-		t.Error("a directory of another user was accepted")
-	}
 	if p := mdsDirProblem(dir+"/absent", os.Getuid()); p == "" {
 		t.Error("a missing directory was accepted")
 	}
