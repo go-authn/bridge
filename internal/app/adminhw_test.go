@@ -524,8 +524,11 @@ func TestMDSAAGUIDsRefuses(t *testing.T) {
 	if _, _, err := runLocal("mds-aaguids", "--match", "no such model"); err == nil || !strings.Contains(err.Error(), "no model of the FIDO metadata matches") {
 		t.Errorf("without a match: %v", err)
 	}
-	withMDS(t, nil, errors.New("no cache"))
-	if _, _, err := runLocal("mds-aaguids", "--match", "YubiKey Bio"); err == nil || !strings.Contains(err.Error(), "FIDO metadata") {
+	// A usable blob beside the error, so that a command that goes on after the
+	// error succeeds and fails here on its answer, not by a crash.
+	noCache := errors.New("no cache")
+	withMDS(t, bioMDS(t), noCache)
+	if _, _, err := runLocal("mds-aaguids", "--match", "YubiKey Bio"); !errors.Is(err, noCache) || !strings.Contains(err.Error(), "FIDO metadata") {
 		t.Errorf("without metadata: %v", err)
 	}
 }

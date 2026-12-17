@@ -210,12 +210,15 @@ func TestAdminGrantRefusalSaysWhyAndWhetherItIsAnOutage(t *testing.T) {
 	}
 	gone := *who
 	gone.credential = "no-such-row"
-	if r := e.s.adminGrantRefusal(&gone); r == nil || r.outage || !strings.Contains(r.Error(), "reading the passkey of a grant") {
-		t.Errorf("a grant whose row is absent: %v", r)
-	}
+	recovered(t, func() {
+		if r := e.s.adminGrantRefusal(&gone); r == nil || r.outage || !strings.Contains(r.Error(), "reading the passkey of a grant") {
+			t.Errorf("a grant whose row is absent: %v", r)
+		}
+	})
 	saved := e.s.passkeys
 	e.s.passkeys = nil
-	r := e.s.adminGrantRefusal(who)
+	var r *adminKeyRefusal
+	recovered(t, func() { r = e.s.adminGrantRefusal(who) })
 	e.s.passkeys = saved
 	if r == nil || !r.outage || !strings.Contains(r.Error(), "no passkey database") {
 		t.Errorf("no passkey database: %v", r)
@@ -297,18 +300,30 @@ func argStrings(a []any) []string {
 // owns the directory, or the service could not refresh the blob later.
 func TestMDSDirProblem(t *testing.T) {
 	dir := t.TempDir()
-	if p := mdsDirProblem(dir, os.Getuid()); p != "" {
-		t.Errorf("a directory of the user: %q", p)
-	}
-	if p := mdsDirProblem(dir+"/absent", os.Getuid()); p == "" {
-		t.Error("a missing directory was accepted")
-	}
+	recovered(t, func() {
+		if p := mdsDirProblem(dir, os.Getuid()); p != "" {
+			t.Errorf("a directory of the user: %q", p)
+		}
+		if p := mdsDirProblem(dir+"/absent", os.Getuid()); p == "" {
+			t.Error("a missing directory was accepted")
+		}
+		file := dir + "/file"
+		if err := os.WriteFile(file, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if p := mdsDirProblem(file, os.Getuid()); !strings.Contains(p, "not a directory") {
+			t.Errorf("a regular file was accepted as the directory: %q", p)
+		}
+	})
 }
 
 func TestMDSAAGUIDsFetchRefusesAForeignDirectory(t *testing.T) {
 	called := false
 	old := mdsLoad
-	mdsLoad = func(context.Context, string, bool) (*mds.Blob, error) { called = true; return nil, nil }
+	// A usable blob, so that a command that goes past the refusal succeeds and
+	// the test fails on its answer.
+	blob := bioMDS(t)
+	mdsLoad = func(context.Context, string, bool) (*mds.Blob, error) { called = true; return blob, nil }
 	t.Cleanup(func() { mdsLoad = old })
 	_, _, err := runLocal("mds-aaguids", "--match", "x", "--fetch", "--mds-dir", t.TempDir()+"/absent")
 	if err == nil || !strings.Contains(err.Error(), "--fetch refused") {

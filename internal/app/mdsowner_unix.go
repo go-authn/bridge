@@ -20,11 +20,10 @@ func mdsDirProblem(dir string, uid int) string {
 	if err != nil {
 		return fmt.Sprintf("%s cannot be read (%v): create it owned by the service user and run this command as that user", dir, err)
 	}
-	st, ok := fi.Sys().(*syscall.Stat_t)
-	if !ok || !fi.IsDir() {
-		return ""
+	if !fi.IsDir() {
+		return fmt.Sprintf("%s is not a directory", dir)
 	}
-	if int(st.Uid) != uid {
+	if st, ok := fi.Sys().(*syscall.Stat_t); ok && int(st.Uid) != uid {
 		return fmt.Sprintf("%s is owned by uid %d and this command runs as uid %d: run it as the service user (for example `sudo -u <user> authn-bridge mds-aaguids --fetch ...`), so that the service can keep refreshing the metadata", dir, st.Uid, uid)
 	}
 	return ""
