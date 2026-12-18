@@ -44,7 +44,9 @@ func TestARefreshDuringAMetadataOutageIsA503AndKeepsTheToken(t *testing.T) {
 			t.Fatal(err)
 		}
 		w := httptest.NewRecorder()
-		e.s.rotate(w, r, c)
+		// A crash here (a guard gone in entry) must read as a wrong answer,
+		// not kill the binary before the tests that assert the guard run.
+		recovered(t, func() { e.s.rotate(w, r, c) })
 		return w
 	}
 
