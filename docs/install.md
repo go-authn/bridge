@@ -200,8 +200,10 @@ notify {
 
 Each key added, removal requested, cancelled or done is one POST of a JSON event
 (`event`, `time`, `login`, `mail`, `key` (16 characters), `effective`, `client`,
-`link`), signed in `X-Bridge-Signature: sha256=<hex>` over the body. Without a
-`notify` block the audit log lines and the banner remain.
+`link`), signed in `X-Bridge-Signature: sha256=<hex>` over the body. A removal
+done by an administrator from the portal also carries `by`, the administrator's
+login, and `client` is then the administrator's. Without a `notify` block the
+audit log lines and the banner remain.
 
 Create the accounts file empty, owned by root and readable by the service's
 group, name it in the configuration together with the state database, then

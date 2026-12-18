@@ -6,6 +6,7 @@ package app
 
 import (
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -46,8 +47,18 @@ func TestAnAdministratorRemovesAnotherAccountsPasskey(t *testing.T) {
 	k1 := e.keyOf("dave", yubikeyBio)
 	k2 := e.keyOf("dave", yubikeyBio)
 	id1, id2 := keyOfAuth(k1), keyOfAuth(k2)
+	h := newHook(t)
+	e.s.cfg.Notify = &notifyBlock{URL: h.srv.URL, secret: []byte(testNotifySecret)}
 	before := len(e.sent())
 	res := e.must("remove-passkey", "", map[string]string{"login": "dave", "key": id1})
+	e.s.notifyWG.Wait()
+	h.mu.Lock()
+	evs := slices.Clone(h.events)
+	h.mu.Unlock()
+	// the webhook tells an administrator's removal from the holder's own
+	if len(evs) != 1 || evs[0].Event != "removal.done" || evs[0].Login != "dave" || evs[0].Key != id1 || evs[0].By != "alice" {
+		t.Fatalf("webhook events %+v", evs)
+	}
 	if res["removed"] != id1 || res["login"] != "dave" {
 		t.Fatalf("result %v", res)
 	}
@@ -252,13 +263,18 @@ func TestThePasskeysPageListsTheKeysAndOffersRemoval(t *testing.T) {
 	k := e.keyOf("dave", yubikeyBio)
 	e.enrolled("dave", -7)
 	id := keyOfAuth(k)
-	for lang, unproven := range map[string]string{"fr": "modèle non prouvé", "en": "model not proved"} {
+	// the confirm dialog names the key and the account it is taken from
+	for lang, w := range map[string][2]string{
+		"fr": {"modèle non prouvé", id + " du compte dave ?"},
+		"en": {"model not proved", "Remove passkey " + id + " of the account dave?"},
+	} {
+		unproven, confirm := w[0], w[1]
 		res := e.accountReq("GET", "/account/clients/passkeys", e.sess.cookie, nil, "Accept-Language", lang)
 		body := readBody(res)
 		if res.StatusCode != http.StatusOK {
 			t.Fatalf("%s: %d %s", lang, res.StatusCode, body)
 		}
-		for _, want := range []string{id, "Test model", unproven, `data-action="remove-passkey"`, "dave", "alice"} {
+		for _, want := range []string{id, "Test model", unproven, `data-action="remove-passkey"`, "dave", "alice", confirm} {
 			if !strings.Contains(body, want) {
 				t.Errorf("%s: the page lacks %q", lang, want)
 			}
@@ -399,8 +415,58 @@ func TestTheListingRefusesAnUnreadableRow(t *testing.T) {
 	}
 }
 
-// With no readable account the per-login reads never run, so only the listing's
-// own checks can refuse an unreadable row.
+// The listing reads the table once and reaps each account's group as
+// passkeys() would: a removal that came due is carried out, keys come oldest
+// first, accounts sorted.
+func TestTheListingReapsEachAccountInOneScan(t *testing.T) {
+	e := newActionsEnv(t)
+	// Created first young, then due, then old: the store's order must come
+	// from the field, not from the order of the writes.
+	young := e.keyOf("dave", yubikeyBio)
+	due := e.keyOf("dave", yubikeyBio)
+	old := e.keyOf("dave", yubikeyBio)
+	e.keyOf("carol", yubikeyBio)
+	list, err := e.s.passkeys.passkeys("dave")
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := e.s.now().Add(-time.Hour)
+	created := map[string]time.Time{
+		passkeyKey(old.ID):   base,
+		passkeyKey(due.ID):   base.Add(time.Minute),
+		passkeyKey(young.ID): base.Add(2 * time.Minute),
+	}
+	for _, r := range list {
+		at, ok := created[r.key()]
+		if !ok {
+			continue
+		}
+		r.Created = at
+		if r.key() == passkeyKey(due.ID) {
+			r.RemoveAt = e.s.now().Add(-time.Minute)
+		}
+		if err := e.s.passkeys.savePasskey(r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rows, logins, err := e.s.passkeys.accountsWithPasskeys()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.IsSorted(logins) || !slices.Contains(logins, "carol") || !slices.Contains(logins, "dave") || len(rows) != len(logins) {
+		t.Fatalf("logins %v, rows %v", logins, rows)
+	}
+	got := rows["dave"]
+	if len(got) != 2 || got[0].key() != passkeyKey(old.ID) || got[1].key() != passkeyKey(young.ID) {
+		t.Fatalf("dave's keys: %v", got)
+	}
+	if e.holds("dave", keyOfAuth(due)) {
+		t.Fatal("the removal that came due was not carried out")
+	}
+}
+
+// With no readable account there is no group to reap, so only the scan's own
+// checks can refuse an unreadable row.
 func TestTheListingRefusesAnUnreadableRowAlone(t *testing.T) {
 	sqliteOnly(t)
 	e := newActionsEnv(t)
@@ -410,6 +476,38 @@ func TestTheListingRefusesAnUnreadableRowAlone(t *testing.T) {
 	rows, logins, err := e.s.passkeys.accountsWithPasskeys()
 	if err == nil || rows != nil || logins != nil {
 		t.Fatalf("an unreadable row was passed over: %v %v %v", rows, logins, err)
+	}
+}
+
+// The asserting key is proved present at touchPasskey, outside the lock the
+// removal takes: one removed in between must not remove anybody's key.
+func TestARemovalSignedByAKeyRemovedMeanwhileIsRefused(t *testing.T) {
+	e := newActionsEnv(t)
+	own := e.keyOf("alice", yubikeyBio)
+	id := keyOfAuth(e.keyOf("dave", yubikeyBio))
+	run := func(cred string) *actionError {
+		_, aerr := runRemovePasskey(e.s, &gatedAction{Admin: "alice", Action: "remove-passkey", Credential: cred, Params: map[string]string{"login": "dave", "key": id}})
+		return aerr
+	}
+	if _, err := e.s.passkeys.removePasskey("alice", passkeyKey(own.ID)); err != nil {
+		t.Fatal(err)
+	}
+	if aerr := run(passkeyKey(own.ID)); aerr == nil || aerr.status != http.StatusConflict || !strings.Contains(aerr.msg, "removed meanwhile") {
+		t.Fatalf("%+v", aerr)
+	}
+	if !e.holds("dave", id) {
+		t.Fatal("the key was removed on the strength of a key that is gone")
+	}
+	// a key of another account is no better than a removed one
+	if aerr := run(passkeyKey(e.keyOf("dave", yubikeyBio).ID)); aerr == nil || aerr.status != http.StatusConflict {
+		t.Fatalf("%+v", aerr)
+	}
+	// and one alice still holds goes through
+	if aerr := run(passkeyKey(e.keyOf("alice", yubikeyBio).ID)); aerr != nil {
+		t.Fatalf("%+v", aerr)
+	}
+	if e.holds("dave", id) {
+		t.Fatal("the key is still there")
 	}
 }
 

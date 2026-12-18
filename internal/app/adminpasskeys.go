@@ -38,11 +38,12 @@ type adminAccountRow struct {
 }
 
 // accountsWithPasskeys is every login that holds a passkey, sorted, and its
-// keys oldest first. Reading each account goes through passkeys(), which carries
-// out the removals that came due.
+// keys oldest first. It is ONE scan of the table, grouped by login, each group
+// then going through reap as passkeys() does, so that the removals that came due
+// are carried out: reading each account through passkeys() would scan the whole
+// table once per account.
 func (s *passkeyStore) accountsWithPasskeys() (map[string][]*passkeyRecord, []string, error) {
-	seen := map[string]bool{}
-	var logins []string
+	by := map[string][]*passkeyRecord{}
 	var bad error
 	err := s.each(kindPasskey, func(_ string, raw []byte) {
 		var r passkeyRecord
@@ -50,9 +51,8 @@ func (s *passkeyStore) accountsWithPasskeys() (map[string][]*passkeyRecord, []st
 			bad = err
 			return
 		}
-		if r.Login != "" && !seen[r.Login] {
-			seen[r.Login] = true
-			logins = append(logins, r.Login)
+		if r.Login != "" {
+			by[r.Login] = append(by[r.Login], &r)
 		}
 	})
 	if err == nil {
@@ -61,24 +61,22 @@ func (s *passkeyStore) accountsWithPasskeys() (map[string][]*passkeyRecord, []st
 	if err != nil {
 		return nil, nil, err
 	}
-	slices.Sort(logins)
-	out := make(map[string][]*passkeyRecord, len(logins))
-	// An account whose keys were all removed between the scan and its read (by
-	// `local-account remove-passkey`, which does not hold accountMu) drops out
-	// through a separate slice: deleting from the one being ranged over would
-	// shift the next login into the slot just read, and skip it.
-	held := make([]string, 0, len(logins))
-	for _, l := range logins {
-		list, err := s.passkeys(l)
+	logins := make([]string, 0, len(by))
+	for l, list := range by {
+		slices.SortFunc(list, func(a, b *passkeyRecord) int { return a.Created.Compare(b.Created) })
+		kept, err := s.reap(list)
 		if err != nil {
 			return nil, nil, err
 		}
-		if len(list) > 0 {
-			out[l] = list
-			held = append(held, l)
+		if len(kept) == 0 {
+			delete(by, l)
+			continue
 		}
+		by[l] = kept
+		logins = append(logins, l)
 	}
-	return out, held, nil
+	slices.Sort(logins)
+	return by, logins, nil
 }
 
 // gateStanding is how many keys of list, other than target and not already
@@ -166,6 +164,17 @@ func runRemovePasskey(s *server, in *gatedAction) (any, *actionError) {
 	}
 	s.accountMu.Lock()
 	defer s.accountMu.Unlock()
+	// The key that asserted was proved present at touchPasskey, outside this
+	// lock: another administrator may have removed it since. A key removed is
+	// cut off, so it must not remove anybody else's either.
+	own, err := s.passkeys.passkeys(in.Admin)
+	if err != nil {
+		s.logf("account: admin passkeys: reading the passkeys of %s: %v", in.Admin, err)
+		return nil, &actionError{http.StatusInternalServerError, "the passkeys could not be read"}
+	}
+	if !slices.ContainsFunc(own, func(r *passkeyRecord) bool { return r.key() == in.Credential }) {
+		return nil, &actionError{http.StatusConflict, "the passkey that signed this action was removed meanwhile"}
+	}
 	list, err := s.passkeys.passkeys(login)
 	if err != nil {
 		s.logf("account: admin passkeys: reading the passkeys of %s: %v", login, err)
@@ -189,7 +198,7 @@ func runRemovePasskey(s *server, in *gatedAction) (any, *actionError) {
 	// The audit row has no client; its name carries the target instead, so the
 	// row and the mail to the other administrators say what was done to whom.
 	in.preName = login + "/" + rec.key()[:16]
-	s.keyEvent("removal.done", login, rec, time.Time{}, in.Addr)
+	s.keyEventBy("removal.done", login, rec, time.Time{}, in.Addr, in.Admin)
 	if s.noticeTo(login) == "" {
 		in.warnings = append(in.warnings, fmt.Sprintf("%s has no mail address on record: nobody was told", login))
 	} else {

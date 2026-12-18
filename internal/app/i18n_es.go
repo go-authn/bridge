@@ -193,7 +193,7 @@ var catES = map[string]string{
 	"ap.link":            "Claves de acceso de las cuentas",
 	"ap.p":               "Retira una clave de acceso perdida o robada de una cuenta local. Cada retirada pide su clave de acceso, surte efecto de inmediato y avisa al titular de la cuenta por correo.",
 	"ap.remove":          "Retirar",
-	"ap.confirm":         "¿Retirar esta clave de acceso? Deja de funcionar de inmediato.",
+	"ap.confirm":         "¿Retirar la clave de acceso %s de la cuenta %s? Deja de funcionar de inmediato.",
 	"ap.unproven":        "modelo no demostrado",
 	"ap.pending":         "retirada pendiente",
 	"ap.last":            "su última clave: añada otra antes de retirarla",

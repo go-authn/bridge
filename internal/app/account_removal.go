@@ -99,6 +99,7 @@ type keyEvent struct {
 	Key       string `json:"key"`
 	Effective string `json:"effective,omitempty"` // removal.requested: when the key goes
 	Client    string `json:"client"`              // "ipv4", "ipv6", "unknown", or the address when configured
+	By        string `json:"by,omitempty"`        // the administrator who removed the key; "" when the holder did, or the delay ran out
 	Link      string `json:"link"`                // the account page
 }
 
@@ -135,9 +136,16 @@ func (s *server) localMail(login string) string {
 // keyEvent reports an event about an account's keys. addr is the client's
 // address, "" when no request caused it (a removal that came due).
 func (s *server) keyEvent(kind, login string, rec *passkeyRecord, effective time.Time, addr string) {
+	s.keyEventBy(kind, login, rec, effective, addr, "")
+}
+
+// keyEventBy is keyEvent for an action an administrator took on login's keys:
+// by names the administrator, and addr is the administrator's address, so a
+// receiver tells it apart from the holder's own action.
+func (s *server) keyEventBy(kind, login string, rec *passkeyRecord, effective time.Time, addr, by string) {
 	ev := keyEvent{
 		Event: kind, Time: s.now().UTC().Format(time.RFC3339), Issuer: s.cfg.Issuer, Login: login,
-		Mail: s.localMail(login), Key: rec.key()[:16], Client: addrFamily(addr), Link: s.cfg.Issuer + "/account",
+		Mail: s.localMail(login), Key: rec.key()[:16], Client: addrFamily(addr), By: by, Link: s.cfg.Issuer + "/account",
 	}
 	if !effective.IsZero() {
 		ev.Effective = effective.UTC().Format(time.RFC3339)

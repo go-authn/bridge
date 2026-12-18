@@ -296,7 +296,7 @@ var catalogue = map[string][2]string{
 	"ap.link":            {"Clés d'accès des comptes", "Account passkeys"},
 	"ap.p":               {"Retirer une clé d'accès perdue ou volée d'un compte local. Chaque retrait demande votre clé d'accès, prend effet tout de suite et prévient le titulaire du compte par courriel.", "Remove a lost or stolen passkey from a local account. Each removal asks for your passkey, takes effect at once and tells the account holder by e-mail."},
 	"ap.remove":          {"Retirer", "Remove"},
-	"ap.confirm":         {"Retirer cette clé d'accès ? Elle cesse de fonctionner immédiatement.", "Remove this passkey? It stops working immediately."},
+	"ap.confirm":         {"Retirer la clé d'accès %s du compte %s ? Elle cesse de fonctionner immédiatement.", "Remove passkey %s of the account %s? It stops working immediately."},
 	"ap.unproven":        {"modèle non prouvé", "model not proved"},
 	"ap.pending":         {"retrait en attente", "removal pending"},
 	"ap.last":            {"votre dernière clé : ajoutez-en une autre avant de la retirer", "your last passkey: add another before removing it"},

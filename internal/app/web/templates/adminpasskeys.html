@@ -8,7 +8,7 @@
 <h2 id="h-{{.Login}}" class="text-lg font-semibold">{{.Login}}</h2>
 <ul class="rows mt-3">{{$login := .Login}}{{range .Keys}}<li class="py-2">
 <code>{{.Key}}</code> · {{t "keys.created"}} {{.Created}} · {{if .LastUsed}}{{t "keys.lastused"}} {{.LastUsed}}{{else}}{{t "keys.never"}}{{end}} · {{if .Unproven}}{{t "ap.unproven"}}{{else}}{{.Model}}{{end}}{{if .Backup}} · {{t "keys.backup"}}{{end}}{{if .Pending}} · {{t "ap.pending"}}{{end}}
-{{if .Blocked}}<span class="muted">{{t "ap.last"}}</span>{{else}}<form data-gate data-action="remove-passkey" data-confirm="{{t "ap.confirm"}}" class="mt-2">
+{{if .Blocked}}<span class="muted">{{t "ap.last"}}</span>{{else}}<form data-gate data-action="remove-passkey" data-confirm="{{tf "ap.confirm" .Key $login}}" class="mt-2">
 <input type="hidden" name="login" value="{{$login}}"><input type="hidden" name="key" value="{{.Key}}">
 <button type="submit" class="btn-outline">{{t "ap.remove"}}</button>
 </form>{{end}}

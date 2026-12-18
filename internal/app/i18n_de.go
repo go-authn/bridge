@@ -193,7 +193,7 @@ var catDE = map[string]string{
 	"ap.link":            "Passkeys der Konten",
 	"ap.p":               "Entfernt einen verlorenen oder gestohlenen Passkey von einem lokalen Konto. Jede Entfernung verlangt Ihren Passkey, gilt sofort und benachrichtigt den Kontoinhaber per E-Mail.",
 	"ap.remove":          "Entfernen",
-	"ap.confirm":         "Diesen Passkey entfernen? Er funktioniert sofort nicht mehr.",
+	"ap.confirm":         "Passkey %s des Kontos %s entfernen? Er funktioniert sofort nicht mehr.",
 	"ap.unproven":        "Modell nicht nachgewiesen",
 	"ap.pending":         "Entfernung ausstehend",
 	"ap.last":            "Ihr letzter Passkey: Fügen Sie einen weiteren hinzu, bevor Sie ihn entfernen",
