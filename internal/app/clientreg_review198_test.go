@@ -249,6 +249,11 @@ func TestTheLoaderDoesNotTrustACreatorsOwnApprovalOutsideTheCeiling(t *testing.T
 // without a local block has no administrator at all.
 func TestHasAdminOtherThan(t *testing.T) {
 	s := &server{cfg: &config{}}
+	defer func() {
+		if r := recover(); r != nil {
+			t.Errorf("a provider without a local block panicked: %v", r)
+		}
+	}()
 	if s.hasAdminOtherThan("alice", "bob") {
 		t.Error("an administrator with no local block")
 	}
