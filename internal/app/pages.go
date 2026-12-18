@@ -182,7 +182,11 @@ func (s *server) show(w http.ResponseWriter, name string, data map[string]any) {
 		data = map[string]any{}
 	}
 	lang, next := langOf(w)
-	data["B"] = s.cfg.brandView()
+	b := s.cfg.brandView()
+	data["B"] = b
+	// The photo goes behind every page but the auto-submitting one, which is
+	// on screen for an instant and has nothing to read.
+	data["Bg"] = b.BackgroundURL != "" && name != "accountopen"
 	theme := themeOf(w)
 	data["Lang"] = lang
 	data["Tag"] = langTag(lang)          // <html lang>

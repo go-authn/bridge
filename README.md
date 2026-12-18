@@ -996,8 +996,26 @@ branding {
   logo_file    = "/etc/authn-bridge/logo.svg"      # SVG or PNG, 256 KiB at most (PNG: 2048 px at most)
   accent_color = "#0b6e4f"                         # #rrggbb: buttons, links, focus ring
   support_url  = "https://aide.example.org"        # https or mailto:, shown as "Aide / Help"
+
+  background_file = "/etc/authn-bridge/bg.jpg"     # JPEG, PNG or WebP; 2 MiB and 4096 px a side at most
+  background_credit {                              # required with background_file
+    text = "Alice Example, CC BY 4.0"              # plain text, 120 characters at most
+    url  = "https://photos.example.org/42"         # optional, https
+  }
+
+  link "Charter" { url = "https://example.org/charter" }   # up to 8, in every footer
 }
 ```
+
+`background_file` puts a photo behind the card on the sign-in, home, account and
+error pages (not on the page that submits itself). It is a same-origin hashed
+asset under a translucent veil, so the text stays readable in both themes; the
+header of the file is decoded when the configuration loads, and a type that is
+not JPEG, PNG or WebP, a file over the size or pixel cap, or a missing
+`background_credit` is refused, naming the field. The credit is shown small in
+the footer, escaped, with its link when it has one. `link` entries (up to 8,
+https) appear in the footer of every page, sign-in included; the support link
+stays where it was. The page shows only the operator's own `logo_file`.
 
 Every field is optional; without the block the pages carry the go-authn mark
 and name and its cyan accent. A wrong value is refused when the configuration is

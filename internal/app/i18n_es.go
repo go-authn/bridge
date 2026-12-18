@@ -7,6 +7,9 @@ var catES = map[string]string{
 	"skip": "Saltar al contenido",
 	"help": "Ayuda",
 
+	"links.nav": "Enlaces",
+	"bg.credit": "Foto de fondo:",
+
 	"lang.nav": "Idioma",
 	"lang.go":  "Aplicar",
 
