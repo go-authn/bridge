@@ -20,8 +20,11 @@ v0.23.6 are described in their [GitHub releases](https://github.com/go-authn/bri
   last used, proved model or "model not proved", backup-eligible) with a Remove
   button, the action `remove-passkey` of the per-action WebAuthn gate. Same store
   function as `local-account remove-passkey`; immediate; logged and audited with
-  the administrator, the account and the key; the holder is mailed. The page
-  refuses an administrator's own last passkey (409); the command has no such guard.
+  the administrator, the account and the key; the holder is mailed, and the
+  mail names the administrator and says such a removal cannot be undone. The page
+  refuses an administrator's own last passkey that can pass the gate (409): a key
+  never proved, or of a model no longer allowed, does not count. The command has
+  no such guard.
 - The `branding` block takes a background photo (`background_file`, JPEG, PNG
   or WebP, 2 MiB and 4096 px at most, header decoded at load, with a required
   `background_credit` shown in the footer) and up to 8 `link` blocks shown in

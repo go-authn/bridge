@@ -252,7 +252,8 @@ removes one -- and with it the tokens and codes that key bought. An
 administrator can do the same from the web portal, `/account/clients/passkeys`
 (each key's ID, dates, proved model, and a Remove button behind the per-action
 passkey gate; the holder is mailed a notice). The page refuses an administrator's
-own last passkey; the command, run on the host, does not.
+own last passkey that can pass the gate (attested, of an allowed model): keys
+that were never proved do not count. The command, run on the host, does not.
 
 `--group` takes a value under `scope` (`urn:geant:<scope>:...`,
 `urn:mace:<scope>:...` or `https://<host under scope>/...`); another is

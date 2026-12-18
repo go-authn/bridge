@@ -111,6 +111,37 @@ func TestAnAdministratorMayNotRemoveTheirOwnLastPasskey(t *testing.T) {
 	}
 }
 
+// Keys the gate would not take do not count as standing: an administrator whose
+// other keys were never proved, or are of a model no longer allowed, would be
+// locked out of the portal by removing the one key that opens it.
+func TestAnAdministratorMayNotRemoveTheLastKeyThatOpensThePortal(t *testing.T) {
+	e := newActionsEnv(t)
+	own := keyOfAuth(e.alice)
+	unproved := keyOfAuth(e.keyOf("alice", ""))
+	refusedModel := keyOfAuth(e.keyOf("alice", "00000000-0000-0000-0000-00000000dead"))
+	st, body, _ := e.act("remove-passkey", "", map[string]string{"login": "alice", "key": own})
+	if st != http.StatusConflict || !strings.Contains(body, "own last passkey") {
+		t.Fatalf("%d %s", st, body)
+	}
+	if !e.holds("alice", own) {
+		t.Fatal("the key that opens the portal was removed")
+	}
+	res := e.accountReq("GET", "/account/clients/passkeys", e.sess.cookie, nil, "Accept-Language", "en")
+	page := readBody(res)
+	if strings.Contains(page, `value="`+own+`"`) {
+		t.Error("the page offers the key that opens the portal for removal")
+	}
+	if !strings.Contains(page, `value="`+unproved+`"`) || !strings.Contains(page, `value="`+refusedModel+`"`) {
+		t.Error("the page does not offer the keys that cannot open the portal")
+	}
+	// the keys the gate would not take may go
+	e.must("remove-passkey", "", map[string]string{"login": "alice", "key": unproved})
+	e.must("remove-passkey", "", map[string]string{"login": "alice", "key": refusedModel})
+	if e.count("alice") != 1 || !e.holds("alice", own) {
+		t.Fatalf("alice holds %d keys", e.count("alice"))
+	}
+}
+
 func TestRemovePasskeyRefusesWhatItCannotResolve(t *testing.T) {
 	e := newActionsEnv(t)
 	k := e.keyOf("dave", yubikeyBio)
@@ -289,6 +320,13 @@ func TestTheDigestSaysWhoRemovedTheKey(t *testing.T) {
 	}
 	if strings.Contains(body, "REQUESTED") {
 		t.Fatalf("%s", body)
+	}
+	if !strings.Contains(body, "ask your administrator why") {
+		t.Fatalf("no word for a removal by an administrator:\n%s", body)
+	}
+	other := digestBody("https://id.example.org", "bob", []mailEvent{{Kind: "requested", Key: "0123456789abcdef"}}, 0)
+	if strings.Contains(other, "ask your administrator why") {
+		t.Fatalf("the administrator line in a digest without such a removal:\n%s", other)
 	}
 }
 

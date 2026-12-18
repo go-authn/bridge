@@ -63,6 +63,11 @@ func (s *passkeyStore) accountsWithPasskeys() (map[string][]*passkeyRecord, []st
 	}
 	slices.Sort(logins)
 	out := make(map[string][]*passkeyRecord, len(logins))
+	// An account whose keys were all removed between the scan and its read (by
+	// `local-account remove-passkey`, which does not hold accountMu) drops out
+	// through a separate slice: deleting from the one being ranged over would
+	// shift the next login into the slot just read, and skip it.
+	held := make([]string, 0, len(logins))
 	for _, l := range logins {
 		list, err := s.passkeys(l)
 		if err != nil {
@@ -70,11 +75,25 @@ func (s *passkeyStore) accountsWithPasskeys() (map[string][]*passkeyRecord, []st
 		}
 		if len(list) > 0 {
 			out[l] = list
-		} else {
-			logins = slices.DeleteFunc(logins, func(x string) bool { return x == l })
+			held = append(held, l)
 		}
 	}
-	return out, logins, nil
+	return out, held, nil
+}
+
+// gateStanding is how many keys of list, other than target and not already
+// being removed, the per-action gate would still take from their holder: attested,
+// of an allowed model (adminKeys). Counting every standing key, as standing()
+// does for the account page, would let an administrator whose other keys were
+// never proved remove the one key that opens the portal.
+func (s *server) gateStanding(list []*passkeyRecord, target *passkeyRecord) int {
+	n := 0
+	for _, r := range list {
+		if r.key() != target.key() && !r.pending() && r.AttestedAAGUID != "" && s.cfg.Local.aaguidSet[r.AttestedAAGUID] {
+			n++
+		}
+	}
+	return n
 }
 
 // modelOf is the name of the authenticator model a key was proved to be, and
@@ -122,7 +141,7 @@ func (s *server) accountAdminPasskeys(w http.ResponseWriter, r *http.Request) {
 			} else {
 				k.Unproven = true
 			}
-			k.Blocked = l == admin && standing(by[l], p) < 1
+			k.Blocked = l == admin && s.gateStanding(by[l], p) < 1
 			row.Keys = append(row.Keys, k)
 		}
 		rows = append(rows, row)
@@ -156,8 +175,8 @@ func runRemovePasskey(s *server, in *gatedAction) (any, *actionError) {
 	if err != nil {
 		return nil, &actionError{http.StatusNotFound, "no such account or passkey"}
 	}
-	if login == in.Admin && standing(list, target) < 1 {
-		return nil, &actionError{http.StatusConflict, "this is your own last passkey: add another before removing it"}
+	if login == in.Admin && s.gateStanding(list, target) < 1 {
+		return nil, &actionError{http.StatusConflict, "this is your own last passkey that opens the portal: add another before removing it"}
 	}
 	rec, err := s.passkeys.removePasskey(login, target.key())
 	if err != nil {

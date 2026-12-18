@@ -278,6 +278,12 @@ func digestBody(issuer, login string, evs []mailEvent, dropped int) string {
 	if dropped > 0 {
 		fmt.Fprintf(&b, "- and %d more event(s) in the same period.\n", dropped)
 	}
+	for _, ev := range evs {
+		if ev.Kind == "removed-by-admin" {
+			b.WriteString("\nA passkey an administrator removed is gone at once and cannot be restored: if you did not ask for it, ask your administrator why, through a channel you already know.\n")
+			break
+		}
+	}
 	b.WriteString("\nIf this was you, nothing more is needed.\n")
 	b.WriteString("If it was not you, somebody may hold one of your passkeys: log in to your account page at your usual address, typed or bookmarked by you, and cancel any removal you did not ask for, then remove the passkey you no longer trust and tell your administrator.\n")
 	b.WriteString("\nThis message contains no link on purpose. Do not act on any message that asks you to follow one.\n")
