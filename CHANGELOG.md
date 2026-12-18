@@ -72,7 +72,10 @@ v0.23.6 are described in their [GitHub releases](https://github.com/go-authn/bri
   made with (and, for a request that is not a revival, or a revival of a
   client no second administrator ever approved, the creation credential); a
   different account from the requester is always required, and from the
-  creator too for those two cases.
+  creator too for those two cases. Putting such a client back to pending from
+  the command line keeps the creator out as well; another administrator's
+  enable of a client nobody else approved is refused when no third
+  administrator exists (the creator may enable it, and then another approves).
 - Client registration, step 6c: the portal can create, rotate, disable, enable
   and delete a stored client (`/account/clients/new`, and forms on
   `/account/clients/<id>`), each through the per-action WebAuthn gate, the audit,

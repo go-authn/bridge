@@ -600,6 +600,7 @@ func (r *clientRegistry) requarantine(id, by string) error {
 		if c.Status == clientPending {
 			return errAlreadyPending
 		}
+		c.NeverApproved = !c.approvedByAnother()
 		c.Status, c.ApprovedBy, c.Revived = clientPending, nil, true
 		c.markRequested(by, "", now)
 		return nil
@@ -635,6 +636,7 @@ const pendingLifetime = 7 * 24 * time.Hour
 var (
 	errSelfApproval     = errors.New("a request cannot be approved or rejected by the administrator who made it, nor with the key it was made with")
 	errNeedsSecondAdmin = errors.New("a client needs a second administrator to approve it, and no other current administrator exists: appoint a second administrator")
+	errCreatorMustAsk   = errors.New("no second administrator ever approved this client, and its creator cannot approve a request someone else made: the creator must enable it, or a third administrator must exist")
 	errNotPending       = errors.New("only a pending client can be approved or rejected")
 	errAlreadyPending   = errors.New("the client is already pending: its request keeps its requester and its clock")
 	errRequestExpired   = errors.New("the request waited longer than seven days and can no longer be approved: it ends at the next sweep")
@@ -823,6 +825,7 @@ func (r *clientRegistry) acceptRollback(by string) error {
 			continue
 		}
 		c := *rc.row
+		c.NeverApproved = !c.approvedByAnother()
 		c.Status, c.ApprovedBy, c.UpdatedBy, c.UpdatedAt, c.Revived = clientPending, nil, by, now.Unix(), true
 		c.markRequested(by, "", now)
 		puts[id] = &c

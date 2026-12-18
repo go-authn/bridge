@@ -153,7 +153,7 @@ func registryFailure(err error) *actionError {
 		return &actionError{http.StatusNotFound, "no such client"}
 	case errors.Is(err, errRegistryReadOnly):
 		return &actionError{http.StatusServiceUnavailable, "this process does not hold the registry"}
-	case errors.Is(err, errSelfApproval), errors.Is(err, errNeedsSecondAdmin), errors.Is(err, errRequestExpired):
+	case errors.Is(err, errSelfApproval), errors.Is(err, errNeedsSecondAdmin), errors.Is(err, errCreatorMustAsk), errors.Is(err, errRequestExpired):
 		return &actionError{http.StatusForbidden, err.Error()}
 	}
 	return &actionError{http.StatusUnprocessableEntity, err.Error()}
@@ -333,6 +333,11 @@ func runEnableClient(s *server, in *gatedAction) (any, *actionError) {
 			if !s.hasOtherAdmin(in.Admin) {
 				return errNeedsSecondAdmin
 			}
+			// A never-approved client keeps its creator bound: with only the creator
+			// and the requester, nobody could approve or reject the request.
+			if never && !s.hasAdminOtherThan(in.Admin, c.CreatedBy) {
+				return errCreatorMustAsk
+			}
 			// Revived: ending the request disables the row, never tombstones it.
 			// NeverApproved: the creator still may not approve it.
 			c.Status, c.ApprovedBy, c.WithinCeiling, c.Revived, c.NeverApproved = clientPending, nil, within, true, never
@@ -377,6 +382,20 @@ func (s *server) hasOtherAdmin(requester string) bool {
 	}
 	for a := range s.cfg.Local.adminSet {
 		if a != requester {
+			return true
+		}
+	}
+	return false
+}
+
+// hasAdminOtherThan is whether the configuration names an administrator that is
+// neither a nor b.
+func (s *server) hasAdminOtherThan(a, b string) bool {
+	if s.cfg.Local == nil {
+		return false
+	}
+	for x := range s.cfg.Local.adminSet {
+		if x != a && x != b {
 			return true
 		}
 	}
