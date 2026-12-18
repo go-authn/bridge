@@ -244,3 +244,20 @@ func TestTheLoaderDoesNotTrustACreatorsOwnApprovalOutsideTheCeiling(t *testing.T
 		t.Errorf("approved by another outside the ceiling: %+v", c)
 	}
 }
+
+// hasAdminOtherThan counts neither of the two named logins, and a provider
+// without a local block has no administrator at all.
+func TestHasAdminOtherThan(t *testing.T) {
+	s := &server{cfg: &config{}}
+	if s.hasAdminOtherThan("alice", "bob") {
+		t.Error("an administrator with no local block")
+	}
+	s.cfg.Local = &localBlock{adminSet: map[string]bool{"alice": true, "bob": true}}
+	if s.hasAdminOtherThan("alice", "bob") {
+		t.Error("the two named logins counted")
+	}
+	s.cfg.Local.adminSet["carol"] = true
+	if !s.hasAdminOtherThan("alice", "bob") {
+		t.Error("a third administrator not found")
+	}
+}
