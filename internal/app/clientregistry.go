@@ -579,6 +579,12 @@ func (r *clientRegistry) setStatus(id, by, status string) error {
 // changeIf takes it): a row that changed since is refused with errClientChanged.
 func (r *clientRegistry) setStatusIf(id, by, status string, want *[sha256.Size]byte) error {
 	return r.changeIf(id, by, want, func(c *storedClient, _ time.Time) error {
+		// A pending client leaves pending by approval, rejection, expiry or
+		// deletion only: a disabled pending row could be requarantined into a
+		// request with another requester, which its creator could then approve.
+		if c.Status == clientPending {
+			return errors.New("a pending client is not served; it is approved, rejected or deleted, not disabled")
+		}
 		c.Status = status
 		return nil
 	})
@@ -594,6 +600,7 @@ func (r *clientRegistry) requarantine(id, by string) error {
 		if c.Status == clientPending {
 			return errAlreadyPending
 		}
+		c.NeverApproved = !c.approvedByAnother()
 		c.Status, c.ApprovedBy, c.Revived = clientPending, nil, true
 		c.markRequested(by, "", now)
 		return nil
@@ -628,7 +635,8 @@ const pendingLifetime = 7 * 24 * time.Hour
 
 var (
 	errSelfApproval     = errors.New("a request cannot be approved or rejected by the administrator who made it, nor with the key it was made with")
-	errNeedsSecondAdmin = errors.New("outside the ceiling of the configuration file (redirect hosts, scopes, accounts) a client needs a second administrator to approve it, and this provider has only one: widen the ceiling or appoint a second administrator")
+	errNeedsSecondAdmin = errors.New("a client needs a second administrator to approve it, and no other current administrator exists: appoint a second administrator")
+	errCreatorMustAsk   = errors.New("no second administrator ever approved this client, and its creator cannot approve a request someone else made: the creator must enable it, or a third administrator must exist")
 	errNotPending       = errors.New("only a pending client can be approved or rejected")
 	errAlreadyPending   = errors.New("the client is already pending: its request keeps its requester and its clock")
 	errRequestExpired   = errors.New("the request waited longer than seven days and can no longer be approved: it ends at the next sweep")
@@ -641,14 +649,15 @@ var (
 // request that never was approved is also the creator's, and the key it was
 // created with is the creator's.
 func checkOtherThanRequester(c *storedClient, by, credential string) error {
-	if by == c.requester() || (!c.Revived && by == c.CreatedBy) {
+	creatorBound := !c.Revived || c.NeverApproved
+	if by == c.requester() || (creatorBound && by == c.CreatedBy) {
 		return errSelfApproval
 	}
 	if credential != "" {
 		if c.RequestedWith == credential {
 			return errSelfApproval
 		}
-		if !c.Revived && c.CreatedWith != nil && c.CreatedWith.Credential == credential {
+		if creatorBound && c.CreatedWith != nil && c.CreatedWith.Credential == credential {
 			return errSelfApproval
 		}
 	}
@@ -680,7 +689,7 @@ func (r *clientRegistry) approveIf(id, by, credential string, want *[sha256.Size
 		}
 		c.WithinCeiling = r.ceiling.withinCeiling(rs, c.Scopes, c.Accounts)
 		ap := by
-		c.Status, c.ApprovedBy = clientActive, &ap
+		c.Status, c.ApprovedBy, c.NeverApproved = clientActive, &ap, false
 		return nil
 	})
 }
@@ -712,7 +721,7 @@ func (r *clientRegistry) endPending(id, by, credential string, want *[sha256.Siz
 			tombstone = true
 			return nil
 		}
-		c.Status, c.ApprovedBy, c.Revived = clientDisabled, nil, false
+		c.Status, c.ApprovedBy, c.Revived, c.NeverApproved = clientDisabled, nil, false, false
 		c.SecretHashPrev, c.SecretPrevUntil = "", 0
 		return nil
 	})
@@ -816,6 +825,7 @@ func (r *clientRegistry) acceptRollback(by string) error {
 			continue
 		}
 		c := *rc.row
+		c.NeverApproved = !c.approvedByAnother()
 		c.Status, c.ApprovedBy, c.UpdatedBy, c.UpdatedAt, c.Revived = clientPending, nil, by, now.Unix(), true
 		c.markRequested(by, "", now)
 		puts[id] = &c

@@ -133,7 +133,7 @@ func TestApprovalChecksTheRedirectsOfTheRow(t *testing.T) {
 // tombstoned by it.
 func TestEndingARequestRefusesAClientThatIsNotPending(t *testing.T) {
 	e := newActionsEnv(t)
-	id := e.must("create", "", goodCreate())["id"].(string)
+	id := e.makeActive(goodCreate())["id"].(string)
 	tomb, err := e.reg.endPending(id, "bob", "", nil, false, nil)
 	if !errors.Is(err, errNotPending) || tomb {
 		t.Errorf("an active client: tombstone %v, %v", tomb, err)

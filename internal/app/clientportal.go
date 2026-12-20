@@ -95,8 +95,8 @@ func storedPortalClient(rc *regClient) clientView {
 		Auth: portalText(row.Auth, 32),
 	}
 	if rc.status == clientPending {
-		pc.Requester = portalText(row.UpdatedBy, 64)
-		pc.Expires = portalTime(row.UpdatedAt + int64(pendingLifetime/time.Second))
+		pc.Requester = portalText(row.requester(), 64)
+		pc.Expires = portalTime(row.requestedAt().Unix() + int64(pendingLifetime/time.Second))
 	}
 	if rc.block != nil {
 		pc.Redirects = portalTexts(rc.block.RedirectURIs, portalTextMax)

@@ -43,6 +43,15 @@ v0.23.6 are described in their [GitHub releases](https://github.com/go-authn/bri
   refresh exchange that authenticated with a secret replaced before it finished
   (rotate with revoke) is refused and its family revoked. Tests: the refusal
   table now asserts each expected status.
+- Client registration, step 6e: a `client_registration` ceiling block is
+  refused unless it names at least two administrators (`admins`) and a
+  `notify_to` recipient. Every stored-client create waits for a second
+  administrator, inside the ceiling as well as outside it; there is no
+  single-administrator opt-out (`single_admin_within_ceiling` is refused as an
+  unknown attribute). Enable restores an approval and never stands in for one:
+  a disabled client no second administrator approved (a pending row disabled
+  from the command line, a rejected or expired request) becomes pending again
+  instead of active.
 - Client registration, step 6d, review fixes (four-eyes, OWASP ASVS V4). The
   requester is recorded once, on the transition into pending, and a later write
   to a pending row cannot hand the request back to its author; approval checks
@@ -63,8 +72,15 @@ v0.23.6 are described in their [GitHub releases](https://github.com/go-authn/bri
   design is silent the stricter option was taken: reject also needs a different
   administrator; an expired request that once served is disabled, not deleted;
   a pending client cannot be rotated and an enable into pending skips rotation;
-  expiry counts from the request, which a later write does not restart; "different credential" is checked against
-  the creation credential only, otherwise a different account is required.
+  expiry counts from the request, which a later write does not restart;
+  "different credential" is checked against the credential the request was
+  made with (and, for a request that is not a revival, or a revival of a
+  client no second administrator ever approved, the creation credential); a
+  different account from the requester is always required, and from the
+  creator too for those two cases. Putting such a client back to pending from
+  the command line keeps the creator out as well; another administrator's
+  enable of a client nobody else approved is refused when no third
+  administrator exists (the creator may enable it, and then another approves).
 - Client registration, step 6c: the portal can create, rotate, disable, enable
   and delete a stored client (`/account/clients/new`, and forms on
   `/account/clients/<id>`), each through the per-action WebAuthn gate, the audit,
