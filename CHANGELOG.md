@@ -5,6 +5,11 @@ v0.23.6 are described in their [GitHub releases](https://github.com/go-authn/bri
 
 ## Unreleased
 
+- Client registration: the page of a pending client offers approve and reject
+  only to an administrator the approval accepts, so no longer to the creator of
+  a client nobody else ever approved. A pending request ends at the next sweep
+  when no administrator allowed to approve it is left, the creator being
+  counted out as the approval does (before, it waited the seven days).
 - An administrator's new passkey is refused at enrolment (invitation or "add a
   key") unless its model is proved, allowed by `admin_aaguids` and not below
   `admin_min_certification`, and the metadata is current. Nothing is stored,

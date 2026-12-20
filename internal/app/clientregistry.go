@@ -741,7 +741,7 @@ type expiredRequest struct {
 	ID        string
 	Tombstone bool
 	// Orphaned is set when the request ended before its seven days because no
-	// administrator other than its requester is left to approve it.
+	// administrator allowed to approve it is left.
 	Orphaned bool
 }
 
@@ -750,13 +750,13 @@ const sweepActor = "(sweep)"
 
 // expirePending ends the requests that waited longer than pendingLifetime, by
 // the registry's clock, and those nobody can approve any more: hasApprover says
-// whether an administrator other than the requester exists. A process that does
+// whether an administrator allowed to approve the row exists. A process that does
 // not hold the registry does nothing. The failures that are not a race with
 // another write (a row that changed or ended meanwhile) are returned.
-func (r *clientRegistry) expirePending(hasApprover func(requester string) bool) ([]expiredRequest, []error) {
+func (r *clientRegistry) expirePending(hasApprover func(c *storedClient) bool) ([]expiredRequest, []error) {
 	now := r.now()
 	due := func(c *storedClient, now time.Time) bool {
-		return now.Sub(c.requestedAt()) >= pendingLifetime || !hasApprover(c.requester())
+		return now.Sub(c.requestedAt()) >= pendingLifetime || !hasApprover(c)
 	}
 	var ids []string
 	for id, rc := range r.snap.Load().clients {

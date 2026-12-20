@@ -20,7 +20,7 @@ func (s *server) sweepPendingClients() int {
 	if s.clients == nil || s.clients.ceiling == nil {
 		return 0
 	}
-	ended, fails := s.clients.expirePending(s.hasOtherAdmin)
+	ended, fails := s.clients.expirePending(s.hasApprover)
 	for _, err := range fails {
 		s.logf("client request expiry failed: %v", err)
 		s.counters.inc("bridge_client_request_expiry_failures_total", "")
@@ -29,7 +29,7 @@ func (s *server) sweepPendingClients() int {
 		// Expiry ends what reject ends: the refresh families and tokens go too.
 		s.revokeClient(e.ID)
 		if e.Orphaned {
-			s.logf("client request %s expired: no administrator other than its requester is left to approve it", e.ID)
+			s.logf("client request %s expired: no administrator allowed to approve it is left", e.ID)
 		}
 		in := &gatedAction{Admin: sweepActor, Action: "expire", Client: e.ID}
 		s.recordClientChange(in)
