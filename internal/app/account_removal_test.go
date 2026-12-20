@@ -5,6 +5,7 @@ package app
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -465,6 +466,40 @@ func TestWithoutANotifyBlockTheLogIsTheFallback(t *testing.T) {
 	out = g.log()
 	if !strings.Contains(out, "the webhook answered 500") || strings.Contains(out, "token-in-the-path") {
 		t.Errorf("a failing webhook:\n%s", out)
+	}
+}
+
+// An event that cannot be encoded is logged and not sent: without the refusal
+// the webhook would receive an empty body under a valid signature. The request
+// that caused the event is done all the same.
+func TestANotificationThatCannotBeEncodedIsLoggedAndNotSent(t *testing.T) {
+	g := newGuarded(t, 24*time.Hour)
+	_, phone, s := g.twoKeys()
+	g.settle()
+	before := len(g.hook.kinds())
+
+	old := keyEventMarshal
+	t.Cleanup(func() { keyEventMarshal = old })
+	keyEventMarshal = func(any) ([]byte, error) { return nil, errors.New("no encoding") }
+	if st, body := g.reqPost(s, "/account/remove", phone); st != http.StatusOK || !g.pending(phone) {
+		t.Fatalf("the removal itself: %d %s", st, body)
+	}
+	g.settle()
+	if k := g.hook.kinds(); len(k) != before {
+		t.Errorf("the webhook received an event that was not encoded: %v", k)
+	}
+	if out := g.log(); !strings.Contains(out, "account: notify: no encoding") {
+		t.Errorf("the log does not say why nothing was sent:\n%s", out)
+	}
+
+	// The control: with the encoding back, the next event is delivered.
+	keyEventMarshal = old
+	if st, _ := g.reqPost(s, "/account/removal/cancel", phone); st != http.StatusOK {
+		t.Fatal(st)
+	}
+	g.settle()
+	if k := g.hook.kinds(); len(k) != before+1 || k[len(k)-1] != "removal.cancelled" {
+		t.Errorf("control: the events are %v", k)
 	}
 }
 

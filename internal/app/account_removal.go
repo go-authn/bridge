@@ -103,6 +103,10 @@ type keyEvent struct {
 	Link      string `json:"link"`                // the account page
 }
 
+// keyEventMarshal encodes an event for the webhook; a variable so that a test
+// can make the encoding fail.
+var keyEventMarshal = json.Marshal
+
 // addrFamily is "ipv4", "ipv6" or "unknown".
 func addrFamily(addr string) string {
 	if h, _, err := net.SplitHostPort(addr); err == nil {
@@ -158,7 +162,7 @@ func (s *server) keyEventBy(kind, login string, rec *passkeyRecord, effective ti
 		s.logf("account: notify: %s %s %s (no notify block: the audit log and the banner)", kind, login, ev.Key)
 		return
 	}
-	body, err := json.Marshal(ev)
+	body, err := keyEventMarshal(ev)
 	if err != nil {
 		s.logf("account: notify: %v", err)
 		return
