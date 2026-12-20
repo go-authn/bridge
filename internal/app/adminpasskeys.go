@@ -81,13 +81,15 @@ func (s *passkeyStore) accountsWithPasskeys() (map[string][]*passkeyRecord, []st
 
 // gateStanding is how many keys of list, other than target and not already
 // being removed, the per-action gate would still take from their holder: attested,
-// of an allowed model (adminKeys). Counting every standing key, as standing()
-// does for the account page, would let an administrator whose other keys were
-// never proved remove the one key that opens the portal.
+// of an allowed model, which the metadata still trusts (as the gate's finish
+// checks: a model revoked since opens nothing). Counting every standing key, as
+// standing() does for the account page, would let an administrator whose other
+// keys were never proved remove the one key that opens the portal.
 func (s *server) gateStanding(list []*passkeyRecord, target *passkeyRecord) int {
 	n := 0
 	for _, r := range list {
-		if r.key() != target.key() && !r.pending() && r.AttestedAAGUID != "" && s.cfg.Local.aaguidSet[r.AttestedAAGUID] {
+		if r.key() != target.key() && !r.pending() && r.AttestedAAGUID != "" && s.cfg.Local.aaguidSet[r.AttestedAAGUID] &&
+			s.attest.stillTrusted(r.AttestedAAGUID) == nil {
 			n++
 		}
 	}
@@ -180,7 +182,9 @@ func runRemovePasskey(s *server, in *gatedAction) (any, *actionError) {
 		s.logf("account: admin passkeys: reading the passkeys of %s: %v", login, err)
 		return nil, &actionError{http.StatusInternalServerError, "the passkeys could not be read"}
 	}
-	target, err := s.passkeys.findPasskey(login, key)
+	// Looked up in the list just read, not in the store again: a second read that
+	// failed would be answered as a missing key.
+	target, err := pickPasskey(list, login, key)
 	if err != nil {
 		return nil, &actionError{http.StatusNotFound, "no such account or passkey"}
 	}
@@ -189,8 +193,8 @@ func runRemovePasskey(s *server, in *gatedAction) (any, *actionError) {
 	}
 	rec, err := s.passkeys.removePasskey(login, target.key())
 	if err != nil {
-		// findPasskey resolved it a moment ago, under the same lock: this is the
-		// store failing, not a missing key.
+		// The key was in the list read a moment ago, under the same lock: this is
+		// the store failing, not a missing key.
 		s.logf("account: admin passkeys: removing %s of %s: %v", target.key()[:16], login, err)
 		return nil, &actionError{http.StatusInternalServerError, "the passkey could not be removed"}
 	}

@@ -153,6 +153,46 @@ func TestAnAdministratorMayNotRemoveTheLastKeyThatOpensThePortal(t *testing.T) {
 	}
 }
 
+// A model the configuration allows and the metadata has revoked since opens
+// nothing either: the gate refuses its keys at finish.
+func TestAPasskeyOfARevokedModelDoesNotCountAsStanding(t *testing.T) {
+	e := newActionsEnv(t)
+	own := keyOfAuth(e.alice)
+	other := keyOfAuth(e.keyOf("alice", someOtherAA))
+	e.s.cfg.Local.aaguidSet[someOtherAA] = true
+	metadata := func(status string) {
+		e.mds.set(e.mds.entry(yubikeyBio, "FIDO_CERTIFIED_L1", e.attCA.cert), e.mds.entry(someOtherAA, status, e.attCA.cert))
+		e.mds.load(e.s.attest)
+	}
+	offered := func(key string) bool {
+		res := e.accountReq("GET", "/account/clients/passkeys", e.sess.cookie, nil, "Accept-Language", "en")
+		return strings.Contains(readBody(res), `value="`+key+`"`)
+	}
+	// while the model is trusted, the other key stands
+	metadata("FIDO_CERTIFIED_L1")
+	if !offered(own) {
+		t.Fatal("the page does not offer a key although another one opens the portal")
+	}
+	metadata("REVOKED")
+	if offered(own) {
+		t.Error("the page offers the key that opens the portal for removal")
+	}
+	if !offered(other) {
+		t.Error("the page does not offer the key of the revoked model")
+	}
+	st, body, _ := e.act("remove-passkey", "", map[string]string{"login": "alice", "key": own})
+	if st != http.StatusConflict || !strings.Contains(body, "own last passkey") {
+		t.Fatalf("%d %s", st, body)
+	}
+	if !e.holds("alice", own) {
+		t.Fatal("the key that opens the portal was removed")
+	}
+	e.must("remove-passkey", "", map[string]string{"login": "alice", "key": other})
+	if e.count("alice") != 1 || !e.holds("alice", own) {
+		t.Fatalf("alice holds %d keys", e.count("alice"))
+	}
+}
+
 func TestRemovePasskeyRefusesWhatItCannotResolve(t *testing.T) {
 	e := newActionsEnv(t)
 	k := e.keyOf("dave", yubikeyBio)
@@ -567,6 +607,9 @@ func TestTheStoreFailingUnderTheRemoval(t *testing.T) {
 		}
 		if got := e.state(); got != st0 {
 			t.Fatalf("state moved: %+v -> %+v", st0, got)
+		}
+		if out := e.log(); !strings.Contains(out, "account: admin passkeys: removing "+id+" of dave: ") {
+			t.Errorf("the log does not say what failed:\n%s", out)
 		}
 	})
 }

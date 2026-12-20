@@ -224,12 +224,17 @@ func (s *server) deliver(n *notifyBlock, body []byte) error {
 // findPasskey is the credential of login whose row key starts with prefix (at
 // least eight characters, and unique among the login's).
 func (s *passkeyStore) findPasskey(login, prefix string) (*passkeyRecord, error) {
-	if len(prefix) < 8 {
-		return nil, errors.New("give at least the first 8 characters of the ID")
-	}
 	list, err := s.passkeys(login)
 	if err != nil {
 		return nil, err
+	}
+	return pickPasskey(list, login, prefix)
+}
+
+// pickPasskey is findPasskey in a list of login's keys already read.
+func pickPasskey(list []*passkeyRecord, login, prefix string) (*passkeyRecord, error) {
+	if len(prefix) < 8 {
+		return nil, errors.New("give at least the first 8 characters of the ID")
 	}
 	var hit []*passkeyRecord
 	for _, r := range list {
