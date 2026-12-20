@@ -211,7 +211,7 @@ func TestAdminGrantRefusalSaysWhyAndWhetherItIsAnOutage(t *testing.T) {
 	gone := *who
 	gone.credential = "no-such-row"
 	recovered(t, func() {
-		if r := e.s.adminGrantRefusal(&gone); r == nil || r.outage || !strings.Contains(r.Error(), "reading the passkey of a grant") {
+		if r := e.s.adminGrantRefusal(&gone); r == nil || r.outage || !strings.Contains(r.Error(), "reading the passkey of a grant: no such passkey") {
 			t.Errorf("a grant whose row is absent: %v", r)
 		}
 	})

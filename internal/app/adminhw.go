@@ -3,6 +3,7 @@
 package app
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"net/http"
@@ -85,6 +86,9 @@ func (s *server) adminKeyCheck(rec *passkeyRecord, backupState bool) *adminKeyRe
 	return nil
 }
 
+// errPasskeyGone is the cause when the passkey of a grant has no row any more.
+var errPasskeyGone = errors.New("no such passkey")
+
 // adminGrantRefusal holds a grant already issued (a refresh token, a Kerberos
 // ticket, an SSH certificate: everything refused() guards) to the same rule as a
 // sign-in: the key it was bought with must still pass adminKeyCheck. It is nil
@@ -92,8 +96,10 @@ func (s *server) adminKeyCheck(rec *passkeyRecord, backupState bool) *adminKeyRe
 // is refused: it cannot be shown to come from a hardware key, and the
 // administrator signs in again.
 //
-// ⛔ A metadata outage answers outage=true: the caller refuses the use without
-// spending or revoking the grant (a refresh token must survive the outage).
+// ⛔ A metadata outage answers outage=true: the use is refused, and a refresh
+// token is neither spent nor revoked, so it works again after the outage. A
+// one-time grant (an authorization code, a device code) is spent by the
+// exchange that presented it, outage or not: the administrator signs in again.
 func (s *server) adminGrantRefusal(who *person) *adminKeyRefusal {
 	if s.cfg.Local == nil || who.idp != s.cfg.localEntityID() || !s.isAdminLogin(who.username) {
 		return nil
@@ -108,7 +114,7 @@ func (s *server) adminGrantRefusal(who *person) *adminKeyRefusal {
 	if err != nil || !ok {
 		// localAccountGone has judged the row's absence; an unreadable database
 		// is the service's fault, not the grant's.
-		return &adminKeyRefusal{reason: fmt.Errorf("administrator %s: reading the passkey of a grant: %v", who.username, err), outage: err != nil}
+		return &adminKeyRefusal{reason: fmt.Errorf("administrator %s: reading the passkey of a grant: %w", who.username, cmp.Or(err, errPasskeyGone)), outage: err != nil}
 	}
 	return s.adminKeyCheck(rec, false)
 }
