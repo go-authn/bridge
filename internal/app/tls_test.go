@@ -246,6 +246,9 @@ func TestACMEAgainstPebble(t *testing.T) {
 
 	serve := func(key string) (*server, func()) {
 		dir := t.TempDir()
+		if err := os.Chmod(dir, 0o700); err != nil { // whatever the umask
+			t.Fatal(err)
+		}
 		mac := filepath.Join(dir, "mac")
 		os.WriteFile(mac, []byte(key), 0o600)
 		b := &acmeBlock{
@@ -399,6 +402,11 @@ func dnsAnswer(q []byte) []byte {
 // http_listen: challenges there, and everything else sent to https.
 func TestACMEHTTPListener(t *testing.T) {
 	dir := t.TempDir()
+	// t.TempDir follows the umask: under 002 its directory is writable by the
+	// group, and servercert rightly refuses a cache below it.
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
 	b := &acmeBlock{AcceptTermsOfService: true, CacheDir: filepath.Join(dir, "c"), HTTPListen: "127.0.0.1:0"}
 	if err := b.check("https://bridge.example.org"); err != nil {
 		t.Fatal(err)
