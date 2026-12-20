@@ -524,6 +524,35 @@ func TestTheStoreFailingUnderTheRemoval(t *testing.T) {
 			t.Fatalf("%+v", aerr)
 		}
 	})
+	// Reading dave's keys carries out his removals that came due. When the store
+	// refuses that, the administrator's own keys were still read: the answer is
+	// the store failing, not "no such passkey".
+	t.Run("the account's keys cannot be read", func(t *testing.T) {
+		e := newActionsEnv(t)
+		cred := passkeyKey(e.keyOf("alice", yubikeyBio).ID)
+		id := keyOfAuth(e.keyOf("dave", yubikeyBio))
+		due := keyOfAuth(e.keyOf("dave", yubikeyBio))
+		list, err := e.s.passkeys.passkeys("dave")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, r := range list {
+			if r.key()[:16] == due {
+				r.RemoveAt = e.s.now().Add(-time.Hour)
+				if err := e.s.passkeys.savePasskey(r); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		e.sqlExec(`CREATE TRIGGER nodelete BEFORE DELETE ON bridge_state WHEN OLD.kind = '` + kindPasskey + `' BEGIN SELECT RAISE(ABORT, 'refused'); END`)
+		_, aerr := runRemovePasskey(e.s, &gatedAction{Admin: "alice", Action: "remove-passkey", Credential: cred, Params: map[string]string{"login": "dave", "key": id}})
+		if aerr == nil || aerr.status != http.StatusInternalServerError || aerr.msg != "the passkeys could not be read" {
+			t.Fatalf("%+v", aerr)
+		}
+		if out := e.log(); !strings.Contains(out, "account: admin passkeys: reading the passkeys of dave: ") {
+			t.Errorf("the log does not say what failed:\n%s", out)
+		}
+	})
 	t.Run("a delete the store refuses", func(t *testing.T) {
 		e := newActionsEnv(t)
 		id := keyOfAuth(e.keyOf("dave", yubikeyBio))

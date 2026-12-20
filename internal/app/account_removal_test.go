@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -434,6 +435,34 @@ func TestTheNotificationCarriesNoSecretAndIsSigned(t *testing.T) {
 	json.Unmarshal(g.hook.raw[len(g.hook.raw)-1], &last)
 	if !strings.HasPrefix(last.Client, "127.0.0.1") || last.Event != "removal.cancelled" {
 		t.Errorf("include_address: %+v", last)
+	}
+}
+
+// Without a notify block there is nothing to deliver, so an event is logged as
+// such even when no delivery slot is free: it is not a dropped delivery.
+func TestWithoutANotifyBlockNoDeliverySlotIsNeeded(t *testing.T) {
+	g := newGuarded(t, 24*time.Hour)
+	_, phone, _ := g.twoKeys()
+	list, err := g.s.passkeys.passkeys("alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	i := slices.IndexFunc(list, func(r *passkeyRecord) bool { return r.key() == passkeyKey(phone.ID) })
+	if i < 0 {
+		t.Fatal("alice's key is not in the store")
+	}
+	g.settle()
+	g.s.cfg.Notify = nil
+	for range cap(g.s.notifySlots) {
+		g.s.notifySlots <- struct{}{}
+	}
+	g.s.keyEvent("removal.done", "alice", list[i], time.Time{}, "")
+	out := g.log()
+	if want := "account: notify: removal.done alice " + passkeyKey(phone.ID)[:16] + " (no notify block: the audit log and the banner)"; !strings.Contains(out, want) {
+		t.Errorf("the log lacks %q:\n%s", want, out)
+	}
+	if strings.Contains(out, "dropped") {
+		t.Errorf("an event with nothing to deliver was logged as dropped:\n%s", out)
 	}
 }
 
