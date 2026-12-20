@@ -388,6 +388,21 @@ func (s *server) hasOtherAdmin(requester string) bool {
 	return false
 }
 
+// hasApprover is whether the configuration names an administrator the approval
+// of c would accept: neither its requester nor, while c is creator bound, its
+// creator.
+func (s *server) hasApprover(c *storedClient) bool {
+	if s.cfg.Local == nil {
+		return false
+	}
+	for a := range s.cfg.Local.adminSet {
+		if checkOtherThanRequester(c, a, "") == nil {
+			return true
+		}
+	}
+	return false
+}
+
 // hasAdminOtherThan is whether the configuration names an administrator that is
 // neither a nor b.
 func (s *server) hasAdminOtherThan(a, b string) bool {
