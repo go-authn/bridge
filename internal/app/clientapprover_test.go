@@ -81,6 +81,11 @@ func TestTheCreatorOfAnApprovedClientIsAnApprover(t *testing.T) {
 
 // A provider without a local block has no administrator, so no approver.
 func TestHasApproverWithoutALocalBlock(t *testing.T) {
+	defer func() {
+		if r := recover(); r != nil {
+			t.Errorf("hasApprover with no local block panicked: %v", r)
+		}
+	}()
 	s := &server{cfg: &config{}}
 	if s.hasApprover(&storedClient{CreatedBy: "alice"}) {
 		t.Error("an approver with no local block")
