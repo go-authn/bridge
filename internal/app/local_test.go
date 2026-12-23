@@ -227,6 +227,7 @@ func (f *fixture) loginBegin(b *browser, csrf string, hdr ...string) (int, strin
 // loginFields are the form fields of the finish post, as the page's script
 // fills them.
 func (f *fixture) loginFields(a *webauthntest.Authenticator, login, csrf, handle string, challenge []byte, o webauthntest.Options) url.Values {
+	o = f.hardwareFor(login, o)
 	cd, ad, sig := a.Assert(f.s.cfg.rpID(), f.s.cfg.origin(), challenge, o)
 	return url.Values{
 		"csrf": {csrf}, "handle": {handle}, "id": {b64(a.ID)}, "clientDataJSON": {b64(cd)},
