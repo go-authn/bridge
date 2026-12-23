@@ -59,6 +59,7 @@ func selfSigned(t *testing.T, dir, name string, names ...string) (certFile, keyF
 
 func TestACMEConfigRefusals(t *testing.T) {
 	c := newConf(t)
+	makePrivate(t, c.dir)
 	mac := filepath.ToSlash(filepath.Join(c.dir, "mac"))
 	os.WriteFile(mac, []byte("HjudV5qnbreN-n9WyFSH-t4HXuEx_XFen45zuxY-G1h6fr74V3cUM_dVlwQZBWmc\n"), 0o600)
 	bad := filepath.ToSlash(filepath.Join(c.dir, "bad"))
@@ -117,8 +118,8 @@ eab_hmac_key_file = "`+bad+`"`)))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := (&server{cfg: badCfg, log: io.Discard}).publicTLS(); err == nil {
-		t.Error("started with an EAB MAC key that is not base64")
+	if _, _, err := (&server{cfg: badCfg, log: io.Discard}).publicTLS(); err == nil || !strings.Contains(err.Error(), "not base64url") {
+		t.Errorf("an EAB MAC key that is not base64: %v, want a refusal of the key", err)
 	}
 	sc, ok := cfg.certConfig(t.Logf)
 	if !ok || sc.ACME == nil || len(sc.ACME.Domains) != 1 || sc.ACME.Domains[0] != "login.example.org" || sc.ACME.EABKeyID != "kid-1" || !filepath.IsAbs(sc.ACME.CacheDir) || !filepath.IsAbs(sc.ACME.EABHMACKeyFile) {
@@ -232,6 +233,16 @@ func mustAtoi(s string) int {
 
 func fileExists(p string) bool { _, err := os.Stat(p); return err == nil }
 
+// makePrivate sets the mode of a directory that will hold a certificate cache.
+// t.TempDir follows the umask: under 002 the group can write to the directory,
+// and the cache refuses such a parent.
+func makePrivate(t *testing.T, dir string) {
+	t.Helper()
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // A certificate from an ACME CA with External Account Binding, validated
 // over tls-alpn-01 on the listener itself; the same with a wrong MAC key
 // gets nothing.
@@ -246,9 +257,7 @@ func TestACMEAgainstPebble(t *testing.T) {
 
 	serve := func(key string) (*server, func()) {
 		dir := t.TempDir()
-		if err := os.Chmod(dir, 0o700); err != nil { // whatever the umask
-			t.Fatal(err)
-		}
+		makePrivate(t, dir)
 		mac := filepath.Join(dir, "mac")
 		os.WriteFile(mac, []byte(key), 0o600)
 		b := &acmeBlock{
@@ -402,11 +411,7 @@ func dnsAnswer(q []byte) []byte {
 // http_listen: challenges there, and everything else sent to https.
 func TestACMEHTTPListener(t *testing.T) {
 	dir := t.TempDir()
-	// t.TempDir follows the umask: under 002 its directory is writable by the
-	// group, and servercert rightly refuses a cache below it.
-	if err := os.Chmod(dir, 0o700); err != nil {
-		t.Fatal(err)
-	}
+	makePrivate(t, dir)
 	b := &acmeBlock{AcceptTermsOfService: true, CacheDir: filepath.Join(dir, "c"), HTTPListen: "127.0.0.1:0"}
 	if err := b.check("https://bridge.example.org"); err != nil {
 		t.Fatal(err)

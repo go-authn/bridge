@@ -78,7 +78,7 @@ func TestACreateTheChecksRefuseLeavesNothingAndSaysWhy(t *testing.T) {
 // 422 and the row is not written.
 func TestAClientWithoutASecretIsNotRotated(t *testing.T) {
 	e := newActionsEnv(t)
-	id := e.must("create", "", with(goodCreate(), "name", "Public one", "auth", "none"))["id"].(string)
+	id := e.makeActive(with(goodCreate(), "name", "Public one", "auth", "none"))["id"].(string)
 	before := e.state()
 	fp0, _ := e.reg.fingerprint(id)
 	st, body, _ := e.act("rotate", id, nil)
@@ -97,7 +97,7 @@ func TestAClientWithoutASecretIsNotRotated(t *testing.T) {
 // it had, and nothing is recorded.
 func TestARotateThatCannotDrawASecretChangesNothing(t *testing.T) {
 	e := newActionsEnv(t)
-	id := e.must("create", "", goodCreate())["id"].(string)
+	id := e.makeActive(goodCreate())["id"].(string)
 	before := e.state()
 	fp0, _ := e.reg.fingerprint(id)
 	old := randRead
@@ -119,7 +119,7 @@ func TestARotateThatCannotDrawASecretChangesNothing(t *testing.T) {
 // portal's disable would be a way out of it.
 func TestAPendingClientIsNotDisabledFromThePortal(t *testing.T) {
 	e := newActionsEnv(t)
-	id := e.must("create", "", goodCreate())["id"].(string)
+	id := e.makeActive(goodCreate())["id"].(string)
 	if err := e.reg.requarantine(id, "bob"); err != nil {
 		t.Fatal(err)
 	}

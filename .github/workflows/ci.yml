@@ -224,7 +224,10 @@ jobs:
           # what this floor is about.
           pkgs=$(go list ./... | grep -v -e /proto/ -e /cmd/ -e /internal/webbuild | paste -sd, -)
           echo "measuring: $pkgs"
-          go test -coverprofile=cover.out -coverpkg="$pkgs" ./... >/dev/null
+          # -timeout=20m as on the native lanes: the instrumented suite runs
+          # past go test's default ten minutes. The output is kept for a
+          # failing run, which used to end without saying what failed.
+          go test -timeout=20m -coverprofile=cover.out -coverpkg="$pkgs" ./... >cover.log || { cat cover.log; exit 1; }
           go tool cover -func=cover.out
           cov=$(go tool cover -func=cover.out | tail -1 | awk '{print $3}' | tr -d '%')
           echo "coverage: ${cov}%  floor: ${FLOOR}%  standard: 100%"
