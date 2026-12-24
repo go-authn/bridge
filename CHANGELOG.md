@@ -20,6 +20,9 @@ v0.23.6 are described in their [GitHub releases](https://github.com/go-authn/bri
   **Upgrade:** an IdP that still encrypts with AES-CBC can no longer sign its
   users in. Ask its operator to move to
   AES-128-GCM or AES-256-GCM (XML Encryption 1.1).
+- Tests pin that refusal at the bridge's ACS: a signed response encrypted with
+  AES-128-CBC is refused, the same one with AES-128-GCM is accepted, and the
+  SP is built without the CBC opt-in. No change in behaviour.
 - Administrators sign in only with a proven hardware key. At sign-in (local
   login, step-up, client gate) an administrator's key is refused when it has no
   proven model (stored before attestation was required), its model left
