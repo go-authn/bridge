@@ -145,6 +145,12 @@ func newRootCmd(out io.Writer) *cobra.Command {
 				fmt.Fprintln(out, m.checkLine())
 			}
 			fmt.Fprintf(out, "federation    %d IdPs, %d usable here, valid until %s\n", len(md.IdPs), usable, md.ValidUntil.Format(time.RFC3339))
+			if n := len(md.Skipped); n > 0 {
+				fmt.Fprintf(out, "skipped       %d left out of the metadata\n", n)
+				for _, l := range skippedLines(md) {
+					fmt.Fprintf(out, "              %s\n", l)
+				}
+			}
 			if k := cfg.Kerberos; k != nil {
 				// load() already read the CA and the client certificate pair
 				// and parsed validity, so a broken block failed above.

@@ -26,6 +26,7 @@ type fedState struct {
 	lastRefresh time.Time
 	lastErr     error
 	refreshes   map[string]uint64 // "ok", "failed"
+	skipped     []string          // saml.Metadata.Skipped, as last logged
 }
 
 // refreshMetadata fetches the federation's metadata once and records how it went.
@@ -43,7 +44,22 @@ func (s *server) refreshMetadata(ctx context.Context) error {
 	}
 	s.fedState.lastRefresh, s.fedState.lastErr = s.now(), nil
 	s.fedState.refreshes["ok"]++
+	s.logSkipped(s.fed.Metadata())
 	return nil
+}
+
+// logSkipped says what the metadata just fetched has that saml left out, when
+// it is not what was said last time: the same list every few hours would bury
+// the change that matters. The caller holds fedState.mu.
+func (s *server) logSkipped(md *saml.Metadata) {
+	if md == nil || slices.Equal(md.Skipped, s.fedState.skipped) {
+		return
+	}
+	s.fedState.skipped = md.Skipped
+	s.logf("metadata: %d left out", len(md.Skipped))
+	for _, l := range skippedLines(md) {
+		s.logf("metadata: left out: %s", l)
+	}
 }
 
 // refreshLoop refreshes at three quarters of the metadata's cacheDuration,

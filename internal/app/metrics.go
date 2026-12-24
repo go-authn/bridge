@@ -113,6 +113,7 @@ func (s *server) collect(w *endpoint.Writer) {
 	if md := s.fed.Metadata(); md != nil {
 		w.Gauge("bridge_metadata_valid_until_timestamp_seconds", "When the federation stops vouching for the metadata in use.", endpoint.S(float64(md.ValidUntil.Unix())))
 		w.Gauge("bridge_metadata_idps", "SAML 2.0 identity providers in the metadata in use.", endpoint.S(float64(len(md.IdPs))))
+		w.Gauge("bridge_metadata_skipped", "What was left out of the metadata in use: an identity provider, or one of its signing certificates.", endpoint.S(float64(len(md.Skipped))))
 	}
 	// A failed notice of a client change is noted here, not in /readyz: the
 	// provider still serves, and an endpoint that fails its readiness for a mail
