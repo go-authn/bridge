@@ -5,6 +5,13 @@ v0.23.6 are described in their [GitHub releases](https://github.com/go-authn/bri
 
 ## Unreleased
 
+- What is left out of the federation's metadata is now reported (go-authn/saml's
+  `Metadata.Skipped`: an identity provider described twice or with no usable
+  signing certificate, a certificate that does not parse, an entity ID that is
+  too long). The log names each, at start and when the list changes;
+  `authn-bridge check` adds a `skipped` block; `/metrics` has
+  `bridge_metadata_skipped`. At most 20 are written out, then how many more.
+
 - go-authn/saml v0.9.0 to v0.10.2. An encrypted assertion whose content cipher
   is AES-CBC is now refused, even when it is signed (saml v0.10.0); AES-GCM is
   unchanged, and so are signed assertions that are not encrypted. An IdP whose

@@ -1117,6 +1117,15 @@ A refresh is never scheduled past half of what remains of that validity, and
 with no valid metadata left, it is retried within a minute, backing off to an
 hour.
 
+One member's mistake does not take the other institutions away: an identity
+provider described twice, or none of whose signing certificates parses, or
+whose entity ID is longer than 1024 characters, is left out, and so is a single
+certificate that does not parse. Nothing is left out silently: the log names
+each, at start and when the list changes, `authn-bridge check` lists them under
+`skipped`, and `bridge_metadata_skipped` counts them. An institution your users
+do not find is worth looking for there. At most 20 are written out, then how
+many more.
+
 And at configuration time: an issuer that is not https, a salt under 32 bytes,
 an RSA key under 2048 bits, a code lifetime over ten minutes, a client secret
 somebody can guess, a redirect over cleartext http, a restricted IdP list
