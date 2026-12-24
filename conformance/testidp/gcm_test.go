@@ -26,7 +26,24 @@ import (
 	dsig "github.com/russellhaering/goxmldsig"
 )
 
-var errForced = errors.New("forced")
+var (
+	errForced = errors.New("forced")
+	// errLater is what the step AFTER a forced failure returns: getting it
+	// means the guard on the forced failure let the call go on.
+	errLater = errors.New("a later step ran")
+)
+
+// noPanic runs f, failing the test by assertion if f panics: a refused
+// input must come back as an error, never as a crash.
+func noPanic[T any](t *testing.T, f func() T) (v T) {
+	t.Helper()
+	defer func() {
+		if r := recover(); r != nil {
+			t.Fatalf("panicked instead of returning: %v", r)
+		}
+	}()
+	return f()
+}
 
 func newRSA(t *testing.T) (*rsa.PrivateKey, *x509.Certificate) {
 	t.Helper()
@@ -143,9 +160,14 @@ func TestAES128GCMPassesOnFailures(t *testing.T) {
 	cases := map[string]func(){
 		"cipher": func() {
 			newCipher = func([]byte) (cipher.Block, error) { return nil, errForced }
+			newGCM = func(cipher.Block) (cipher.AEAD, error) { return nil, errLater }
 		},
 		"gcm": func() {
-			newGCM = func(cipher.Block) (cipher.AEAD, error) { return nil, errForced }
+			newGCM = func(b cipher.Block) (cipher.AEAD, error) {
+				a, _ := cipher.NewGCM(b)
+				return a, errForced
+			}
+			randRead = func([]byte) (int, error) { return 0, errLater }
 		},
 		"iv": func() {
 			randRead = func([]byte) (int, error) { return 0, errForced }
@@ -155,7 +177,11 @@ func TestAES128GCMPassesOnFailures(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			restoreSeams(t)
 			force()
-			if _, err := (aes128GCM{}).Encrypt(make([]byte, 16), []byte("x"), nil); !errors.Is(err, errForced) {
+			err := noPanic(t, func() error {
+				_, err := (aes128GCM{}).Encrypt(make([]byte, 16), []byte("x"), nil)
+				return err
+			})
+			if !errors.Is(err, errForced) {
 				t.Fatalf("err = %v, want the forced one", err)
 			}
 		})
@@ -163,8 +189,8 @@ func TestAES128GCMPassesOnFailures(t *testing.T) {
 }
 
 func restoreSeams(t *testing.T) {
-	s, w, c, g, r := signEnveloped, serialize, newCipher, newGCM, randRead
-	t.Cleanup(func() { signEnveloped, serialize, newCipher, newGCM, randRead = s, w, c, g, r })
+	s, w, e, c, g, r := signEnveloped, serialize, encrypt, newCipher, newGCM, randRead
+	t.Cleanup(func() { signEnveloped, serialize, encrypt, newCipher, newGCM, randRead = s, w, e, c, g, r })
 }
 
 // request is an AuthnRequest from an SP publishing kds, as crewjam's
@@ -237,17 +263,29 @@ func TestMakeAssertionEncryptsToTheSPKey(t *testing.T) {
 }
 
 func TestMakeAssertionSignsOnlyWithoutAnSPKey(t *testing.T) {
+	restoreSeams(t)
+	encrypt = func(xmlenc.RSA, interface{}, []byte, []byte) (*etree.Element, error) {
+		t.Error("encrypted with no SP encryption certificate")
+		return etree.NewElement("xenc:EncryptedData"), nil
+	}
 	_, other := newRSA(t)
 	req := request(t, keyDescriptor("signing", other), cj.KeyDescriptor{Use: "encryption"})
-	if err := maker(t).MakeAssertion(req, session); err != nil {
+	if err := noPanic(t, func() error { return maker(t).MakeAssertion(req, session) }); err != nil {
 		t.Fatal(err)
 	}
 	signedAssertion(t, req.AssertionEl)
 }
 
+// failingMaker makes a whole assertion, then reports a failure: a maker
+// that ignored the failure would go on to sign and encrypt it.
 type failingMaker struct{}
 
-func (failingMaker) MakeAssertion(*cj.IdpAuthnRequest, *cj.Session) error { return errForced }
+func (failingMaker) MakeAssertion(req *cj.IdpAuthnRequest, s *cj.Session) error {
+	if err := (cj.DefaultAssertionMaker{}).MakeAssertion(req, s); err != nil {
+		return err
+	}
+	return errForced
+}
 
 func TestMakeAssertionPassesOnFailures(t *testing.T) {
 	_, spCert := newRSA(t)
@@ -258,17 +296,21 @@ func TestMakeAssertionPassesOnFailures(t *testing.T) {
 	ecCert := selfSigned(t, ecKey.Public(), ecKey)
 	bad := cj.KeyDescriptor{Use: "encryption", KeyInfo: cj.KeyInfo{X509Data: cj.X509Data{X509Certificates: []cj.X509Certificate{{Data: "not base64!"}}}}}
 
+	var corrupt base64.CorruptInputError
 	cases := []struct {
 		name  string
 		kds   []cj.KeyDescriptor
 		force func(*gcmAssertions)
 		want  error
+		as    interface{}
 	}{
 		{name: "base maker", kds: []cj.KeyDescriptor{keyDescriptor("encryption", spCert)},
 			force: func(g *gcmAssertions) { g.base = failingMaker{} }, want: errForced},
 		{name: "signing", kds: []cj.KeyDescriptor{keyDescriptor("encryption", spCert)},
 			force: func(*gcmAssertions) {
-				signEnveloped = func(*dsig.SigningContext, *etree.Element) (*etree.Element, error) { return nil, errForced }
+				// The element comes back too, so ignoring the error would
+				// go on and encrypt it.
+				signEnveloped = func(_ *dsig.SigningContext, el *etree.Element) (*etree.Element, error) { return el, errForced }
 			}, want: errForced},
 		{name: "signature not last", kds: []cj.KeyDescriptor{keyDescriptor("encryption", spCert)},
 			force: func(*gcmAssertions) {
@@ -277,10 +319,18 @@ func TestMakeAssertionPassesOnFailures(t *testing.T) {
 					return el, nil
 				}
 			}},
-		{name: "certificate base64", kds: []cj.KeyDescriptor{bad}, force: func(*gcmAssertions) {}},
+		// The base64 error itself: the bytes decoded before the bad one
+		// would fail x509 parsing too, for another reason.
+		{name: "certificate base64", kds: []cj.KeyDescriptor{bad}, force: func(*gcmAssertions) {}, as: &corrupt},
 		{name: "serialise", kds: []cj.KeyDescriptor{keyDescriptor("encryption", spCert)},
 			force: func(*gcmAssertions) {
 				serialize = func(*etree.Document) ([]byte, error) { return nil, errForced }
+			}, want: errForced},
+		{name: "encrypt", kds: []cj.KeyDescriptor{keyDescriptor("encryption", spCert)},
+			force: func(*gcmAssertions) {
+				encrypt = func(xmlenc.RSA, interface{}, []byte, []byte) (*etree.Element, error) {
+					return etree.NewElement("xenc:EncryptedData"), errForced
+				}
 			}, want: errForced},
 		{name: "non-RSA SP key", kds: []cj.KeyDescriptor{keyDescriptor("encryption", ecCert)}, force: func(*gcmAssertions) {}},
 	}
@@ -290,8 +340,8 @@ func TestMakeAssertionPassesOnFailures(t *testing.T) {
 			g := maker(t)
 			c.force(&g)
 			req := request(t, c.kds...)
-			err := g.MakeAssertion(req, session)
-			if err == nil || (c.want != nil && !errors.Is(err, c.want)) {
+			err := noPanic(t, func() error { return g.MakeAssertion(req, session) })
+			if err == nil || (c.want != nil && !errors.Is(err, c.want)) || (c.as != nil && !errors.As(err, c.as)) {
 				t.Fatalf("err = %v, want %v", err, c.want)
 			}
 			if req.AssertionEl != nil {
@@ -302,8 +352,15 @@ func TestMakeAssertionPassesOnFailures(t *testing.T) {
 }
 
 func TestEncryptionCertOfNoDescriptor(t *testing.T) {
-	cert, err := encryptionCert(nil)
-	if cert != nil || err != nil {
+	type result struct {
+		cert *x509.Certificate
+		err  error
+	}
+	r := noPanic(t, func() result {
+		cert, err := encryptionCert(nil)
+		return result{cert, err}
+	})
+	if cert, err := r.cert, r.err; cert != nil || err != nil {
 		t.Fatalf("encryptionCert(nil) = %v, %v", cert, err)
 	}
 }

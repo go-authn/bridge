@@ -333,11 +333,12 @@ type gcmAssertions struct {
 	cert *x509.Certificate
 }
 
-// Calls that cannot fail with what testidp gives them, held here so a test
-// can make them fail and reach the error path behind each.
+// Calls held here so a test can make them fail, or answer otherwise, and
+// reach the path behind each; most cannot fail with what testidp gives them.
 var (
 	signEnveloped = (*dsig.SigningContext).SignEnveloped
 	serialize     = (*etree.Document).WriteToBytes
+	encrypt       = xmlenc.RSA.Encrypt
 	newCipher     = aes.NewCipher
 	newGCM        = cipher.NewGCM
 	randRead      = rand.Read
@@ -376,7 +377,7 @@ func (g gcmAssertions) MakeAssertion(req *cj.IdpAuthnRequest, s *cj.Session) err
 	enc := xmlenc.OAEP()
 	enc.BlockCipher = aes128GCM{}
 	enc.DigestMethod = &xmlenc.SHA1
-	data, err := enc.Encrypt(cert, plain, nil)
+	data, err := encrypt(enc, cert, plain, nil)
 	if err != nil {
 		return err
 	}
