@@ -1098,7 +1098,7 @@ dark, in Chrome (`TestPageScreenshots`) and keeps the PNGs as the
 | an IdP response delivered **into another browser** | the login is found through a cookie, not through the RelayState the response carries -- otherwise anybody could log somebody else in as themselves |
 | an IdP that releases **no persistent identifier** | nobody could be recognised twice |
 | a **username with a comma, a space, a quote or a control character**, for an SSH or X.509 certificate | sshd reads `principals="a,b"` and AuthorizedPrincipalsFile entries as lists: one such name is two |
-| everything [go-authn/saml](https://github.com/go-authn/saml#what-it-refuses) refuses | unsigned or SHA-1 assertions, several assertions, replay, foreign scopes, unauthenticated CBC... |
+| everything [go-authn/saml](https://github.com/go-authn/saml#what-it-refuses) refuses | unsigned or SHA-1 assertions, several assertions, replay, foreign scopes, AES-CBC encryption (signed or not)... |
 
 These are tested end to end, through the ACS, with crafted responses
 (`internal/app/attack_test.go`): the signature-wrapping layouts XSW1 to XSW8
