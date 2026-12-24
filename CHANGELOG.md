@@ -5,6 +5,14 @@ v0.23.6 are described in their [GitHub releases](https://github.com/go-authn/bri
 
 ## Unreleased
 
+- go-authn/saml v0.9.0 to v0.10.2. An encrypted assertion whose content cipher
+  is AES-CBC is now refused, even when it is signed (saml v0.10.0); AES-GCM is
+  unchanged, and so are signed assertions that are not encrypted. An IdP whose
+  entity ID exceeds the schema's 1024 characters is left out of the federation
+  (saml v0.10.2).
+  **Upgrade:** an IdP that still encrypts with AES-CBC can no longer sign its
+  users in. Ask its operator to move to
+  AES-128-GCM or AES-256-GCM (XML Encryption 1.1).
 - Administrators sign in only with a proven hardware key. At sign-in (local
   login, step-up, client gate) an administrator's key is refused when it has no
   proven model (stored before attestation was required), its model left
