@@ -14,7 +14,7 @@ On one Docker network:
 |---|---|
 | `server`, `nginx`, `mongodb` | the suite, from its published images, at a pinned release |
 | `bridge` | the bridge, TLS on a throwaway self-signed certificate |
-| `idp` | `testidp`: crewjam/saml's IdP for one person, logging in as an IdP does: a session cookie, a login page without one or on ForceAuthn, NoPassive to IsPassive without one; its metadata scoped, wrapped and signed like a federation's |
+| `idp` | `testidp`: crewjam/saml's IdP for one person, logging in as an IdP does: a session cookie, a login page without one or on ForceAuthn, NoPassive to IsPassive without one; its assertions signed, then encrypted with AES-128-GCM as the bridge's SP metadata asks (crewjam encrypts with AES-CBC, which the bridge refuses); its metadata scoped, wrapped and signed like a federation's |
 | `admin` | grpcurl on the bridge's admin socket: the operator's side of a CAEP event, which the SSF plan asks to be "triggered on the transmitter side" |
 
 `driver` talks to the suite's REST API as the suite's own `run-test-plan.py`
