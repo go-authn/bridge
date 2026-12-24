@@ -67,7 +67,7 @@ func main() {
 		MetadataURL:             *b.JoinPath("metadata"),
 		SSOURL:                  *b.JoinPath("sso"),
 		SignatureMethod:         dsig.RSASHA256SignatureMethod,
-		AssertionMaker:          gcmAssertions{key: key, cert: cert},
+		AssertionMaker:          gcmAssertions{base: cj.DefaultAssertionMaker{}, key: key, cert: cert},
 		ServiceProviderProvider: sps,
 		SessionProvider: &sessions{key: key, cert: cert, entity: b.JoinPath("metadata").String(), person: cj.Session{
 			ID:                     "conformance",
@@ -328,15 +328,26 @@ func signer(key *rsa.PrivateKey, cert *x509.Certificate) *dsig.SigningContext {
 // (identity_provider.go:892), which the bridge refuses, and its own GCM
 // encrypter cannot stand in: it seals a zeroed buffer under a nil nonce.
 type gcmAssertions struct {
+	base cj.AssertionMaker
 	key  *rsa.PrivateKey
 	cert *x509.Certificate
 }
 
+// Calls that cannot fail with what testidp gives them, held here so a test
+// can make them fail and reach the error path behind each.
+var (
+	signEnveloped = (*dsig.SigningContext).SignEnveloped
+	serialize     = (*etree.Document).WriteToBytes
+	newCipher     = aes.NewCipher
+	newGCM        = cipher.NewGCM
+	randRead      = rand.Read
+)
+
 func (g gcmAssertions) MakeAssertion(req *cj.IdpAuthnRequest, s *cj.Session) error {
-	if err := (cj.DefaultAssertionMaker{}).MakeAssertion(req, s); err != nil {
+	if err := g.base.MakeAssertion(req, s); err != nil {
 		return err
 	}
-	signed, err := signer(g.key, g.cert).SignEnveloped(req.Assertion.Element())
+	signed, err := signEnveloped(signer(g.key, g.cert), req.Assertion.Element())
 	if err != nil {
 		return err
 	}
@@ -358,7 +369,7 @@ func (g gcmAssertions) MakeAssertion(req *cj.IdpAuthnRequest, s *cj.Session) err
 	}
 	doc := etree.NewDocument()
 	doc.SetRoot(el)
-	plain, err := doc.WriteToBytes()
+	plain, err := serialize(doc)
 	if err != nil {
 		return err
 	}
@@ -426,16 +437,16 @@ func (aes128GCM) Encrypt(key interface{}, plaintext []byte, _ []byte) (*etree.El
 	if !ok || len(k) != 16 {
 		return nil, errors.New("testidp: aes128-gcm wants a 16-byte key")
 	}
-	block, err := aes.NewCipher(k)
+	block, err := newCipher(k)
 	if err != nil {
 		return nil, err
 	}
-	aead, err := cipher.NewGCM(block)
+	aead, err := newGCM(block)
 	if err != nil {
 		return nil, err
 	}
 	iv := make([]byte, aead.NonceSize())
-	if _, err := rand.Read(iv); err != nil {
+	if _, err := randRead(iv); err != nil {
 		return nil, err
 	}
 	ed := etree.NewElement("xenc:EncryptedData")
