@@ -1121,10 +1121,13 @@ One member's mistake does not take the other institutions away: an identity
 provider described twice, or none of whose signing certificates parses, or
 whose entity ID is longer than 1024 characters, is left out, and so is a single
 certificate that does not parse. Nothing is left out silently: the log names
-each, at start and when the list changes, `authn-bridge check` lists them under
-`skipped`, and `bridge_metadata_skipped` counts them. An institution your users
-do not find is worth looking for there. At most 20 are written out, then how
-many more.
+it, at start and when the list changes, `authn-bridge check` lists it under
+`skipped`, and `bridge_metadata_skipped` counts those lines. The certificates of
+one entity that do not parse share one line, which gives the first reason and
+says how many more; an identity provider left out for it has a second line
+saying so. The number is therefore not a number of certificates. An institution
+your users do not find is worth looking for there. At most 20 lines are written
+out, then how many more.
 
 And at configuration time: an issuer that is not https, a salt under 32 bytes,
 an RSA key under 2048 bits, a code lifetime over ten minutes, a client secret
