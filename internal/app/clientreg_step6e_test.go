@@ -210,8 +210,11 @@ func TestANotifyToAddressThatCannotBeToldIsSaid(t *testing.T) {
 // widening is a creation, and a creation waits for a second administrator. A new
 // action that edits a client must therefore be written with the same two-admin
 // rule, and this list is where it is noticed.
+//
+// remove-passkey is listed without that rule because it edits no client: it takes
+// a login and a key, and only takes access away from an account.
 func TestNoActionWidensAStoredClientWithoutAThoughtOutRule(t *testing.T) {
-	want := []string{"approve", "create", "delete", "disable", "enable", "reject", "rotate"}
+	want := []string{"approve", "create", "delete", "disable", "enable", "reject", "remove-passkey", "rotate"}
 	var got []string
 	for name, spec := range defaultClientActions() {
 		got = append(got, name)
