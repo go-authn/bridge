@@ -65,12 +65,17 @@ func samplePages() map[string]map[string]any {
 		"clientdetail": {"CSRF": "sample-csrf", "C": clientView{ID: "bc-aaaaaaaaaaaaaaaaaaaaaaaaaa", Name: "Lab notebook", Source: "portal", Status: clientActive,
 			WithinCeiling: true, CreatedBy: "amartin", Created: "2026-11-16 10:00 UTC", Review: "2027-11-16 10:00 UTC", Auth: "none",
 			Redirects: []string{"https://notebook.example.org/cb"}, Scopes: []string{"openid", "email"}, Accounts: []string{"local"}}},
-		"accountopen":        {"Handle": "sample-handle"},
-		"account-signed":     signed(true),
-		"account-federated":  signed(false),
-		"account-stepup":     {"Signed": false, "Passkey": true},
-		"account-stepup-fed": {"Signed": false, "Passkey": false},
-		"account-done":       {"Signed": false, "Passkey": true, "Done": true},
+		"adminpasskeys": {"CSRF": "sample-csrf", "Accounts": []adminAccountRow{
+			{Login: "alice", Keys: []adminKeyRow{{Key: "0123456789abcdef", Created: "2026-11-02 09:14 UTC", LastUsed: "2026-11-18 08:02 UTC", Model: "Example Key 5", Backup: true, Blocked: true}}},
+			{Login: "bob", Keys: []adminKeyRow{{Key: "fedcba9876543210", Created: "2026-11-10 17:40 UTC", Unproven: true}, {Key: "00112233445566ff", Created: "2026-11-11 10:00 UTC", Model: "Example Key 5", Pending: true}}},
+		}},
+		"adminpasskeys-empty": {"CSRF": "sample-csrf", "Accounts": []adminAccountRow(nil)},
+		"accountopen":         {"Handle": "sample-handle"},
+		"account-signed":      signed(true),
+		"account-federated":   signed(false),
+		"account-stepup":      {"Signed": false, "Passkey": true},
+		"account-stepup-fed":  {"Signed": false, "Passkey": false},
+		"account-done":        {"Signed": false, "Passkey": true, "Done": true},
 	}
 }
 
@@ -81,6 +86,8 @@ func templateOf(sample string) string {
 		return "home"
 	case "choose-empty":
 		return "choose"
+	case "adminpasskeys-empty":
+		return "adminpasskeys"
 	case "locallogin-error":
 		return "locallogin"
 	case "device-error":

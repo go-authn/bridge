@@ -99,8 +99,13 @@ type keyEvent struct {
 	Key       string `json:"key"`
 	Effective string `json:"effective,omitempty"` // removal.requested: when the key goes
 	Client    string `json:"client"`              // "ipv4", "ipv6", "unknown", or the address when configured
+	By        string `json:"by,omitempty"`        // the administrator who removed the key; "" when the holder did, or the delay ran out
 	Link      string `json:"link"`                // the account page
 }
+
+// keyEventMarshal encodes an event for the webhook; a variable so that a test
+// can make the encoding fail.
+var keyEventMarshal = json.Marshal
 
 // addrFamily is "ipv4", "ipv6" or "unknown".
 func addrFamily(addr string) string {
@@ -135,9 +140,16 @@ func (s *server) localMail(login string) string {
 // keyEvent reports an event about an account's keys. addr is the client's
 // address, "" when no request caused it (a removal that came due).
 func (s *server) keyEvent(kind, login string, rec *passkeyRecord, effective time.Time, addr string) {
+	s.keyEventBy(kind, login, rec, effective, addr, "")
+}
+
+// keyEventBy is keyEvent for an action an administrator took on login's keys:
+// by names the administrator, and addr is the administrator's address, so a
+// receiver tells it apart from the holder's own action.
+func (s *server) keyEventBy(kind, login string, rec *passkeyRecord, effective time.Time, addr, by string) {
 	ev := keyEvent{
 		Event: kind, Time: s.now().UTC().Format(time.RFC3339), Issuer: s.cfg.Issuer, Login: login,
-		Mail: s.localMail(login), Key: rec.key()[:16], Client: addrFamily(addr), Link: s.cfg.Issuer + "/account",
+		Mail: s.localMail(login), Key: rec.key()[:16], Client: addrFamily(addr), By: by, Link: s.cfg.Issuer + "/account",
 	}
 	if !effective.IsZero() {
 		ev.Effective = effective.UTC().Format(time.RFC3339)
@@ -150,7 +162,7 @@ func (s *server) keyEvent(kind, login string, rec *passkeyRecord, effective time
 		s.logf("account: notify: %s %s %s (no notify block: the audit log and the banner)", kind, login, ev.Key)
 		return
 	}
-	body, err := json.Marshal(ev)
+	body, err := keyEventMarshal(ev)
 	if err != nil {
 		s.logf("account: notify: %v", err)
 		return
@@ -212,12 +224,17 @@ func (s *server) deliver(n *notifyBlock, body []byte) error {
 // findPasskey is the credential of login whose row key starts with prefix (at
 // least eight characters, and unique among the login's).
 func (s *passkeyStore) findPasskey(login, prefix string) (*passkeyRecord, error) {
-	if len(prefix) < 8 {
-		return nil, errors.New("give at least the first 8 characters of the ID")
-	}
 	list, err := s.passkeys(login)
 	if err != nil {
 		return nil, err
+	}
+	return pickPasskey(list, login, prefix)
+}
+
+// pickPasskey is findPasskey in a list of login's keys already read.
+func pickPasskey(list []*passkeyRecord, login, prefix string) (*passkeyRecord, error) {
+	if len(prefix) < 8 {
+		return nil, errors.New("give at least the first 8 characters of the ID")
 	}
 	var hit []*passkeyRecord
 	for _, r := range list {

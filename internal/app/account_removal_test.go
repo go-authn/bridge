@@ -5,12 +5,14 @@ package app
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -387,7 +389,11 @@ func TestTheNotificationCarriesNoSecretAndIsSigned(t *testing.T) {
 	if len(g.hook.events) != 2 {
 		t.Fatalf("%d events, want 2 (added, requested)", len(g.hook.events))
 	}
+	// The two deliveries are concurrent: take the request by name, not by position.
 	ev := g.hook.events[1]
+	if g.hook.events[0].Event == "removal.requested" {
+		ev = g.hook.events[0]
+	}
 	if ev.Event != "removal.requested" || ev.Login != "alice" || ev.Mail != "alice@mesocentre.example" || ev.Key != passkeyKey(phone.ID)[:16] ||
 		ev.Link != g.s.cfg.Issuer+"/account" || ev.Issuer != g.s.cfg.Issuer || ev.Effective == "" || ev.Time == "" {
 		t.Errorf("the event: %+v", ev)
@@ -432,6 +438,34 @@ func TestTheNotificationCarriesNoSecretAndIsSigned(t *testing.T) {
 	}
 }
 
+// Without a notify block there is nothing to deliver, so an event is logged as
+// such even when no delivery slot is free: it is not a dropped delivery.
+func TestWithoutANotifyBlockNoDeliverySlotIsNeeded(t *testing.T) {
+	g := newGuarded(t, 24*time.Hour)
+	_, phone, _ := g.twoKeys()
+	list, err := g.s.passkeys.passkeys("alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	i := slices.IndexFunc(list, func(r *passkeyRecord) bool { return r.key() == passkeyKey(phone.ID) })
+	if i < 0 {
+		t.Fatal("alice's key is not in the store")
+	}
+	g.settle()
+	g.s.cfg.Notify = nil
+	for range cap(g.s.notifySlots) {
+		g.s.notifySlots <- struct{}{}
+	}
+	g.s.keyEvent("removal.done", "alice", list[i], time.Time{}, "")
+	out := g.log()
+	if want := "account: notify: removal.done alice " + passkeyKey(phone.ID)[:16] + " (no notify block: the audit log and the banner)"; !strings.Contains(out, want) {
+		t.Errorf("the log lacks %q:\n%s", want, out)
+	}
+	if strings.Contains(out, "dropped") {
+		t.Errorf("an event with nothing to deliver was logged as dropped:\n%s", out)
+	}
+}
+
 // Without a notify block the audit log and the banner are what there is, and
 // nothing breaks; a webhook that fails is logged, without its URL.
 func TestWithoutANotifyBlockTheLogIsTheFallback(t *testing.T) {
@@ -461,6 +495,40 @@ func TestWithoutANotifyBlockTheLogIsTheFallback(t *testing.T) {
 	out = g.log()
 	if !strings.Contains(out, "the webhook answered 500") || strings.Contains(out, "token-in-the-path") {
 		t.Errorf("a failing webhook:\n%s", out)
+	}
+}
+
+// An event that cannot be encoded is logged and not sent: without the refusal
+// the webhook would receive an empty body under a valid signature. The request
+// that caused the event is done all the same.
+func TestANotificationThatCannotBeEncodedIsLoggedAndNotSent(t *testing.T) {
+	g := newGuarded(t, 24*time.Hour)
+	_, phone, s := g.twoKeys()
+	g.settle()
+	before := len(g.hook.kinds())
+
+	old := keyEventMarshal
+	t.Cleanup(func() { keyEventMarshal = old })
+	keyEventMarshal = func(any) ([]byte, error) { return nil, errors.New("no encoding") }
+	if st, body := g.reqPost(s, "/account/remove", phone); st != http.StatusOK || !g.pending(phone) {
+		t.Fatalf("the removal itself: %d %s", st, body)
+	}
+	g.settle()
+	if k := g.hook.kinds(); len(k) != before {
+		t.Errorf("the webhook received an event that was not encoded: %v", k)
+	}
+	if out := g.log(); !strings.Contains(out, "account: notify: no encoding") {
+		t.Errorf("the log does not say why nothing was sent:\n%s", out)
+	}
+
+	// The control: with the encoding back, the next event is delivered.
+	keyEventMarshal = old
+	if st, _ := g.reqPost(s, "/account/removal/cancel", phone); st != http.StatusOK {
+		t.Fatal(st)
+	}
+	g.settle()
+	if k := g.hook.kinds(); len(k) != before+1 || k[len(k)-1] != "removal.cancelled" {
+		t.Errorf("control: the events are %v", k)
 	}
 }
 

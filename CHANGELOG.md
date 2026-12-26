@@ -79,6 +79,20 @@ v0.23.6 are described in their [GitHub releases](https://github.com/go-authn/bri
   another one of its entity IDs, or the local accounts', followed by `!` is no
   longer allowed to log people in, the same ambiguity the configuration check
   refuses among the IdPs it lists.
+- An administrator removes another account's passkey from the web portal:
+  `/account/clients/passkeys` lists every local account's passkeys (ID, created,
+  last used, proved model or "model not proved", backup-eligible) with a Remove
+  button, the action `remove-passkey` of the per-action WebAuthn gate. Same store
+  function as `local-account remove-passkey`; immediate; logged and audited with
+  the administrator, the account and the key; the holder is mailed, and the
+  mail names the administrator and says such a removal cannot be undone. The page
+  refuses an administrator's own last passkey that can pass the gate (409): a key
+  never proved, or of a model no longer allowed, does not count. A removal
+  signed with a key the administrator no longer holds (removed between the
+  signature and the removal) is refused (409). The listing reads the passkey
+  table once, not once per account. The webhook's `removal.done` event of such
+  a removal carries `by`, the administrator's login; the confirm dialog names
+  the key and the account. The command has no such guard.
 - The `branding` block takes a background photo (`background_file`, JPEG, PNG
   or WebP, 2 MiB and 4096 px at most, header decoded at load, with a required
   `background_credit` shown in the footer) and up to 8 `link` blocks shown in

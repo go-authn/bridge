@@ -200,8 +200,10 @@ notify {
 
 Each key added, removal requested, cancelled or done is one POST of a JSON event
 (`event`, `time`, `login`, `mail`, `key` (16 characters), `effective`, `client`,
-`link`), signed in `X-Bridge-Signature: sha256=<hex>` over the body. Without a
-`notify` block the audit log lines and the banner remain.
+`link`), signed in `X-Bridge-Signature: sha256=<hex>` over the body. A removal
+done by an administrator from the portal also carries `by`, the administrator's
+login, and `client` is then the administrator's. Without a `notify` block the
+audit log lines and the banner remain.
 
 Create the accounts file empty, owned by root and readable by the service's
 group, name it in the configuration together with the state database, then
@@ -248,7 +250,12 @@ follows the browser's prompt. The part after `#` never reaches a log or a
 stored only as a hash. `local-account invite alice` again adds a key (a second
 device); `revoke-invite` cancels one not yet used; `passkeys alice` lists the
 keys (ID, created, last used, backup-eligible) and `remove-passkey alice <id>`
-removes one -- and with it the tokens and codes that key bought.
+removes one -- and with it the tokens and codes that key bought. An
+administrator can do the same from the web portal, `/account/clients/passkeys`
+(each key's ID, dates, proved model, and a Remove button behind the per-action
+passkey gate; the holder is mailed a notice). The page refuses an administrator's
+own last passkey that can pass the gate (attested, of an allowed model): keys
+that were never proved do not count. The command, run on the host, does not.
 
 `--group` takes a value under `scope` (`urn:geant:<scope>:...`,
 `urn:mace:<scope>:...` or `https://<host under scope>/...`); another is

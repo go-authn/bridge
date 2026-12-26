@@ -1,0 +1,22 @@
+{{define "adminpasskeys"}}{{template "head" .}}
+<section class="surface p-6 sm:p-8" aria-labelledby="t">
+<h1 id="t" class="text-2xl font-semibold tracking-tight">{{t "ap.title"}}</h1>
+<p class="muted mt-2">{{t "ap.p"}}</p>
+</section>
+<div id="cg" data-csrf="{{.CSRF}}" data-waiting="{{t "cg.waiting"}}" data-cancelled="{{t "cg.cancelled"}}" data-failed="{{t "cg.failed"}}" data-unsupported="{{t "cg.unsupported"}}" data-done="{{t "cg.done"}}">
+{{range .Accounts}}<section class="surface p-5 sm:p-6" aria-labelledby="h-{{.Login}}">
+<h2 id="h-{{.Login}}" class="text-lg font-semibold">{{.Login}}</h2>
+<ul class="rows mt-3">{{$login := .Login}}{{range .Keys}}<li class="py-2">
+<code>{{.Key}}</code> · {{t "keys.created"}} {{.Created}} · {{if .LastUsed}}{{t "keys.lastused"}} {{.LastUsed}}{{else}}{{t "keys.never"}}{{end}} · {{if .Unproven}}{{t "ap.unproven"}}{{else}}{{.Model}}{{end}}{{if .Backup}} · {{t "keys.backup"}}{{end}}{{if .Pending}} · {{t "ap.pending"}}{{end}}
+{{if .Blocked}}<span class="muted">{{t "ap.last"}}</span>{{else}}<form data-gate data-action="remove-passkey" data-confirm="{{tf "ap.confirm" .Key $login}}" class="mt-2">
+<input type="hidden" name="login" value="{{$login}}"><input type="hidden" name="key" value="{{.Key}}">
+<button type="submit" class="btn-outline">{{t "ap.remove"}}</button>
+</form>{{end}}
+</li>{{end}}</ul>
+</section>
+{{else}}<section class="surface p-5 sm:p-6"><p class="muted">{{t "ap.none"}}</p></section>{{end}}
+<p id="cg-status" role="status" aria-live="polite" class="muted mt-3 min-h-[1.25rem]"></p>
+</div>
+<script src="gate.js"></script>
+<p class="mt-2"><a href="../clients" class="btn-outline">{{t "cli.back"}}</a></p>
+{{template "foot" .}}{{end}}
