@@ -263,13 +263,18 @@ func (m *testMDS) load(v *attestVerifier) {
 	}
 }
 
+// packedAOFlags are the authenticator-data flags of packedAO: UP, UV, AT, and
+// neither BE nor BS, as a hardware key's. A test of the refusal of a synced
+// passkey sets BE (0x08) for its duration.
+var packedAOFlags byte = 0x45
+
 // packedAO is the attestationObject of a registration by a, with model aaguid
 // and a packed statement signed by key, carrying the chain x5c.
 func packedAO(t testing.TB, a *webauthntest.Authenticator, rpID string, cd []byte, aaguid [16]byte, key *ecdsa.PrivateKey, x5c ...[]byte) []byte {
 	t.Helper()
 	h := sha256.Sum256([]byte(rpID))
 	ad := append([]byte(nil), h[:]...)
-	ad = append(ad, 0x5d) // UP, UV, BE, BS, AT
+	ad = append(ad, packedAOFlags)
 	ad = binary.BigEndian.AppendUint32(ad, 0)
 	ad = append(ad, aaguid[:]...)
 	ad = binary.BigEndian.AppendUint16(ad, uint16(len(a.ID)))

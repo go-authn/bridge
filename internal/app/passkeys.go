@@ -1017,6 +1017,17 @@ func (s *server) localLoginFinish(w http.ResponseWriter, r *http.Request) {
 		refuse(fmt.Sprintf("%s: %v", rec.Login, err))
 		return
 	}
+	// ⛔ An administrator signs in only with a proven hardware key of an allowed
+	// model (adminhw.go). An outage of the FIDO metadata is the service's fault:
+	// 503, and not counted against the address.
+	if r := s.adminKeyCheck(rec, res.BackupState); r != nil {
+		s.auditAdminRefusal(r, addr)
+		if !r.outage {
+			s.localLimit.failed(addr, "")
+		}
+		s.renderLocal(w, r.status(), l, id, r.message())
+		return
+	}
 	was := rec.SignCount
 	rec.SignCount, rec.BackupState, rec.LastUsed = res.SignCount, res.BackupState, s.now()
 	_ = s.fault("verified") // a test acts here

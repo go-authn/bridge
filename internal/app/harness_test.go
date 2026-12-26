@@ -496,6 +496,9 @@ type assertionOpts struct {
 	// audience and recipient, when set, replace this SP's entity ID and
 	// ACS in an assertion built by assertionXML (attack_test.go).
 	audience, recipient string
+	// cbc has respondJudged encrypt the assertion with AES-128-CBC rather
+	// than AES-128-GCM. samltest writes GCM only.
+	cbc bool
 }
 
 // judged is xmlsec1, found on first use; a test that reaches it on a machine
@@ -614,7 +617,11 @@ func (f *fixture) respondJudged(requestID string, o assertionOpts) string {
 			attr("urn:oid:2.16.840.1.113730.3.1.241", "Alice Martin") +
 			attr("urn:oid:0.9.2342.19200300.100.1.3", "alice@"+idpScope) +
 			`</saml:AttributeStatement></saml:Assertion>`
-		tmpl := f.x.file("enc.xml", `<xenc:EncryptedData xmlns:xenc="http://www.w3.org/2001/04/xmlenc#" Type="http://www.w3.org/2001/04/xmlenc#Element"><xenc:EncryptionMethod Algorithm="http://www.w3.org/2009/xmlenc11#aes128-gcm"/><ds:KeyInfo xmlns:ds="http://www.w3.org/2000/09/xmldsig#"><xenc:EncryptedKey><xenc:EncryptionMethod Algorithm="http://www.w3.org/2001/04/xmlenc#rsa-oaep-mgf1p"/><xenc:CipherData><xenc:CipherValue/></xenc:CipherData></xenc:EncryptedKey></ds:KeyInfo><xenc:CipherData><xenc:CipherValue/></xenc:CipherData></xenc:EncryptedData>`)
+		cipher := "http://www.w3.org/2009/xmlenc11#aes128-gcm"
+		if o.cbc {
+			cipher = "http://www.w3.org/2001/04/xmlenc#aes128-cbc"
+		}
+		tmpl := f.x.file("enc.xml", `<xenc:EncryptedData xmlns:xenc="http://www.w3.org/2001/04/xmlenc#" Type="http://www.w3.org/2001/04/xmlenc#Element"><xenc:EncryptionMethod Algorithm="`+cipher+`"/><ds:KeyInfo xmlns:ds="http://www.w3.org/2000/09/xmldsig#"><xenc:EncryptedKey><xenc:EncryptionMethod Algorithm="http://www.w3.org/2001/04/xmlenc#rsa-oaep-mgf1p"/><xenc:CipherData><xenc:CipherValue/></xenc:CipherData></xenc:EncryptedKey></ds:KeyInfo><xenc:CipherData><xenc:CipherValue/></xenc:CipherData></xenc:EncryptedData>`)
 		data := f.x.file("data.xml", `<saml:EncryptedAssertion xmlns:saml="urn:oasis:names:tc:SAML:2.0:assertion">`+assertion+`</saml:EncryptedAssertion>`)
 		// xmlsec1 1.3.13 linked to OpenSSL 4.1.1 (Homebrew, macOS) cannot
 		// wrap the session key: xmlSecKeysMngrGetKey "key is not found" for

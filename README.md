@@ -585,15 +585,26 @@ client_registration {
   reserved_names = ["IT Security"]
   max_clients    = 500                        # default 500, at most 100000
   review_after   = "8760h"                    # default one year
+  notify_to      = ["audit@example.org"]      # required, at most 16
 }
 ```
+
+**Always two administrators, with no opt-out.** Every creation, and every
+widening, stays pending until an administrator other than the requester
+approves it, inside the ceiling or not. The start-up check refuses fewer than
+two `admins`. Appoint the second administrator before enabling registration.
+
+**`notify_to`** is required: bare mail addresses (no display name, no
+duplicates, at most 16), told of every request, approval, rotation, disabling,
+enabling and deletion in addition to the other administrators. An address that
+is also an administrator's is mailed once. It needs the `mail` block, and a
+notice that cannot be sent is reported as a warning, like an administrator's.
 
 The block is the **ceiling** of what a client registered from the web can ever
 be. A web session cannot edit the configuration file, so the ceiling holds even
 if an administrator's key or session is stolen. **Absent, the feature is off.**
-It is refused without a `state` block, without `local { admins }`, and without
-either a `mail` block or at least two admins (somebody other than the registering
-administrator must be told). `redirect_hosts` entries are exact hosts or
+It is refused without a `state` block, without `local { admins }`, without a
+`mail` block, without `notify_to`, and with fewer than two admins. `redirect_hosts` entries are exact hosts or
 `.suffix` entries that match on a label boundary; a suffix that is a public
 suffix (`.org`, `.github.io`) is refused. Only `openid`, `profile`, `email`,
 `eduperson` and `groups` can be listed: the scopes that open the bridge's own
@@ -908,6 +919,64 @@ statuses it is checked at registration **and at each use of the administrator
 page**: a model later downgraded below the minimum, or revoked, keeps signing in
 but no longer opens the page.
 
+**Hardware only, at sign-in too.** An administrator signs in only with a proven
+hardware key. At each sign-in (local login, step-up, client gate) the stored key
+is refused when it has no proven model (stored before attestation was required),
+its model is no longer in `admin_aaguids`, the metadata now reports its model
+compromised, or it is backup eligible (BE=1) or backed up (BS=1). A backup
+eligible credential may be synced to another device (WebAuthn L3 §4, "Backup
+Eligible"): it has left the hardware, so it is refused at enrolment as well. The
+person sees one fixed message (HTTP 403); the log has `local: audit: admin
+sign-in REFUSED ...` with the reason and `bridge_logins_total` counts
+`local_admin_refused`. Without current metadata an administrator gets 503 "try
+again later" (fail closed; not counted as a failed attempt; the refresh loop
+retries), and nobody else is affected.
+
+**Upgrading.** An administrator whose only key is unproven or synced is locked
+out. Recovery is a CLI invitation, `authn-bridge local-account invite --config
+/etc/authn-bridge <login>`, which enrols a new key (proved, BE=0), then
+`local-account remove-passkey` for the old one; `local-account passkeys` shows
+which keys are backup eligible.
+
+**`admins_only = true`** (in `local`; refused without `admins`): every local
+account is an administrator. Load and `authn-bridge check` refuse an
+`accounts_file` login that is not in `admins`, naming it, and
+`local-account invite` and the web invitation refuse such a login. It is
+enforced at every use as well: a login outside `admins`, including one added to
+the accounts file while running, is not served (a log line names it).
+
+**Existing grants.** The rule holds for what an administrator already bought: a
+refresh token, a Kerberos ticket or an SSH certificate is refused once the key
+it came from is unproven, synced, removed from `admin_aaguids` or reported
+compromised, and the administrator signs in again. With no current metadata the
+grant is refused as an outage (503 at `/token`, the refresh token is kept).
+There is no break-glass: if the metadata or CRL egress is blocked past its
+`nextUpdate`, administrators are refused until it returns.
+
+**Choosing the models.** `authn-bridge mds-aaguids --match "YubiKey Bio"` lists
+the models of the metadata held in `mds_dir` (`--fetch` downloads it; it stores
+as the invoking user and refuses unless that user owns `mds_dir`, so run it as
+the service user, `sudo -u <user> authn-bridge mds-aaguids --fetch ...`, never
+as root) and
+`--hcl` prints a block to paste, commented with the description and
+certification; a compromised model is a comment, never a value:
+
+```hcl
+local {
+  admins        = ["alice"]
+  admins_only   = true
+  admin_aaguids = [
+    "9dd8d593-2213-438a-97f8-d6b813d51c27", # YubiKey Bio - FIDO Edition, certification L1
+    "d8522d9f-575b-4866-88a9-ba99fa02f35b", # YubiKey Bio - Multi-protocol Edition, certification L2
+    # REFUSED (REVOKED) "11111111-2222-4333-8444-555555555555", # an old firmware
+  ]
+}
+```
+
+(The AAGUIDs and descriptions are the metadata's; use the command's output, not
+this example.) `authn-bridge check` warns of an `admin_aaguids` entry that is
+absent from the metadata, compromised, or below `admin_min_certification`.
+
 `mds_dir` is optional, defaults to the unit's `StateDirectory`, and is refused
 without `admins`. The host must let the service write that directory, reach
 `https://mds3.fidoalliance.org/` and the CRL distribution points of the
@@ -1053,7 +1122,7 @@ dark, in Chrome (`TestPageScreenshots`) and keeps the PNGs as the
 | an IdP response delivered **into another browser** | the login is found through a cookie, not through the RelayState the response carries -- otherwise anybody could log somebody else in as themselves |
 | an IdP that releases **no persistent identifier** | nobody could be recognised twice |
 | a **username with a comma, a space, a quote or a control character**, for an SSH or X.509 certificate | sshd reads `principals="a,b"` and AuthorizedPrincipalsFile entries as lists: one such name is two |
-| everything [go-authn/saml](https://github.com/go-authn/saml#what-it-refuses) refuses | unsigned or SHA-1 assertions, several assertions, replay, foreign scopes, unauthenticated CBC... |
+| everything [go-authn/saml](https://github.com/go-authn/saml#what-it-refuses) refuses | unsigned or SHA-1 assertions, several assertions, replay, foreign scopes, AES-CBC encryption (signed or not)... |
 
 These are tested end to end, through the ACS, with crafted responses
 (`internal/app/attack_test.go`): the signature-wrapping layouts XSW1 to XSW8
@@ -1071,6 +1140,18 @@ does not verify, logins go on with the last good copy until its `validUntil`.
 A refresh is never scheduled past half of what remains of that validity, and
 with no valid metadata left, it is retried within a minute, backing off to an
 hour.
+
+One member's mistake does not take the other institutions away: an identity
+provider described twice, or none of whose signing certificates parses, or
+whose entity ID is longer than 1024 characters, is left out, and so is a single
+certificate that does not parse. Nothing is left out silently: the log names
+it, at start and when the list changes, `authn-bridge check` lists it under
+`skipped`, and `bridge_metadata_skipped` counts those lines. The certificates of
+one entity that do not parse share one line, which gives the first reason and
+says how many more; an identity provider left out for it has a second line
+saying so. The number is therefore not a number of certificates. An institution
+your users do not find is worth looking for there. At most 20 lines are written
+out, then how many more.
 
 And at configuration time: an issuer that is not https, a salt under 32 bytes,
 an RSA key under 2048 bits, a code lifetime over ten minutes, a client secret

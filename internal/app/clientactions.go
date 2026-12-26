@@ -155,7 +155,7 @@ func registryFailure(err error) *actionError {
 		return &actionError{http.StatusNotFound, "no such client"}
 	case errors.Is(err, errRegistryReadOnly):
 		return &actionError{http.StatusServiceUnavailable, "this process does not hold the registry"}
-	case errors.Is(err, errSelfApproval), errors.Is(err, errNeedsSecondAdmin), errors.Is(err, errRequestExpired):
+	case errors.Is(err, errSelfApproval), errors.Is(err, errNeedsSecondAdmin), errors.Is(err, errCreatorMustAsk), errors.Is(err, errRequestExpired):
 		return &actionError{http.StatusForbidden, err.Error()}
 	}
 	return &actionError{http.StatusUnprocessableEntity, err.Error()}
@@ -199,21 +199,17 @@ func runCreateClient(s *server, in *gatedAction) (any, *actionError) {
 	if err := (&clientBlock{Accounts: c.Accounts}).checkAccounts(true); err != nil {
 		return nil, &actionError{http.StatusUnprocessableEntity, err.Error()}
 	}
-	rs, err := checkRedirectURIs(c.RedirectURIs, r.issuerHost)
-	if err != nil {
+	if _, err := checkRedirectURIs(c.RedirectURIs, r.issuerHost); err != nil {
 		return nil, &actionError{http.StatusUnprocessableEntity, err.Error()}
 	}
 	c.CreatedBy, c.Credential, c.AAGUID = in.Admin, in.Credential, in.AAGUID
-	if r.ceiling.withinCeiling(rs, c.Scopes, c.Accounts) {
-		c.Status, c.ApprovedBy = clientActive, in.Admin
-	} else {
-		// Design 6.3: outside the ceiling the client is pending until a second
-		// administrator approves it. With one administrator nobody can: refused.
-		if !s.hasOtherAdmin(in.Admin) {
-			return nil, registryFailure(errNeedsSecondAdmin)
-		}
-		c.Status = clientPending
+	// Always two administrators, with no opt-out: every creation is pending
+	// until a different administrator approves it. With one administrator
+	// nobody can: refused.
+	if !s.hasOtherAdmin(in.Admin) {
+		return nil, registryFailure(errNeedsSecondAdmin)
 	}
+	c.Status = clientPending
 	row, secret, err := r.create(c)
 	if err = in.storedAnyway(err); err != nil {
 		return nil, registryFailure(err)
@@ -325,24 +321,28 @@ func runEnableClient(s *server, in *gatedAction) (any, *actionError) {
 		if c.Status != clientDisabled {
 			return errors.New("only a disabled client can be enabled")
 		}
-		// A client that was pending when it was disabled (offline, by the command)
-		// was never approved: enabling it would be an approval with no second pair
-		// of eyes.
-		if c.ApprovedBy == nil {
-			return errors.New("this client was never approved: it cannot be enabled")
-		}
-		// The ceiling may have been tightened since: a client that no longer fits
-		// becomes pending (design 6.6) and needs a second administrator; with one
-		// administrator it is refused.
+		// Enable restores an approval, it never stands in for one. A client no
+		// second administrator approved (a disabled pending row, a rejected or
+		// expired request) becomes pending, and so does one the ceiling no longer
+		// holds (design 6.6); with one administrator it is refused.
 		rs, err := checkRedirectURIs(c.RedirectURIs, s.clients.issuerHost)
 		if err != nil {
 			return err
 		}
-		if !s.clients.ceiling.withinCeiling(rs, c.Scopes, c.Accounts) {
+		within := s.clients.ceiling.withinCeiling(rs, c.Scopes, c.Accounts)
+		never := !c.approvedByAnother()
+		if !within || never {
 			if !s.hasOtherAdmin(in.Admin) {
 				return errNeedsSecondAdmin
 			}
-			c.Status, c.ApprovedBy, c.WithinCeiling, c.Revived = clientPending, nil, false, true
+			// A never-approved client keeps its creator bound: with only the creator
+			// and the requester, nobody could approve or reject the request.
+			if never && !s.hasAdminOtherThan(in.Admin, c.CreatedBy) {
+				return errCreatorMustAsk
+			}
+			// Revived: ending the request disables the row, never tombstones it.
+			// NeverApproved: the creator still may not approve it.
+			c.Status, c.ApprovedBy, c.WithinCeiling, c.Revived, c.NeverApproved = clientPending, nil, within, true, never
 			c.markRequested(in.Admin, in.Credential, now)
 			pending = true
 			return nil
@@ -384,6 +384,35 @@ func (s *server) hasOtherAdmin(requester string) bool {
 	}
 	for a := range s.cfg.Local.adminSet {
 		if a != requester {
+			return true
+		}
+	}
+	return false
+}
+
+// hasApprover is whether the configuration names an administrator the approval
+// of c would accept: neither its requester nor, while c is creator bound, its
+// creator.
+func (s *server) hasApprover(c *storedClient) bool {
+	if s.cfg.Local == nil {
+		return false
+	}
+	for a := range s.cfg.Local.adminSet {
+		if checkOtherThanRequester(c, a, "") == nil {
+			return true
+		}
+	}
+	return false
+}
+
+// hasAdminOtherThan is whether the configuration names an administrator that is
+// neither a nor b.
+func (s *server) hasAdminOtherThan(a, b string) bool {
+	if s.cfg.Local == nil {
+		return false
+	}
+	for x := range s.cfg.Local.adminSet {
+		if x != a && x != b {
 			return true
 		}
 	}

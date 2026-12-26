@@ -9,8 +9,8 @@ import "testing"
 // The requester is written on the transition into pending and by nothing else.
 func TestTheRequesterIsRecordedOnEveryTransitionIntoPending(t *testing.T) {
 	e := newActionsEnv(t)
-	other := e.must("create", "", with(goodCreate(), "name", "Other"))["id"].(string)
-	id := e.must("create", "", goodCreate())["id"].(string)
+	other := e.makeActive(with(goodCreate(), "name", "Other"))["id"].(string)
+	id := e.makeActive(goodCreate())["id"].(string)
 	e.must("disable", id, nil)
 	e.reg.ceiling.Accounts = []string{accountsFederated}
 	e.must("enable", id, nil)

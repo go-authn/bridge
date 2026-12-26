@@ -13,12 +13,13 @@ import (
 // recorded did (requarantine, accept-rollback): the status and nothing else.
 func legacyPendingRow(t *testing.T, e *gateEnv) string {
 	t.Helper()
-	id := e.must("create", "", with(goodCreate(), "name", "Served before the upgrade"))["id"].(string)
+	id := e.makeActive(with(goodCreate(), "name", "Served before the upgrade"))["id"].(string)
 	if _, err := e.reg.lookup(id); err != nil {
 		t.Fatalf("not served before: %v", err)
 	}
 	if err := e.reg.change(id, "cli:operator", func(c *storedClient, _ time.Time) error {
 		c.Status, c.ApprovedBy = clientPending, nil
+		c.RequestedBy, c.RequestedWith, c.RequestedAt = "", "", 0
 		return nil
 	}); err != nil {
 		t.Fatal(err)

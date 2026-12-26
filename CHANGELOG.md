@@ -5,6 +5,70 @@ v0.23.6 are described in their [GitHub releases](https://github.com/go-authn/bri
 
 ## Unreleased
 
+- What is left out of the federation's metadata is now reported (go-authn/saml's
+  `Metadata.Skipped`: an identity provider described twice or with no usable
+  signing certificate, a certificate that does not parse, an entity ID that is
+  too long). The log names each, at start and when the list changes;
+  `authn-bridge check` adds a `skipped` block; `/metrics` has
+  `bridge_metadata_skipped`. At most 20 lines are written out, then how many
+  more. An entity's certificates that do not parse share one line, however many
+  ("and N more"), so the number is not a number of certificates.
+
+- go-authn/saml v0.9.0 to v0.10.3. An encrypted assertion whose content cipher
+  is AES-CBC is now refused, even when it is signed (saml v0.10.0); AES-GCM is
+  unchanged, and so are signed assertions that are not encrypted. An IdP whose
+  entity ID exceeds the schema's 1024 characters is left out of the federation
+  (saml v0.10.2).
+  **Upgrade:** an IdP that still encrypts with AES-CBC can no longer sign its
+  users in. Ask its operator to move to
+  AES-128-GCM or AES-256-GCM (XML Encryption 1.1).
+- Tests pin that refusal at the bridge's ACS: a signed response encrypted with
+  AES-128-CBC is refused, the same one with AES-128-GCM is accepted, and the
+  SP is built without the CBC opt-in. No change in behaviour.
+- Administrators sign in only with a proven hardware key. At sign-in (local
+  login, step-up, client gate) an administrator's key is refused when it has no
+  proven model (stored before attestation was required), its model left
+  `admin_aaguids`, the metadata now reports its model compromised, or it is
+  backup eligible (BE=1) or backed up (BS=1): a synced passkey leaves the
+  hardware (WebAuthn L3 §4, "Backup Eligible"). Enrolment refuses BE=1 for an
+  administrator too. The person sees one fixed message (403); the log has a
+  `local: audit: admin sign-in REFUSED` line with the reason and
+  `bridge_logins_total{...="local_admin_refused"}` counts it. Without current
+  metadata the answer is 503 "try again later", not counted as a failed
+  attempt; non-administrators are not affected.
+  **Upgrade:** an administrator whose only key is unproven or synced is locked
+  out. Recovery: `authn-bridge local-account invite --config /etc/authn-bridge
+  <login>` (a new key, proved, BE=0), then `local-account remove-passkey` for the
+  old one (`local-account passkeys` shows which keys are backup eligible).
+- The rule also holds for what an administrator already bought: a refresh
+  token, a Kerberos ticket or an SSH certificate is refused (and a refresh
+  token spent) once the key it came from is unproven, synced, removed from
+  `admin_aaguids` or reported compromised; the administrator signs in again.
+  With no current metadata the grant is refused as an outage (503 at `/token`,
+  the refresh token is kept). There is no break-glass: if the metadata or CRL
+  egress is blocked past `nextUpdate`, administrators are refused until it
+  returns.
+- `local { admins_only = true }`: every local account is an administrator.
+  Configuration load and `authn-bridge check` refuse an `accounts_file` login
+  that is not in `admins` (naming it); `local-account invite` and the web
+  invitation refuse a login that is not in `admins`. It is enforced at every
+  use too: a login outside `admins` is not served, including one added to the
+  accounts file while running (a log line names it).
+- `authn-bridge mds-aaguids --fetch` stores as the invoking user and now
+  refuses unless that user owns `mds_dir`: run it as the service user, never as
+  root (`sudo -u <user> authn-bridge mds-aaguids --fetch ...`). `--hcl` prints
+  a description on one line.
+- New read-only command `authn-bridge mds-aaguids --match "YubiKey Bio"` lists
+  the models of the FIDO metadata (cache; `--fetch` downloads) with description,
+  certification and status; `--hcl` prints a ready-to-paste `admin_aaguids`
+  block, a compromised model as a comment. `authn-bridge check` warns of an
+  `admin_aaguids` entry that is absent from the metadata, compromised, or below
+  `admin_min_certification`.
+- Client registration: the page of a pending client offers approve and reject
+  only to an administrator the approval accepts, so no longer to the creator of
+  a client nobody else ever approved. A pending request ends at the next sweep
+  when no administrator allowed to approve it is left, the creator being
+  counted out as the approval does (before, it waited the seven days).
 - An administrator's new passkey is refused at enrolment (invitation or "add a
   key") unless its model is proved, allowed by `admin_aaguids` and not below
   `admin_min_certification`, and the metadata is current. Nothing is stored,
@@ -57,6 +121,15 @@ v0.23.6 are described in their [GitHub releases](https://github.com/go-authn/bri
   refresh exchange that authenticated with a secret replaced before it finished
   (rotate with revoke) is refused and its family revoked. Tests: the refusal
   table now asserts each expected status.
+- Client registration, step 6e: a `client_registration` ceiling block is
+  refused unless it names at least two administrators (`admins`) and a
+  `notify_to` recipient. Every stored-client create waits for a second
+  administrator, inside the ceiling as well as outside it; there is no
+  single-administrator opt-out (`single_admin_within_ceiling` is refused as an
+  unknown attribute). Enable restores an approval and never stands in for one:
+  a disabled client no second administrator approved (a pending row disabled
+  from the command line, a rejected or expired request) becomes pending again
+  instead of active.
 - Client registration, step 6d, review fixes (four-eyes, OWASP ASVS V4). The
   requester is recorded once, on the transition into pending, and a later write
   to a pending row cannot hand the request back to its author; approval checks
@@ -77,8 +150,15 @@ v0.23.6 are described in their [GitHub releases](https://github.com/go-authn/bri
   design is silent the stricter option was taken: reject also needs a different
   administrator; an expired request that once served is disabled, not deleted;
   a pending client cannot be rotated and an enable into pending skips rotation;
-  expiry counts from the request, which a later write does not restart; "different credential" is checked against
-  the creation credential only, otherwise a different account is required.
+  expiry counts from the request, which a later write does not restart;
+  "different credential" is checked against the credential the request was
+  made with (and, for a request that is not a revival, or a revival of a
+  client no second administrator ever approved, the creation credential); a
+  different account from the requester is always required, and from the
+  creator too for those two cases. Putting such a client back to pending from
+  the command line keeps the creator out as well; another administrator's
+  enable of a client nobody else approved is refused when no third
+  administrator exists (the creator may enable it, and then another approves).
 - Client registration, step 6c: the portal can create, rotate, disable, enable
   and delete a stored client (`/account/clients/new`, and forms on
   `/account/clients/<id>`), each through the per-action WebAuthn gate, the audit,

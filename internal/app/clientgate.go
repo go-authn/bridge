@@ -473,12 +473,15 @@ func (s *server) clientActionFinish(w http.ResponseWriter, r *http.Request) {
 	}
 	// The same bar as adminRefusal sets for the session's key: AttestedAAGUID,
 	// never the authenticator's own word, of an allowed model still trusted.
-	if rec.AttestedAAGUID == "" || !s.cfg.Local.aaguidSet[rec.AttestedAAGUID] {
-		refuse("the key is not of an allowed model by a verified attestation")
-		return
-	}
-	if err := s.attest.stillTrusted(rec.AttestedAAGUID); err != nil {
-		refuse(fmt.Sprintf("the model of the key is no longer trusted: %v", err))
+	// An outage of the FIDO metadata is the service's fault: 503, and not counted
+	// against the address, as at the sign-in (passkeys.go).
+	if ar := s.adminKeyCheck(rec, false); ar != nil {
+		s.auditAdminRefusal(ar, addr)
+		if ar.outage {
+			http.Error(w, ar.message(), ar.status())
+			return
+		}
+		refuse(ar.Error())
 		return
 	}
 	// The challenge is the one begin derived, kept server side: whatever the
@@ -486,6 +489,13 @@ func (s *server) clientActionFinish(w http.ResponseWriter, r *http.Request) {
 	res, err := s.relyingParty().VerifyAssertion(cer.act.challenge, rec.credential(), cd, ad, sig, webauthn.Policy{RequireUV: true})
 	if err != nil {
 		refuse(fmt.Sprintf("%s: %v", rec.Login, err))
+		return
+	}
+	// ⛔ The same bar at sign-in: no backup-eligible key, no backed-up assertion
+	// (adminhw.go); the checks above already hold the model and its metadata.
+	if ar := s.adminKeyCheck(rec, res.BackupState); ar != nil {
+		s.auditAdminRefusal(ar, s.clientAddr(r))
+		refuse(ar.Error())
 		return
 	}
 	// The counter is written only to a row that is still there: a key removed

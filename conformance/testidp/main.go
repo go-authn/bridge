@@ -4,6 +4,8 @@
 // crewjam/saml's IdentityProvider with one person always logged in, and
 // its metadata published the way a federation does -- scoped, wrapped in
 // an EntitiesDescriptor and signed by a federation key the bridge pins.
+// Its assertions are signed, then encrypted with AES-128-GCM, as an IdP
+// honouring the bridge's SP metadata encrypts them (gcmAssertions).
 //
 // It is test infrastructure for the OpenID Foundation conformance suite
 // (see ../README.md), and nothing else: it authenticates nobody.
@@ -11,12 +13,16 @@ package main
 
 import (
 	"crypto"
+	"crypto/aes"
+	"crypto/cipher"
+	"crypto/rand"
 	"crypto/rsa"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/pem"
 	"encoding/xml"
+	"errors"
 	"flag"
 	"fmt"
 	"html/template"
@@ -31,6 +37,7 @@ import (
 
 	"github.com/beevik/etree"
 	cj "github.com/crewjam/saml"
+	"github.com/crewjam/saml/xmlenc"
 	dsig "github.com/russellhaering/goxmldsig"
 )
 
@@ -60,6 +67,7 @@ func main() {
 		MetadataURL:             *b.JoinPath("metadata"),
 		SSOURL:                  *b.JoinPath("sso"),
 		SignatureMethod:         dsig.RSASHA256SignatureMethod,
+		AssertionMaker:          gcmAssertions{base: cj.DefaultAssertionMaker{}, key: key, cert: cert},
 		ServiceProviderProvider: sps,
 		SessionProvider: &sessions{key: key, cert: cert, entity: b.JoinPath("metadata").String(), person: cj.Session{
 			ID:                     "conformance",
@@ -283,10 +291,7 @@ func (s *sessions) noPassive(w http.ResponseWriter, req *cj.IdpAuthnRequest) {
 	st.CreateAttr("Value", "urn:oasis:names:tc:SAML:2.0:status:Responder")
 	st.CreateElement("samlp:StatusCode").CreateAttr("Value", "urn:oasis:names:tc:SAML:2.0:status:NoPassive")
 
-	ctx := dsig.NewDefaultSigningContext(dsig.TLSCertKeyStore(tls.Certificate{Certificate: [][]byte{s.cert.Raw}, PrivateKey: s.key, Leaf: s.cert}))
-	ctx.Hash = crypto.SHA256
-	ctx.Canonicalizer = dsig.MakeC14N10ExclusiveCanonicalizerWithPrefixList("")
-	signed, err := ctx.SignEnveloped(resp)
+	signed, err := signer(s.key, s.cert).SignEnveloped(resp)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -306,6 +311,155 @@ func (s *sessions) noPassive(w http.ResponseWriter, req *cj.IdpAuthnRequest) {
 	postForm.Execute(w, map[string]string{
 		"URL": req.ACSEndpoint.Location, "Response": base64.StdEncoding.EncodeToString(b), "Relay": req.RelayState,
 	})
+}
+
+// signer signs as crewjam's IdP does with RSASHA256SignatureMethod:
+// RSA-SHA256 over exclusive C14N with an empty prefix list.
+func signer(key *rsa.PrivateKey, cert *x509.Certificate) *dsig.SigningContext {
+	ctx := dsig.NewDefaultSigningContext(dsig.TLSCertKeyStore(tls.Certificate{Certificate: [][]byte{cert.Raw}, PrivateKey: key, Leaf: cert}))
+	ctx.Hash = crypto.SHA256
+	ctx.Canonicalizer = dsig.MakeC14N10ExclusiveCanonicalizerWithPrefixList("")
+	return ctx
+}
+
+// gcmAssertions makes crewjam's assertion, signs it, and encrypts it to the
+// SP the way a current IdP does: AES-128-GCM (XML Encryption 1.1) under an
+// RSA-OAEP key. crewjam v0.5.1 encrypts assertions with AES-128-CBC only
+// (identity_provider.go:892), which the bridge refuses, and its own GCM
+// encrypter cannot stand in: it seals a zeroed buffer under a nil nonce.
+type gcmAssertions struct {
+	base cj.AssertionMaker
+	key  *rsa.PrivateKey
+	cert *x509.Certificate
+}
+
+// Calls held here so a test can make them fail, or answer otherwise, and
+// reach the path behind each; most cannot fail with what testidp gives them.
+var (
+	signEnveloped = (*dsig.SigningContext).SignEnveloped
+	serialize     = (*etree.Document).WriteToBytes
+	encrypt       = xmlenc.RSA.Encrypt
+	newCipher     = aes.NewCipher
+	newGCM        = cipher.NewGCM
+	randRead      = rand.Read
+)
+
+func (g gcmAssertions) MakeAssertion(req *cj.IdpAuthnRequest, s *cj.Session) error {
+	if err := g.base.MakeAssertion(req, s); err != nil {
+		return err
+	}
+	signed, err := signEnveloped(signer(g.key, g.cert), req.Assertion.Element())
+	if err != nil {
+		return err
+	}
+	sig, ok := signed.Child[len(signed.Child)-1].(*etree.Element)
+	if !ok {
+		return errors.New("testidp: the signed assertion does not end with its Signature")
+	}
+	// Rendered again so the Signature sits where the schema puts it.
+	req.Assertion.Signature = sig
+	el := req.Assertion.Element()
+
+	cert, err := encryptionCert(req.SPSSODescriptor)
+	if err != nil {
+		return err
+	}
+	if cert == nil {
+		req.AssertionEl = el
+		return nil
+	}
+	doc := etree.NewDocument()
+	doc.SetRoot(el)
+	plain, err := serialize(doc)
+	if err != nil {
+		return err
+	}
+	enc := xmlenc.OAEP()
+	enc.BlockCipher = aes128GCM{}
+	enc.DigestMethod = &xmlenc.SHA1
+	data, err := encrypt(enc, cert, plain, nil)
+	if err != nil {
+		return err
+	}
+	data.CreateAttr("Type", "http://www.w3.org/2001/04/xmlenc#Element")
+	ea := etree.NewElement("saml:EncryptedAssertion")
+	ea.AddChild(data)
+	req.AssertionEl = ea
+	return nil
+}
+
+// encryptionCert is the SP's encryption certificate as crewjam picks it:
+// the first KeyDescriptor for encryption, else the first with no use. It
+// is nil when the SP publishes none, and the assertion then goes signed
+// only.
+func encryptionCert(sp *cj.SPSSODescriptor) (*x509.Certificate, error) {
+	if sp == nil {
+		return nil, nil
+	}
+	for _, use := range []string{"encryption", ""} {
+		for _, kd := range sp.KeyDescriptors {
+			if kd.Use != use || len(kd.KeyInfo.X509Data.X509Certificates) == 0 {
+				continue
+			}
+			der, err := base64.StdEncoding.DecodeString(stripSpace(kd.KeyInfo.X509Data.X509Certificates[0].Data))
+			if err != nil {
+				return nil, fmt.Errorf("testidp: the SP's %q certificate: %w", use, err)
+			}
+			return x509.ParseCertificate(der)
+		}
+	}
+	return nil, nil
+}
+
+func stripSpace(s string) string {
+	b := make([]byte, 0, len(s))
+	for i := 0; i < len(s); i++ {
+		switch s[i] {
+		case ' ', '\t', '\r', '\n':
+		default:
+			b = append(b, s[i])
+		}
+	}
+	return string(b)
+}
+
+const aes128GCMAlgorithm = "http://www.w3.org/2009/xmlenc11#aes128-gcm"
+
+// aes128GCM is the block cipher crewjam's RSA-OAEP encrypter wraps: XML
+// Encryption 1.1 section 5.2.4, the CipherValue being a 96-bit IV followed
+// by the ciphertext and its 128-bit tag, with no padding.
+type aes128GCM struct{}
+
+func (aes128GCM) Algorithm() string { return aes128GCMAlgorithm }
+func (aes128GCM) KeySize() int      { return 16 }
+
+func (aes128GCM) Encrypt(key interface{}, plaintext []byte, _ []byte) (*etree.Element, error) {
+	k, ok := key.([]byte)
+	if !ok || len(k) != 16 {
+		return nil, errors.New("testidp: aes128-gcm wants a 16-byte key")
+	}
+	block, err := newCipher(k)
+	if err != nil {
+		return nil, err
+	}
+	aead, err := newGCM(block)
+	if err != nil {
+		return nil, err
+	}
+	iv := make([]byte, aead.NonceSize())
+	if _, err := randRead(iv); err != nil {
+		return nil, err
+	}
+	ed := etree.NewElement("xenc:EncryptedData")
+	ed.CreateAttr("xmlns:xenc", "http://www.w3.org/2001/04/xmlenc#")
+	ed.CreateElement("xenc:EncryptionMethod").CreateAttr("Algorithm", aes128GCMAlgorithm)
+	ed.CreateElement("xenc:CipherData").CreateElement("xenc:CipherValue").SetText(
+		base64.StdEncoding.EncodeToString(aead.Seal(iv, iv, plaintext, nil)))
+	return ed, nil
+}
+
+func (aes128GCM) Decrypt(interface{}, *etree.Element) ([]byte, error) {
+	return nil, errors.New("testidp: aes128-gcm here encrypts only")
 }
 
 var postForm = template.Must(template.New("post").Parse(`<!doctype html>

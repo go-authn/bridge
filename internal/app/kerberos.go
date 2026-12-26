@@ -292,7 +292,7 @@ func (s *server) kerberosTGT(w http.ResponseWriter, r *http.Request) {
 	// grant is: the account having some other key left is not enough.
 	jti, _ := claims["jti"].(string)
 	_, machine := s.machineName(claims)
-	if it, live := s.issued.get(jti); live && !machine && s.refused(it.who()) != "" {
+	if it, live := s.issued.get(jti); live && !machine && s.grantRefused(it.who()) != "" {
 		w.Header().Set("WWW-Authenticate", `Bearer error="invalid_token"`)
 		http.Error(w, "the token is not valid", http.StatusUnauthorized)
 		return
@@ -325,7 +325,7 @@ func (s *server) kerberosTGT(w http.ResponseWriter, r *http.Request) {
 	// time: a person disabled or a token revoked since gets nothing. (A TGT
 	// cannot be taken back once out; it is the same window every
 	// certificate here closes with withdrawn.)
-	if it, live := s.issued.get(jti); !live || (!machine && s.refused(it.who()) != "") {
+	if it, live := s.issued.get(jti); !live || (!machine && s.grantRefused(it.who()) != "") {
 		w.Header().Set("WWW-Authenticate", `Bearer error="invalid_token"`)
 		http.Error(w, "the token is not valid", http.StatusUnauthorized)
 		return
