@@ -235,7 +235,7 @@ func newServer(cfg *config, log io.Writer) (*server, error) {
 		return nil, fmt.Errorf("saml: %w", err)
 	}
 	s := &server{cfg: cfg, log: log, now: time.Now, started: time.Now()}
-	s.fed = &saml.Federation{URL: cfg.SAML.MetadataURL, Cert: cfg.metaCert, Now: func() time.Time { return s.now() }}
+	s.fed = &saml.Federation{URL: cfg.SAML.MetadataURL, Cert: cfg.metaCert, MaxSize: *cfg.SAML.MetadataMaxSize, Now: func() time.Time { return s.now() }}
 	s.sp = &saml.SP{
 		EntityID:   cfg.SAML.EntityID,
 		ACS:        cfg.Issuer + "/saml/acs",

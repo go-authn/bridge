@@ -40,6 +40,7 @@ saml {
   metadata_url         = "https://pub.federation.renater.fr/metadata/fer/idps.xml"
   metadata_cert_file   = "/etc/authn-bridge/metadata-signature-2026.pem"
   metadata_fingerprint = "68:2F:20:58:41:9E:D0:79:EB:FE:3C:27:D6:A4:A4:09:39:6F:AE:3F:10:5F:22:EA:04:0F:04:F3:78:2D:5C:C0"
+  # metadata_max_size  = 33554432   # bytes, 32 MiB by default
 
   discovery = "https://discovery.renater.fr/renater"   # or leave it out for this provider's own list
   # idps    = ["https://idp.univ-example.example/idp/shibboleth"]   # restrict; one entry skips the choice
@@ -64,6 +65,12 @@ The metadata signing certificate is **pinned by its fingerprint**, which is
 checked at every start: a key that arrives over the same channel as the
 document it vouches for vouches for nothing. RENATER publishes the fingerprint
 on its metadata page; the one above is the 2026 certificate's.
+
+`metadata_max_size` bounds the metadata document, which is read before its
+signature is checked: 32 MiB by default. A larger one is refused, and the copy
+in use stays until it expires. An aggregate of many federations needs more:
+eduGAIN's is about 97 MB, so `metadata_max_size = 134217728` (128 MiB). Zero or
+a negative number is refused at start.
 
 ### Describing this provider to the federation
 
