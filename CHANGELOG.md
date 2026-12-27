@@ -5,6 +5,12 @@ v0.23.6 are described in their [GitHub releases](https://github.com/go-authn/bri
 
 ## Unreleased
 
+- Behaviour change: the federation's metadata may be at most 32 MiB, where
+  256 MiB was read before. The new `saml.metadata_max_size` (bytes) raises it:
+  an aggregate such as eduGAIN's (about 97 MB) needs it. Zero or a negative
+  number is refused at start.
+- go-authn/saml v0.10.13: metadata is also bounded by its elements and tokens,
+  and a `file://` source has to be a regular file.
 - go-authn/saml v0.10.4: error text from SAML Accept is now length-bounded and
   single-line.
 - What is left out of the federation's metadata is now reported (go-authn/saml's

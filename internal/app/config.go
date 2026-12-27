@@ -180,6 +180,10 @@ type config struct {
 	idTokenTTL  time.Duration
 }
 
+// defaultMetadataMaxSize is saml.metadata_max_size when it is left out: room
+// for a national federation's aggregate, a few MB, to grow more than tenfold.
+const defaultMetadataMaxSize = 32 << 20
+
 // The SAML side: who this is in the federation, and which federation.
 type samlBlock struct {
 	// EntityID is this SP's name in the federation. The issuer + "/saml" by
@@ -193,6 +197,11 @@ type samlBlock struct {
 	// MetadataURL is the federation's IdP metadata:
 	// https://pub.federation.renater.fr/metadata/fer/idps.xml for RENATER.
 	MetadataURL string `hcl:"metadata_url"`
+
+	// MetadataMaxSize is the largest metadata document read, in bytes: 32 MiB
+	// (33554432) by default. An aggregate of many federations, such as
+	// eduGAIN's (about 97 MB), needs more. Zero or less is refused.
+	MetadataMaxSize *int64 `hcl:"metadata_max_size,optional"`
 
 	// MetadataCertFile is the federation's metadata signing certificate, and
 	// MetadataFingerprint its SHA-256 fingerprint as the federation
@@ -777,6 +786,13 @@ func (c *config) check() error {
 	s := c.SAML
 	if s.EntityID == "" {
 		s.EntityID = c.Issuer + "/saml"
+	}
+	switch {
+	case s.MetadataMaxSize == nil:
+		n := int64(defaultMetadataMaxSize)
+		s.MetadataMaxSize = &n
+	case *s.MetadataMaxSize <= 0:
+		return fmt.Errorf("saml: metadata_max_size = %d: a positive number of bytes", *s.MetadataMaxSize)
 	}
 	if s.MetadataCertFile == "" || s.MetadataFingerprint == "" {
 		return errors.New("saml: metadata_cert_file and metadata_fingerprint are both required")
