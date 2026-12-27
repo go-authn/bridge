@@ -5,6 +5,8 @@ v0.23.6 are described in their [GitHub releases](https://github.com/go-authn/bri
 
 ## Unreleased
 
+- go-authn/saml v0.10.4: error text from SAML Accept is now length-bounded and
+  single-line.
 - What is left out of the federation's metadata is now reported (go-authn/saml's
   `Metadata.Skipped`: an identity provider described twice or with no usable
   signing certificate, a certificate that does not parse, an entity ID that is
