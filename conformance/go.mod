@@ -5,7 +5,7 @@ go 1.27.4
 require (
 	github.com/beevik/etree v1.8.1
 	github.com/crewjam/saml v0.5.1
-	github.com/russellhaering/goxmldsig v1.6.1
+	github.com/russellhaering/goxmldsig v1.6.2
 )
 
 require (
